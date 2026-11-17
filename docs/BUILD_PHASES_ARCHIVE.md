@@ -1132,6 +1132,22 @@ spoken name differs from their visible text.
 
 **Commits.** `d50f1d6`, `25c3bea`, `84f6ba2`
 
+Fixed after the phase: the block header (`774acf1`), the previews asked again after each save (`b0d04a2`), and the sideways scroll between 901 and 1279 px (Phase 63).
+
+## Phase 63 — Weeks between 901 and 1279 px
+
+**Why.** With a week open in Weeks › Freelance, the page scrolled sideways on windows between 901 and 1279 px. It was seen while reviewing Phase 58 and was older than it. From 901 px the column header sticks to the page, so the table's wrap does not scroll, and a block row wider than the wrap scrolls the whole page. Measured with long rows (a 28-character source name, notes of 60 to 80 characters): 239 px at 901, 110 px at 1024, 22 px at 1200. The sample data's rows are short, which is why the audit never saw it.
+
+**Decision (Miguel, 2026-11-17, from a mockup of the real page frozen with long rows).** The block rows give up columns instead of letting the table scroll. Start and End go between 901 and 1279 px, and Rate and Amount go too below 1024 px; Hours, the euros and the note always stay, and the rest is in the block's form. The column header keeps sticking.
+
+**Rejected.** Letting the wrap scroll up to 1279 px, as it does up to 900 px: one line of CSS and the page never scrolls, but the column headers scroll away with the table. Hiding only Start and End: below 1024 px the page still scrolled 46 to 107 px.
+
+**Shipped.** The cells carry `.blk-time` and `.blk-rate`, and two media queries hide them. The geometry audit adds a source with long rows and measures eight widths from 901 to 1280 px (no sideways scroll, a wrap that does not scroll, exactly the columns each width gives up), with a positive control that puts every column back. Version 63. Validated by Miguel on INT on 2026-11-17.
+
+**Known limits.** Below 1024 px the note takes six or seven lines on a long row.
+
+**Commits.** `7b7a402`
+
 ## Archiving a phase
 When Miguel confirms a phase is live: replace its block in `BUILD_PHASES.md` with one row in the
 "Done" table there, and add a summary here in the same docs commit (what was decided, what shipped,

@@ -652,8 +652,6 @@ the detail and the order; this is only what is open:
   the trusted network
 - **History and undo** (Phase 60), **Your year in Kronos** (Phase 61) and **The living
   background** (Phase 62), which are ideas for now
-- **Weeks between 901 and 1279 px** (Phase 63): a small layout pass, so that the Weeks tab stops
-  scrolling sideways at those widths with weeks open
 
 ---
 

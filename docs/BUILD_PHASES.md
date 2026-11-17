@@ -52,59 +52,17 @@ it for the history of a decision, not by default). This file keeps only open and
 | 56 | Notes on v55: short tooltips, tabs renamed Days, Weeks and Year, payouts from Days, compact calculator, the logo as a mini dial | `bce7201`, `4d1c828` |
 | 57 | Sent and arrived: two lines on a payout, FX renamed DIFF. Superseded by Phase 58 | `1303288`, `f356a6d` |
 | 58 | The chain of accounts: a payout goes through 1 to 4 accounts, set per source by dragging them into boxes; Confirm saves it and ends in the seal | `d50f1d6`, `25c3bea`, `84f6ba2` |
+| 63 | Weeks between 901 and 1279 px: block rows drop Start and End, and Rate and Amount below 1024 px, so the page never scrolls sideways | `7b7a402` |
 
 ---
 
 ## Open phases
 
 Suggested order (2026-11-04; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 archived (57 superseded by 58); 63 is small and comes from Phase 58's leftovers; 59 is the next
+37 to 58 and 63 archived (57 superseded by 58); 59 is the next
 large one, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
-
-### Phase 63 — Weeks between 901 and 1279 px (built 2026-11-17, option B, on INT)
-
-**Why.** With weeks open in Weeks > Freelance, the page scrolls sideways on a window between 1024 and 1279 px.
-It was seen while reviewing Phase 58 and it is older than it (52, 142 and 180 px of scroll on the commit before).
-The cause is in `styles.css`: the block rows of an open week do not wrap, and the table's wrap only scrolls
-up to 900 px (`.days-wrap`), so from 901 px the page scrolls instead of the wrap. The geometry audit does not
-see it, because it measures 1280 and 375 px, plus 1100 px with rows that are too short to overflow.
-
-**What.**
-- **Measured 2026-11-16** on the sample data (`kctl up --seed`), with weeks open. One open week is enough, and
-  more of them change nothing:
-
-  | Window | The page scrolls sideways | The table is wider than its wrap by |
-  |---|---|---|
-  | 1280 px | 0 | 4 px |
-  | 1025 to 1279 px | 0 | 43 px (the page's margins take it) |
-  | 1024 px | 6 px | 43 px |
-  | 1023 px | 79 px | 241 px |
-  | 950 px | 116 px | 241 px |
-  | 901 px | 140 px | 241 px |
-  | 900 px | 0 (the wrap scrolls) | 241 px |
-
-  So the worst range is 901 to 1023 px, where the Note column is cut off at the right edge, and it had not been
-  reported. From 1024 to 1279 px the sample rows almost fit: the 52 to 180 px seen during Phase 58 came from longer
-  rows (a long note or a long source name), which the sample data does not have.
-- **Measured again 2026-11-17 with long rows** (a 28-character source name, 60 to 80-character notes): the page
-  scrolls sideways 239 px at 901, 178 px at 1023, 110 px at 1024, 72 px at 1100 and 22 px at 1200, and nothing at 1279.
-  The note already wraps; what does not fit is the eleven columns that never wrap.
-- **Miguel chose B on 2026-11-17.** The mockup (`.artifacts/p63/mock/`, built from the real page frozen with those rows) shows
-  both between 901 and 1279 px:
-  - **A, the table scrolls** up to 1279 px, as it already does up to 900 px. One line of CSS; the page never scrolls
-    sideways, but the column headers scroll away with the table instead of sticking under the bezel.
-  - **B, narrower block rows**: Start and End go from 1024 to 1279 px, and Rate and Amount go too from 901 to 1023 px
-    (they stay in the block's form). Measured: the page never scrolls sideways, and the headers keep sticking. Hiding
-    only Start and End still leaves 46 to 107 px of scroll below 1024 px.
-- **Built.** The cells carry `.blk-time` (Start, End) and `.blk-rate` (Rate, Amount), and two media queries in
-  `styles.css` hide them. `test_ui_geometry.py` adds a source with a 28-character name and three blocks with long
-  notes, and measures 901, 950, 1023, 1024, 1100, 1200, 1279 and 1280 px: no sideways scroll, a wrap that does not
-  scroll, and exactly the columns each width gives up. Its positive control puts every column back and sees the page
-  scroll at 950 and 1100 px; with the CSS planted out, seven of the eight widths go red. Version 63.
-
-**Not in this phase.** Anything from 1280 px up, and the phone layout.
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
