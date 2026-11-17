@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 
-from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled
+from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     _wipe,
     chain_url,
@@ -771,6 +771,11 @@ def test_a_carried_name_adds_no_sideways_scroll(page, base_url, orderable, width
     page.mouse.down()
     page.mouse.move(x + 10, y - 10, steps=3)
     page.wait_for_selector(".acct-ghost", timeout=5000)
+    # near the top or bottom edge the page scrolls by itself while a name is carried; a box measured then
+    # has moved by the time the pointer gets there (a red run on a loaded runner). Leave the edge, let the
+    # scroll stop, and only then measure the box.
+    page.mouse.move(width / 2, height / 2, steps=3)
+    steady(page, "window.scrollY", "the page's own scroll while carrying")
     slot = page.locator("#settings-sources .slot").first
     slot.scroll_into_view_if_needed()
     b = slot.bounding_box()
