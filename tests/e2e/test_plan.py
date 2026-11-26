@@ -3,8 +3,9 @@
 Drafting by click and drag on the working month, the year strip as month picker,
 the ledger with per-block commit / remove / notes, the projection toggle, and the
 drafted days showing as ghosts on the Log calendar (and pre-filling its form).
-Dates are next week's Monday–Wednesday, so they are always in the future and never
-collide with the fixed days-of-month the other modules use.
+Dates are next week's Monday–Wednesday (the week after when those cross into another
+month), so they are always in the future, sit on one month's grid, and never collide
+with the fixed days-of-month the other modules use.
 """
 
 from __future__ import annotations
@@ -33,10 +34,32 @@ def _clean(base_url):
     _wipe(base_url)
 
 
-def _next_week_days() -> list[str]:
-    today = datetime.date.today()
+def _next_week_days(today: datetime.date | None = None) -> list[str]:
+    """Monday–Wednesday of next week, or of the week after when next week's three days straddle
+    two months: the planner shows one month at a time, so a drag needs all three on one grid."""
+    today = today or datetime.date.today()
     monday = today + datetime.timedelta(days=7 - today.weekday())
+    if (monday + datetime.timedelta(days=2)).month != monday.month:
+        monday += datetime.timedelta(days=7)
     return [(monday + datetime.timedelta(days=i)).isoformat() for i in range(3)]
+
+
+@pytest.mark.parametrize(
+    "today, days",
+    [
+        # next week's Monday 30 Nov runs into December: the week after
+        ("2026-11-26", ["2026-12-07", "2026-12-08", "2026-12-09"]),
+        # Monday 31 May: Tuesday is already June
+        ("2027-05-27", ["2027-06-07", "2027-06-08", "2027-06-09"]),
+        # Wednesday 31 March still fits: next week
+        ("2027-03-25", ["2027-03-29", "2027-03-30", "2027-03-31"]),
+        ("2027-03-04", ["2027-03-08", "2027-03-09", "2027-03-10"]),
+        # into the next year, all in January
+        ("2026-12-31", ["2027-01-04", "2027-01-05", "2027-01-06"]),
+    ],
+)
+def test_next_week_days_stay_in_one_month(today, days):
+    assert _next_week_days(datetime.date.fromisoformat(today)) == days
 
 
 def _open_plan(page, base_url, target_iso: str):
@@ -54,6 +77,20 @@ def _open_plan(page, base_url, target_iso: str):
             str(target.year)
         )
         page.locator(".plan-mini").nth(target.month - 1).click()
+    page.wait_for_selector(f"button.log-cal-day[aria-label='{target_iso}']", timeout=5000)
+
+
+def _open_log_month(page, base_url, target_iso: str):
+    """Days (#days) on the target's month, picked from its year strip like the planner's."""
+    page.goto(f"{base_url}/#days")
+    page.wait_for_selector("form", timeout=5000)
+    target = datetime.date.fromisoformat(target_iso)
+    if target.year != datetime.date.today().year:
+        page.locator("nav[aria-label='Days year'] button[aria-label='Next year']").click()
+        expect(page.locator("nav[aria-label='Days year'] .year-step-v")).to_have_text(
+            str(target.year)
+        )
+    page.locator(".log-strip .plan-mini").nth(target.month - 1).click()
     page.wait_for_selector(f"button.log-cal-day[aria-label='{target_iso}']", timeout=5000)
 
 
@@ -252,11 +289,7 @@ class TestGhostsElsewhere:
         mon, _, _ = _next_week_days()
         with httpx.Client(base_url=base_url) as c:
             c.post("/api/plans", json={"dates": [mon], "day_type": "flex", "notes": "long weekend"})
-        page.goto(f"{base_url}/#days")
-        page.wait_for_selector("form", timeout=5000)
-        target = datetime.date.fromisoformat(mon)
-        if target.month != datetime.date.today().month:
-            page.locator("button.log-cal-nav[aria-label='Next month']").click()
+        _open_log_month(page, base_url, mon)
         _wait_ghost(page, mon)
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         page.wait_for_function(
@@ -268,10 +301,7 @@ class TestGhostsElsewhere:
         mon, _, _ = _next_week_days()
         with httpx.Client(base_url=base_url) as c:
             c.post("/api/plans", json={"dates": [mon], "day_type": "vacation"})
-        page.goto(f"{base_url}/#days")
-        page.wait_for_selector("form", timeout=5000)
-        if datetime.date.fromisoformat(mon).month != datetime.date.today().month:
-            page.locator("button.log-cal-nav[aria-label='Next month']").click()
+        _open_log_month(page, base_url, mon)
         _wait_ghost(page, mon)
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         page.wait_for_function(
