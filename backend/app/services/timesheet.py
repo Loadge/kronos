@@ -307,9 +307,6 @@ class BlockRow:
     eur: str  # "" for a USD block without a rate
     missing_fx: bool
     notes: str
-    # A money block: no hours, no times and no rate; `label` stands where the times are.
-    money: bool = False
-    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -470,27 +467,20 @@ def build_freelance_timesheet(
     entries: list[tuple[tuple, BlockRow | PayoutRow, object, bool]] = []
     for b in blocks:
         eur = b.amount_eur
-        is_money = getattr(b, "kind", "time") == "money"
-        # What the block was for goes before its note: the task, else the project.
-        task, project = getattr(b, "task", None), getattr(b, "project", None)
-        what = task.name if task else (project.name if project else "")
-        notes = " · ".join(x for x in (what, b.notes or "") if x)
         row = BlockRow(
             date=b.date,
             day=f"{b.date.day:02d}",
             weekday=b.date.strftime("%a"),
             weekend=b.date.weekday() not in week,
             source=b.source.name,
-            hours="" if is_money else fmt_hours(b.minutes / 60.0, hours_style),
+            hours=fmt_hours(b.minutes / 60.0, hours_style),
             start=b.start_time or "",
             end=b.end_time or "",
-            rate="" if is_money else fmt_money(b.rate, b.currency),
+            rate=fmt_money(b.rate, b.currency),
             amount=fmt_money(b.amount, b.currency),
             eur="" if eur is None else fmt_money(eur),
             missing_fx=eur is None,
-            notes=notes,
-            money=is_money,
-            label=(getattr(b, "label", None) or "Money") if is_money else "",
+            notes=b.notes or "",
         )
         entries.append(((b.date, 0, b.id or 0, 0), row, b, False))
     if paid:

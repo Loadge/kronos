@@ -298,7 +298,7 @@ class TestARestoreIsWhatTheMigrationGives:
                 again = c.get("/api/backup").json()
         finally:
             fastapi_app.dependency_overrides.clear()
-        assert again["version"] == 7
+        assert again["version"] == 6
         assert not any("role" in a for a in again["accounts"])
         assert not any(
             {"default_account_id", "default_from_account_id"} & s.keys()
@@ -366,7 +366,7 @@ class TestTheRoundTrip:
                 backup = raw.json()
         finally:
             fastapi_app.dependency_overrides.clear()
-        assert backup["version"] == 7
+        assert backup["version"] == 6
         assert {x["name"]: x["position"] for x in backup["accounts"]} == {
             name: position * 3 + 7 for name, position in started_as.items()
         }
@@ -814,7 +814,6 @@ NEW_HEADER = [
     "amount_4",
     "currency_4",
 ]
-ARRIVED = ["arrived_on"]  # the column the payouts CSV gained after the legs
 
 
 class TestThePayoutsCsvShowsTheChain:
@@ -833,22 +832,22 @@ class TestThePayoutsCsvShowsTheChain:
     def test_the_header_is_the_old_one_without_the_sent_side_and_twelve_more(self, rows):
         old = next(csv.reader(io.StringIO(_era_answers("v57")["payouts_csv"])))
         assert old == OLD_HEADER  # the control: the old header is what the old code wrote
-        assert rows[0] == [c for c in OLD_HEADER if c not in DROPPED] + NEW_HEADER + ARRIVED
-        assert len(rows[0]) == 31
+        assert rows[0] == [c for c in OLD_HEADER if c not in DROPPED] + NEW_HEADER
+        assert len(rows[0]) == 30
 
     def test_a_two_account_payout_fills_two_legs_and_leaves_six_empty(self, rows):
         (row,) = [r for r in rows[1:] if r[0] == W45 and r[2] == "Northwind Labs"]
-        assert row[18:] == ["Stripe", "999.00", "USD", "Main bank", "894.76", "EUR"] + [""] * 7
+        assert row[18:] == ["Stripe", "999.00", "USD", "Main bank", "894.76", "EUR"] + [""] * 6
 
     def test_a_one_account_payout_fills_only_the_first_three(self, rows):
         (row,) = [r for r in rows[1:] if r[0] == "2026-06-01" and r[2] == "Northwind Labs"]
-        assert row[18:] == ["Main bank", "1650.00", "EUR"] + [""] * 10
+        assert row[18:] == ["Main bank", "1650.00", "EUR"] + [""] * 9
 
     def test_a_coin_is_written_with_eight_decimals(self, rows):
         (row,) = [r for r in rows[1:] if r[0] == "2026-06-15" and r[2] == "Northwind Labs"]
         assert row[18:21] == ["Cold wallet", "0.02100000", "BTC"]
-        assert row[21:] == [""] * 10
+        assert row[21:] == [""] * 9
 
     def test_every_row_is_as_wide_as_the_header(self, rows):
-        assert {len(r) for r in rows} == {31}
+        assert {len(r) for r in rows} == {30}
         assert len(rows) == 1 + 18

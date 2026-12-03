@@ -360,14 +360,12 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
-# 7: projects (with shortcuts) and tasks; a block's project, task, kind, fixed amount and label;
-# a payout's arrival day;
 # 6: no account role, no default accounts of a source, no sent side of a payout: the chains say it;
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 7
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+BACKUP_VERSION = 6
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6)
 
 
 class PlanIn(BaseModel):
@@ -407,9 +405,6 @@ class RestoreIn(BaseModel):
     freelance_blocks: list[FreelanceBlockBackup] = Field(default_factory=list)
     freelance_tax_years: list[FreelanceTaxYearIn] = Field(default_factory=list)
     freelance_payouts: list[FreelancePayoutBackup] = Field(default_factory=list)
-    # Version 7. A file of an older version has none.
-    freelance_projects: list[FreelanceProjectBackup] = Field(default_factory=list)
-    freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
 
 
 class CountryOut(BaseModel):
@@ -708,14 +703,8 @@ class _BlockDuration(BaseModel):
     start_time: HHMM | None = None
     end_time: HHMM | None = None
 
-    def _is_money(self) -> bool:
-        """A money block has no duration to resolve; the subclasses that can be one say so."""
-        return False
-
     @model_validator(mode="after")
     def _resolve(self):
-        if self._is_money():
-            return self
         if (self.start_time is None) != (self.end_time is None):
             raise ValueError("give both start_time and end_time, or neither")
         if self.start_time and self.end_time:
@@ -735,16 +724,12 @@ class _BlockDuration(BaseModel):
         return int(round(self.hours * 60))
 
 
-BLOCK_KINDS = ("time", "money")
-BlockKind = Annotated[str, StringConstraints(pattern=r"^(" + "|".join(BLOCK_KINDS) + r")$")]
-MAX_MONEY = 10_000_000
+class FreelanceBlockIn(_BlockDuration):
+    """Body for POST /api/freelance/blocks.
 
-
-class _BlockBody(_BlockDuration):
-    """What a block body shares: the day, the source, what it is for, and its kind.
-
-    A ``time`` block is hours (or a start and an end) at a rate. A ``money`` block is an
-    ``amount`` with no hours, start, end or rate. ``task_id`` alone is enough to say the project.
+    The rate and currency are the source's unless ``rate`` is given (a one-off price). A USD
+    block takes the ECB rate of its date unless ``fx_rate`` is given; ``fx_rate`` on a EUR
+    block is ignored.
     """
 
     date: date_
@@ -752,64 +737,20 @@ class _BlockBody(_BlockDuration):
     notes: str | None = None
     rate: float | None = Field(default=None, gt=0, le=100000)
     fx_rate: float | None = Field(default=None, gt=0)
-    project_id: int | None = None
-    task_id: int | None = None
-    amount: float | None = Field(default=None, gt=0, le=MAX_MONEY)
-    label: str | None = Field(default=None, max_length=40)
-
-    def _kind(self) -> str:
-        raise NotImplementedError
-
-    def _is_money(self) -> bool:
-        return self._kind() == "money"
-
-    @model_validator(mode="after")
-    def _kind_rules(self):
-        if self._is_money():
-            if (
-                self.hours is not None
-                or self.start_time is not None
-                or self.end_time is not None
-                or self.rate is not None
-            ):
-                raise ValueError("a money block has no hours, start, end or rate")
-            if self.amount is None:
-                raise ValueError("a money block needs an amount")
-        elif self.amount is not None:
-            raise ValueError("amount is for a money block; a time block is hours at a rate")
-        return self
 
 
-class FreelanceBlockIn(_BlockBody):
-    """Body for POST /api/freelance/blocks.
-
-    The rate and currency are the source's unless ``rate`` is given (a one-off price); for a block
-    of a project, the project's rate when it is paid by the hour and none when it is paid by blocks.
-    A USD block takes the ECB rate of its date unless ``fx_rate`` is given; ``fx_rate`` on a EUR
-    block is ignored.
-    """
-
-    kind: BlockKind = "time"
-
-    def _kind(self) -> str:
-        return self.kind
-
-
-class FreelanceBlockUpdate(_BlockBody):
+class FreelanceBlockUpdate(_BlockDuration):
     """Body for PUT /api/freelance/blocks/{id}: the same, the date included.
 
-    The stored rate and currency stay unless ``rate`` is given or the source or the project
-    changes (then the new owner's rate applies); the stored ``fx_rate`` stays unless given. The
-    project, the task and the label stay when left out and are cleared when given as null. The
-    kind cannot change: left out, it is the stored one (told by ``amount`` being there or not).
+    The stored rate and currency stay unless ``rate`` is given or the source changes (then
+    the new source's rate applies); the stored ``fx_rate`` stays unless given.
     """
 
-    kind: BlockKind | None = None
-
-    def _kind(self) -> str:
-        if self.kind is not None:
-            return self.kind
-        return "money" if self.amount is not None else "time"
+    date: date_
+    source_id: int
+    notes: str | None = None
+    rate: float | None = Field(default=None, gt=0, le=100000)
+    fx_rate: float | None = Field(default=None, gt=0)
 
 
 class FreelanceBlockOut(BaseModel):
@@ -829,243 +770,18 @@ class FreelanceBlockOut(BaseModel):
     amount_eur: float | None  # None for a USD block without a rate
     effective_eur: float | None  # what counts: its share of the week's payout, else amount_eur
     payout_id: int | None  # the payout of its source and week, when there is one
-    project_id: int | None
-    project_name: str | None
-    task_id: int | None
-    task_name: str | None
-    kind: str  # 'time' or 'money'; for a money block `amount` is its fixed amount, hours are 0
-    label: str | None
-
-
-# ---------- projects and tasks -------------------------------------------------------
-
-PayMode = Annotated[str, StringConstraints(pattern=r"^(hourly|blocks)$")]
-Verdict = Annotated[str, StringConstraints(pattern=r"^(accepted|rejected|given_up)$")]
-MAX_SHORTCUTS = 8
-
-
-def _clean_name(value: str) -> str:
-    value = value.strip()
-    if not 1 <= len(value) <= 100:
-        raise ValueError("name must be 1 to 100 characters")
-    return value
-
-
-class ShortcutIn(BaseModel):
-    """An amount a project offers as a button for a money block."""
-
-    label: str = Field(..., min_length=1, max_length=40)
-    amount: float = Field(..., gt=0, le=MAX_MONEY)
-
-    @field_validator("label")
-    @classmethod
-    def _label(cls, value: str) -> str:
-        value = value.strip()
-        if not 1 <= len(value) <= 40:
-            raise ValueError("label must be 1 to 40 characters")
-        return value
-
-
-class ShortcutOut(BaseModel):
-    label: str
-    amount: float
-
-
-class _ProjectHours(BaseModel):
-    min_hours: float | None = Field(default=None, gt=0, le=1000)
-    target_hours: float | None = Field(default=None, gt=0, le=1000)
-
-    @model_validator(mode="after")
-    def _min_below_target(self):
-        if (
-            self.min_hours is not None
-            and self.target_hours is not None
-            and self.min_hours > self.target_hours
-        ):
-            raise ValueError("min_hours cannot be above target_hours")
-        return self
-
-
-class FreelanceProjectIn(_ProjectHours):
-    """Body for POST /api/freelance/projects: a piece of work under a source, paid by the hour
-    (``hourly_rate`` needed) or by blocks of money (no rate)."""
-
-    source_id: int
-    name: str = Field(..., min_length=1, max_length=100)
-    pay_mode: PayMode
-    hourly_rate: float | None = Field(default=None, gt=0, le=100000)
-    shortcuts: list[ShortcutIn] = Field(default_factory=list, max_length=MAX_SHORTCUTS)
-
-    _name = field_validator("name")(_clean_name)
-
-    @model_validator(mode="after")
-    def _rate_goes_with_the_mode(self):
-        if self.pay_mode == "hourly" and self.hourly_rate is None:
-            raise ValueError("a project paid by the hour needs an hourly_rate")
-        if self.pay_mode == "blocks" and self.hourly_rate is not None:
-            raise ValueError("a project paid by blocks has no hourly_rate")
-        return self
-
-
-class FreelanceProjectUpdate(_ProjectHours):
-    """Body for PUT /api/freelance/projects/{id}. A field left out is kept; ``min_hours`` and
-    ``target_hours`` given as null are cleared; ``shortcuts`` given replaces the list. The source
-    cannot change. What the new pay mode and rate must be together is checked against the stored
-    project."""
-
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    pay_mode: PayMode | None = None
-    hourly_rate: float | None = Field(default=None, gt=0, le=100000)
-    archived: bool | None = None
-    shortcuts: list[ShortcutIn] | None = Field(default=None, max_length=MAX_SHORTCUTS)
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, value: str | None) -> str | None:
-        return None if value is None else _clean_name(value)
-
-
-class FreelanceTotals(BaseModel):
-    """What a set of blocks adds up to, through the one rule that counts freelance money."""
-
-    blocks: int
-    minutes: int
-    hours: float
-    amount: float  # the blocks' own estimates, in the source's currency
-    amount_eur: float | None  # their estimates in euros; None when one has no rate
-    effective_eur: float | None  # what counts (a paid week counts its share); None when missing
-    eur_per_hour: float | None  # effective_eur over the hours; None without either
-
-
-class FreelanceTaskIn(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
-
-    _name = field_validator("name")(_clean_name)
-
-
-class FreelanceTaskUpdate(BaseModel):
-    """Body for PUT /api/freelance/tasks/{id}. ``closed_on`` a date closes the task, null reopens it
-    and clears the verdict; a verdict needs a closed task."""
-
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    closed_on: date_ | None = None
-    verdict: Verdict | None = None
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, value: str | None) -> str | None:
-        return None if value is None else _clean_name(value)
-
-
-class FreelanceTaskOut(FreelanceTotals):
-    id: int
-    project_id: int
-    name: str
-    closed_on: date_ | None
-    verdict: str | None
-    is_open: bool
-    position: int
-
-
-class FreelanceProjectOut(FreelanceTotals):
-    id: int
-    source_id: int
-    source_name: str
-    currency: str  # the source's
-    name: str
-    pay_mode: str
-    hourly_rate: float | None
-    min_hours: float | None
-    target_hours: float | None
-    archived: bool
-    position: int
-    shortcuts: list[ShortcutOut]
-    tasks: list[FreelanceTaskOut]
 
 
 class FreelanceBlockBackup(BaseModel):
-    """A block as the backup carries it. A time block has minutes above zero, no fixed amount and a
-    rate of zero or more (zero: the snapshot of a project paid by blocks); a money block has
-    0 minutes and a fixed amount above zero. A file before version 7 has only time blocks."""
-
     date: date_
     source_id: int
-    minutes: int = Field(..., ge=0, le=24 * 60)
+    minutes: int = Field(..., gt=0, le=24 * 60)
     start_time: HHMM | None = None
     end_time: HHMM | None = None
     notes: str | None = None
-    rate: float = Field(..., ge=0)
+    rate: float = Field(..., gt=0)
     currency: Currency = "EUR"
     fx_rate: float | None = Field(default=None, gt=0)
-    # Version 7. Absent: a time block with no project or task.
-    project_id: int | None = None
-    task_id: int | None = None
-    kind: Annotated[str, StringConstraints(pattern=r"^(time|money)$")] = "time"
-    fixed_amount: float | None = None
-    label: str | None = Field(default=None, max_length=40)
-
-    @model_validator(mode="after")
-    def _shape_of_its_kind(self):
-        day = self.date.isoformat()
-        if self.kind == "time":
-            if self.minutes <= 0:
-                raise ValueError(f"freelance block on {day} is a time block with no minutes")
-            if self.fixed_amount is not None:
-                raise ValueError(f"freelance block on {day} is a time block with a fixed amount")
-        else:
-            if self.minutes != 0:
-                raise ValueError(f"freelance block on {day} is a money block with minutes")
-            if self.fixed_amount is None or self.fixed_amount <= 0:
-                raise ValueError(
-                    f"freelance block on {day} is a money block without a fixed amount above zero"
-                )
-        return self
-
-
-class ShortcutBackup(BaseModel):
-    label: str = Field(..., min_length=1, max_length=40)
-    amount: float = Field(..., gt=0)
-
-
-class FreelanceProjectBackup(BaseModel):
-    """A project as the backup carries it (version 7): with its id, which tasks and blocks
-    reference, and its shortcuts in order."""
-
-    id: int
-    source_id: int
-    name: str = Field(..., min_length=1, max_length=100)
-    pay_mode: PayMode
-    hourly_rate: float | None = Field(default=None, gt=0)
-    min_hours: float | None = Field(default=None, gt=0)
-    target_hours: float | None = Field(default=None, gt=0)
-    archived: bool = False
-    position: int = 0
-    shortcuts: list[ShortcutBackup] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def _shape_of_its_mode(self):
-        if self.pay_mode == "hourly" and self.hourly_rate is None:
-            raise ValueError(f"project {self.name!r} is paid by the hour and has no hourly_rate")
-        if self.pay_mode == "blocks" and self.hourly_rate is not None:
-            raise ValueError(f"project {self.name!r} is paid by blocks and has an hourly_rate")
-        if (
-            self.min_hours is not None
-            and self.target_hours is not None
-            and self.min_hours > self.target_hours
-        ):
-            raise ValueError(f"project {self.name!r} has min_hours above target_hours")
-        return self
-
-
-class FreelanceTaskBackup(BaseModel):
-    """A task as the backup carries it (version 7)."""
-
-    id: int
-    project_id: int
-    name: str = Field(..., min_length=1, max_length=100)
-    closed_on: date_ | None = None
-    verdict: Verdict | None = None
-    position: int = 0
 
 
 def _must_be_monday(value: date_) -> date_:
@@ -1105,9 +821,7 @@ class FreelancePayoutIn(BaseModel):
 
     ``legs`` (1 to 4 accounts, in order, none twice) is the chain the money went through; the last
     one is what the payout is worth. ``paid_on`` is the day the money landed (default: the week's
-    Sunday); its rate is the ECB's or CoinGecko's of that day. ``arrived_on`` is the day the money
-    arrived, when it differs from the week's Sunday: it is stored, and its rate beats ``paid_on``'s
-    (left out on an update it keeps the stored one; null clears it). ``eur_amount`` is what it was
+    Sunday); its rate is the ECB's or CoinGecko's of that day. ``eur_amount`` is what it was
     worth in euros, typed by hand: it beats any rate. A field this model does not know is
     ignored, never stored.
     """
@@ -1116,7 +830,6 @@ class FreelancePayoutIn(BaseModel):
     week_start: date_
     note: str | None = None
     paid_on: date_ | None = None
-    arrived_on: date_ | None = None
     eur_amount: float | None = Field(default=None, gt=0)
     legs: list[PayoutLegIn]
 
@@ -1141,7 +854,6 @@ class FreelancePayoutOut(BaseModel):
     account_name: str | None
     rate_source: str | None  # ECB, CoinGecko or manual; None for EUR
     rate_date: date_ | None
-    arrived_on: date_ | None  # the day the money arrived, when it was typed; its rate is used
     billed_amount: float  # the week's estimate in the source's currency
     billed_currency: str
     billed_eur: float | None  # that estimate at the ECB rate of rate_date
@@ -1193,7 +905,6 @@ class FreelancePayoutBackup(BaseModel):
     account_id: int | None = None
     rate_source: str | None = None
     rate_date: date_ | None = None
-    arrived_on: date_ | None = None  # version 7: the day the money arrived, when it was typed
     # Read from a file of version 5 or older, which says what was sent here; never written.
     sent_amount: float | None = Field(default=None, gt=0)
     sent_currency: Currency | None = None

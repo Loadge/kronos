@@ -556,9 +556,7 @@ def test_f_a_hold_of_350_ms_carries_the_name_and_the_page_does_not_scroll(base_u
     x, y = _hold(page, cdp, C, 640)
     target = _slot(page, S2, 1)
     tx, ty = _centre(target)
-    # Clear of the top edge and well above the finger: each source now ends in a row for its
-    # projects, which puts the boxes of the second one further from the names.
-    assert 40 < ty < 560, f"the box is not on the screen with the name: {ty}"
+    assert 100 < ty < 560, f"the box is not on the screen with the name: {ty}"
     hold(page, HOLD)  # the hold is the behaviour under test
     expect(_ghosts(page)).to_have_count(1)
     expect(_chip(page, C)).to_have_class(re.compile(r"\blifted\b"))

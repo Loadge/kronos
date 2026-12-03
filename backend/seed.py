@@ -32,11 +32,8 @@ from app.models import (  # noqa: E402
     DayType,
     FreelanceBlock,
     FreelancePayout,
-    FreelanceProject,
-    FreelanceTask,
     IncomeSource,
     Plan,
-    ProjectShortcut,
     WorkEntry,
 )
 from app.routers.freelance import _settle_chain  # noqa: E402
@@ -380,14 +377,6 @@ def build_freelance(session: Session, today: date | None = None) -> list[Freelan
             _add_sample_payouts(
                 session, [by_name[name] for name, *_ in SAMPLE_SOURCES], blocks, today
             )
-            first = by_name[SAMPLE_SOURCES[0][0]]
-            paid = {
-                p.week_start
-                for p in session.scalars(
-                    select(FreelancePayout).where(FreelancePayout.source_id == first.id)
-                )
-            }
-            blocks = blocks + add_sample_projects(session, first, today, paid)
     return blocks
 
 
@@ -429,158 +418,6 @@ def _add_sample_payouts(
             note="sample payout" if delta else None,
         )
     session.flush()
-
-
-# The sample projects of the first source: one paid by blocks of money, with five tasks, and one
-# paid by the hour. Each task is (name, verdict or None for an open one).
-SAMPLE_PROJECT = "Code reviews"
-SAMPLE_SHORTCUTS = (("Finished", 100.0), ("Accepted", 400.0), ("Bonus", 1000.0))
-SAMPLE_HOURLY_PROJECT = "Advisory"
-SAMPLE_TASKS = (
-    ("atlas-api", None),
-    ("ledger-cli", None),
-    ("harbor-ui", "accepted"),
-    ("quill-docs", "rejected"),
-    ("tide-sync", "given_up"),
-)
-
-
-def _find_or_make(session: Session, model, make, **where):
-    """The row of `model` with these column values, or the one `make()` builds (added, flushed)."""
-    found = session.scalar(select(model).filter_by(**where))
-    if found is None:
-        found = make()
-        session.add(found)
-        session.flush()
-    return found
-
-
-def add_sample_projects(
-    session: Session, source: IncomeSource, today: date, paid_weeks: set[date] = frozenset()
-) -> list[FreelanceBlock]:
-    """Two projects under `source`, with their tasks and blocks, relative to `today`: "Code
-    reviews" is paid by blocks of money (shortcuts, paid from 4 h, target 6 h), with two open
-    tasks (this week and last) and three closed ones with a verdict (the weeks before);
-    "Advisory" is paid by the hour at the source's rate.
-
-    Rows are what the API stores: a time block of a project paid by blocks has rate 0.0, a money
-    block has no minutes, no times and a fixed amount. The projects and tasks are found again
-    when they exist (a second seed makes none twice); the blocks are the caller's to have wiped.
-    A block that would fall in a week in `paid_weeks` goes a week earlier, so a sample payout
-    keeps the gap it was made with. Adds to `session`, flushed, not committed."""
-    monday = today - timedelta(days=today.weekday())
-
-    def day(weeks_back: int, weekday: int) -> date:
-        while monday - timedelta(weeks=weeks_back) in paid_weeks:
-            weeks_back += 1
-        return min(today, monday - timedelta(weeks=weeks_back) + timedelta(days=weekday))
-
-    def project(name, pay_mode, rate, min_hours, target_hours, shortcuts) -> FreelanceProject:
-        found = _find_or_make(
-            session,
-            FreelanceProject,
-            lambda: FreelanceProject(
-                source_id=source.id,
-                name=name,
-                pay_mode=pay_mode,
-                hourly_rate=rate,
-                min_hours=min_hours,
-                target_hours=target_hours,
-                position=len(source.projects),
-                shortcuts=[
-                    ProjectShortcut(position=i, label=label, amount=amount)
-                    for i, (label, amount) in enumerate(shortcuts)
-                ],
-            ),
-            source_id=source.id,
-            name=name,
-        )
-        return found
-
-    code = project(SAMPLE_PROJECT, "blocks", None, 4.0, 6.0, SAMPLE_SHORTCUTS)
-    advisory = project(SAMPLE_HOURLY_PROJECT, "hourly", source.hourly_rate, None, None, ())
-    tasks = {
-        name: _find_or_make(
-            session,
-            FreelanceTask,
-            lambda i=i, name=name: FreelanceTask(project_id=code.id, name=name, position=i),
-            project_id=code.id,
-            name=name,
-        )
-        for i, (name, _verdict) in enumerate(SAMPLE_TASKS)
-    }
-
-    blocks: list[FreelanceBlock] = []
-
-    def block(owner, task, when: date, minutes: int, start: str | None, note: str | None = None):
-        end = _fmt(int(start[:2]) * 60 + int(start[3:]) + minutes) if start else None
-        blocks.append(
-            FreelanceBlock(
-                date=when,
-                source_id=source.id,
-                project_id=owner.id,
-                task_id=None if task is None else tasks[task].id,
-                kind="time",
-                minutes=minutes,
-                start_time=start,
-                end_time=end,
-                notes=note,
-                rate=0.0 if owner.pay_mode == "blocks" else owner.hourly_rate,
-                currency=source.currency,
-                fx_rate=SAMPLE_FX if source.currency == "USD" else None,
-            )
-        )
-
-    def money(task: str, when: date, label: str, amount: float, note: str | None = None):
-        blocks.append(
-            FreelanceBlock(
-                date=when,
-                source_id=source.id,
-                project_id=code.id,
-                task_id=tasks[task].id,
-                kind="money",
-                minutes=0,
-                notes=note,
-                rate=0.0,
-                fixed_amount=amount,
-                label=label,
-                currency=source.currency,
-                fx_rate=SAMPLE_FX if source.currency == "USD" else None,
-            )
-        )
-
-    # open: atlas-api 1.5 + 2 = 3.5 h; ledger-cli 2.25 + 2 + 2 = 6.25 h and a "Finished"
-    block(code, "atlas-api", day(0, 1), 90, "18:00", "first pass on the routes")
-    block(code, "atlas-api", day(1, 3), 120, "18:30")
-    block(code, "ledger-cli", day(0, 0), 135, None)
-    block(code, "ledger-cli", day(1, 1), 120, "19:00", "parser and tests")
-    block(code, "ledger-cli", day(1, 3), 120, "18:00")
-    money("ledger-cli", day(1, 3), "Finished", 100.0)
-    # closed: harbor-ui 3 + 3 = 6 h (accepted), quill-docs 2.5 + 2.5 = 5 h (rejected),
-    # tide-sync 1.25 h (given up)
-    block(code, "harbor-ui", day(3, 1), 180, None, "components")
-    block(code, "harbor-ui", day(2, 3), 180, "18:00")
-    money("harbor-ui", day(2, 3), "Finished", 100.0)
-    money("harbor-ui", day(2, 4), "Accepted", 400.0)
-    block(code, "quill-docs", day(4, 1), 150, "18:30")
-    block(code, "quill-docs", day(4, 3), 150, "18:30", "guide and examples")
-    money("quill-docs", day(4, 3), "Finished", 100.0)
-    block(code, "tide-sync", day(3, 2), 75, None)
-    # paid by the hour: two blocks at the source's rate, no task
-    block(advisory, None, day(0, 1), 90, "10:00", "kickoff call")
-    block(advisory, None, day(1, 4), 60, None, "architecture notes")
-
-    closed_on = {
-        "harbor-ui": day(2, 4),
-        "quill-docs": day(4, 4),
-        "tide-sync": day(3, 3),
-    }
-    for name, verdict in SAMPLE_TASKS:
-        tasks[name].closed_on = closed_on.get(name)
-        tasks[name].verdict = verdict
-    session.add_all(blocks)
-    session.flush()
-    return blocks
 
 
 def main() -> None:

@@ -220,9 +220,7 @@ class TestDashboardCard:
         src = _source(base_url)
         with httpx.Client(base_url=base_url) as c:
             c.put(f"/api/freelance/tax-years/{YEAR}", json={"year": YEAR, "set_aside_share": 0.3})
-        # A day of this week AND of this month: the Monday, unless the week began last month.
-        day = max(MONDAY, TODAY.replace(day=1))
-        _block(base_url, date=day.isoformat(), source_id=src, hours=2)  # 120 EUR this week
+        _block(base_url, date=MONDAY.isoformat(), source_id=src, hours=2)  # 120 EUR this week
         page.goto(f"{base_url}/#dashboard")
         card = page.locator("[data-testid='freelance-card']")
         card.wait_for(timeout=5000)
@@ -234,7 +232,9 @@ class TestDashboardCard:
         text = card.inner_text()
         assert "€120.00" in text and "2h" in text
         assert "€36.00" in text  # 30% of the month's 120
-        assert page.locator(f".wd[aria-label*='{day.isoformat()}'] .wd-fl").inner_text() == "⚡2h"
+        assert (
+            page.locator(f".wd[aria-label*='{MONDAY.isoformat()}'] .wd-fl").inner_text() == "⚡2h"
+        )
         # the employee hero is untouched: nothing logged, so ±0
         assert page.locator(".hero-num").inner_text().startswith("±0.00")
         card.click()

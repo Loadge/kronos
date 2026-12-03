@@ -37,11 +37,6 @@ a component.
   account boxes of an income source (`.chain`, `.slot`), the account name that is dragged into a box
   (`.acct-chip`) and the seal that a Confirm drops in Weeks (`.seal`). `UI_GUIDE.md` describes each one
   under "Words you will meet".
-- The coin chip (`.fl-cut`) is a small pill in the coin gold with a coin on its left, for an amount that one press logs
-  ("Finished $100.00"). It lifts on hover and presses on click, it is inert while its request is out, and a coin of the
-  payout kind flies from it to the card's total. In Options the same pill is only shown (`.fl-cut--show`). Its plain
-  sibling, with no coin and in muted outline, is "Other amount".
-- The task chip (`.task-chip`, in `.fl-open` under the Dashboard's Freelance card) is a small outline pill with the task's name in figures, a bar of its hours against the project's target and "3.5h of 6h". The bar is brass, and the deficit colour while the task is under its project's minimum; with no target there is no bar. It lifts on hover, presses on click and fills its bar once when it appears; it is a sibling of the card's own button, never inside it. The arrival chip of a payout (`.arr`) is its dashed cousin: a date field, dashed while empty and solid teal once a day is set.
 - From 1100px a form card may have a rail beside it with the result and the main button. Below that
   it is one column.
 - Less text: a card title does not need a hint line. If a label is clear, nothing explains it. Tabs

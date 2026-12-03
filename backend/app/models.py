@@ -205,11 +205,6 @@ class IncomeSource(Base):
 
     blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="source")
     payouts: Mapped[list[FreelancePayout]] = relationship(back_populates="source")
-    projects: Mapped[list[FreelanceProject]] = relationship(
-        back_populates="source",
-        cascade="all, delete-orphan",
-        order_by="FreelanceProject.position",
-    )
     # The accounts it is usually paid through, in order (none to four of them).
     chain: Mapped[list[SourceAccount]] = relationship(
         back_populates="source",
@@ -243,121 +238,6 @@ class SourceAccount(Base):
     account: Mapped[Account] = relationship()
 
 
-class FreelanceProject(Base):
-    """A piece of work under an income source, paid by the hour or by blocks of money.
-
-    ``pay_mode`` 'hourly' bills ``hourly_rate`` for every hour logged to it; 'blocks' bills
-    nothing by the hour: its money comes in as money blocks (``shortcuts`` are the amounts the
-    page offers for them). ``min_hours`` and ``target_hours`` are what the work is expected to
-    take. Deleting a source deletes its projects, but a project with blocks cannot be deleted
-    (the blocks would lose what they were for): it is archived instead.
-    """
-
-    __tablename__ = "freelance_projects"
-    __table_args__ = (
-        UniqueConstraint("source_id", "name", name="uq_freelance_projects_name"),
-        CheckConstraint("pay_mode IN ('hourly', 'blocks')", name="ck_freelance_projects_pay_mode"),
-        CheckConstraint(
-            "(pay_mode = 'hourly' AND hourly_rate IS NOT NULL AND hourly_rate > 0)"
-            " OR (pay_mode = 'blocks' AND hourly_rate IS NULL)",
-            name="ck_freelance_projects_rate",
-        ),
-        CheckConstraint(
-            "(min_hours IS NULL OR min_hours > 0) AND (target_hours IS NULL OR target_hours > 0)"
-            " AND (min_hours IS NULL OR target_hours IS NULL OR min_hours <= target_hours)",
-            name="ck_freelance_projects_hours",
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    source_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("income_sources.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    pay_mode: Mapped[str] = mapped_column(String(8), nullable=False)
-    hourly_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
-    min_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
-    target_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
-    archived: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="0"
-    )
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-
-    source: Mapped[IncomeSource] = relationship(back_populates="projects")
-    shortcuts: Mapped[list[ProjectShortcut]] = relationship(
-        back_populates="project",
-        cascade="all, delete-orphan",
-        order_by="ProjectShortcut.position",
-    )
-    tasks: Mapped[list[FreelanceTask]] = relationship(
-        back_populates="project",
-        cascade="all, delete-orphan",
-        order_by="FreelanceTask.position",
-    )
-    blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="project")
-
-
-class ProjectShortcut(Base):
-    """One amount a project offers as a button when a money block is logged: a ``label`` and an
-    ``amount`` above zero, in the order of ``position``."""
-
-    __tablename__ = "freelance_project_shortcuts"
-    __table_args__ = (
-        UniqueConstraint("project_id", "position", name="uq_freelance_project_shortcuts_position"),
-        CheckConstraint("amount > 0", name="ck_freelance_project_shortcuts_amount"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    project_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("freelance_projects.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    position: Mapped[int] = mapped_column(Integer, nullable=False)
-    label: Mapped[str] = mapped_column(String(40), nullable=False)
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
-
-    project: Mapped[FreelanceProject] = relationship(back_populates="shortcuts")
-
-
-class FreelanceTask(Base):
-    """A task of a project. It is open until ``closed_on`` is set; a closed task may carry a
-    ``verdict`` ('accepted', 'rejected' or 'given_up'), and an open one never does. A task with
-    blocks cannot be deleted."""
-
-    __tablename__ = "freelance_tasks"
-    __table_args__ = (
-        UniqueConstraint("project_id", "name", name="uq_freelance_tasks_name"),
-        CheckConstraint(
-            "verdict IS NULL OR verdict IN ('accepted', 'rejected', 'given_up')",
-            name="ck_freelance_tasks_verdict",
-        ),
-        CheckConstraint(
-            "verdict IS NULL OR closed_on IS NOT NULL", name="ck_freelance_tasks_verdict_closed"
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    project_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("freelance_projects.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    closed_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
-    verdict: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-
-    project: Mapped[FreelanceProject] = relationship(back_populates="tasks")
-    blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="task")
-
-    @property
-    def is_open(self) -> bool:
-        return self.closed_on is None
-
-
 class FreelanceBlock(Base):
     """Hours worked as a freelancer: several per day if need be, each billed to one source.
 
@@ -367,25 +247,9 @@ class FreelanceBlock(Base):
     entered as a start and an end keeps them too. ``rate`` / ``currency`` are the source's
     at save time; ``fx_rate`` is the ECB's USD per EUR on the block's date (None for EUR, or
     when no rate was available), taken once and never fetched again.
-
-    A block is either a ``time`` block (``minutes`` above zero, billed at ``rate``) or a ``money``
-    block (``minutes`` 0 and a ``fixed_amount`` above zero, with an optional ``label``): money
-    that is not hours, such as a task accepted or a milestone. ``rate`` stays not null: a money
-    block stores 0.0, and so does a time block of a project paid by blocks (its snapshot: it
-    bills nothing by the hour). ``project`` and ``task`` are optional, and a project or task with
-    blocks cannot be deleted. The CHECK below keeps a block from being both kinds.
     """
 
     __tablename__ = "freelance_blocks"
-    __table_args__ = (
-        CheckConstraint("kind IN ('time', 'money')", name="ck_freelance_blocks_kind"),
-        CheckConstraint(
-            "(kind = 'time' AND minutes > 0 AND fixed_amount IS NULL)"
-            " OR (kind = 'money' AND minutes = 0"
-            " AND fixed_amount IS NOT NULL AND fixed_amount > 0)",
-            name="ck_freelance_blocks_kind_shape",
-        ),
-    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     date: Mapped[date_] = mapped_column(Date, nullable=False, index=True)
@@ -399,24 +263,8 @@ class FreelanceBlock(Base):
     rate: Mapped[float] = mapped_column(Float, nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     fx_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
-    project_id: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("freelance_projects.id", ondelete="RESTRICT"),
-        nullable=True,
-        index=True,
-    )
-    task_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("freelance_tasks.id", ondelete="RESTRICT"), nullable=True, index=True
-    )
-    kind: Mapped[str] = mapped_column(
-        String(5), nullable=False, default="time", server_default="time"
-    )
-    fixed_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
-    label: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     source: Mapped[IncomeSource] = relationship(back_populates="blocks", lazy="joined")
-    project: Mapped[FreelanceProject | None] = relationship(back_populates="blocks")
-    task: Mapped[FreelanceTask | None] = relationship(back_populates="blocks")
 
     @property
     def hours(self) -> float:
@@ -424,10 +272,7 @@ class FreelanceBlock(Base):
 
     @property
     def amount(self) -> float:
-        """What the block bills, in its own currency (unrounded): the fixed amount of a money
-        block, the hours at the rate of a time block."""
-        if self.kind == "money":
-            return self.fixed_amount or 0.0
+        """What the block bills, in its own currency (unrounded)."""
         return self.rate * self.minutes / 60.0
 
     @property
@@ -474,8 +319,6 @@ class FreelancePayout(Base):
     )
     rate_source: Mapped[str | None] = mapped_column(String(12), nullable=True)
     rate_date: Mapped[date_ | None] = mapped_column(Date, nullable=True)
-    # The day the money arrived, as it was typed. Null for every payout from before it existed.
-    arrived_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
 
     source: Mapped[IncomeSource] = relationship(back_populates="payouts", lazy="joined")
     account: Mapped[Account | None] = relationship(back_populates="payouts", lazy="joined")

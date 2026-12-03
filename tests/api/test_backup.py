@@ -48,7 +48,7 @@ class TestDownloadBackup:
         r = client.get("/api/backup")
         assert r.status_code == 200
         body = r.json()
-        assert body["version"] == 7  # `fraction`, freelance, payouts and chains ride along
+        assert body["version"] == 6  # `fraction`, freelance, payouts and chains ride along
         assert "exported_at" in body
         assert body["entries"] == []
         assert "settings" in body

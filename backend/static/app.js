@@ -131,9 +131,7 @@ function payStoredDrafts() {
     if (d.lines.length < 1 || d.lines.length > 4 || !(d.eur === null || typeof d.eur === 'string')) continue;
     const fine = l => l && typeof l === 'object' && (l.acc === null || Number.isInteger(l.acc)) && (l.typed === null || typeof l.typed === 'string');
     if (!d.lines.every(fine)) continue;
-    // a draft from before the day it arrived existed has none; a day is read back only as an ISO date
-    const arrived = typeof d.arrived === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.arrived) ? d.arrived : null;
-    kept[key] = { lines: d.lines.map(l => ({ acc: l.acc, typed: l.typed })), eur: d.eur, arrived };
+    kept[key] = { lines: d.lines.map(l => ({ acc: l.acc, typed: l.typed })), eur: d.eur };
   }
   return kept;
 }
@@ -383,14 +381,8 @@ function app() {
     payDrafts: payStoredDrafts(),   // `${source}|${week}` -> { lines: [{ acc, typed }], eur }: what was changed in a row and is not confirmed yet
     payWait: { sel: '', leaving: [], busy: false },  // the "Payouts waiting" row: the chip picked, the chips on their way out
     // the Log tab's block editor: `id` set while editing an existing block
-    flForm: { id: null, source_id: null, by: 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null, project_id: null, task_id: null, kind: 'time', amount: '', label: '', own: null },
+    flForm: { id: null, source_id: null, by: 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null },
     flBusy: false,
-    projects: [],         // every project with its tasks and shortcuts (archived included), read with the sources
-    flCutBusy: false,     // a money shortcut's request is out: the chips are inert until it answers
-    flMoneyOpen: false,   // "Other amount" is open: its amount and label fields
-    flMoney: { amount: '', label: '' },
-    prjForm: null,        // Options: the project form open in place { id, source_id, name, pay_mode, ... }, or null
-    taskForm: null,       // Options: "+ Add task" open in place { project_id, name }, or null
     flFloat: null,        // { text, key } — the "+€170" that floats off a saved block
     flSummary: null,      // /api/freelance/summary for flYear (the Freelance tab, the dashboard card)
     // Something moved the year's numbers: reload the summary next time it is shown. (Never
@@ -1630,16 +1622,9 @@ function app() {
     // currency when that is not the euro already shown on line 1.
     blockSub(b) {
       const parts = [];
-      const owner = b.task_name || b.project_name;   // what the block is for comes first
-      if (owner) parts.push(owner);
-      if (b.kind === 'money') {   // a coin's label and its amount stand where the times and the rate would be
-        parts.push(`${b.label || 'Money'} ${this.fmtMoney(b.amount, b.currency)}`);
-        return parts.join(' · ');
-      }
       if (b.start_time && b.end_time) parts.push(`${b.start_time}-${b.end_time}`);
-      const bills = b.rate !== undefined && b.rate !== null && b.rate > 0;   // a task of a project paid by blocks bills nothing
-      if (bills) parts.push(`${this.fmtMoney(b.rate, b.currency)}/h`);
-      if (bills && b.currency !== 'EUR' && b.amount !== undefined && b.amount !== null) parts.push(this.fmtMoney(b.amount, b.currency));
+      if (b.rate !== undefined && b.rate !== null) parts.push(`${this.fmtMoney(b.rate, b.currency)}/h`);
+      if (b.currency !== 'EUR' && b.amount !== undefined && b.amount !== null) parts.push(this.fmtMoney(b.amount, b.currency));
       return parts.join(' · ');
     },
 
@@ -2993,10 +2978,10 @@ function app() {
     // vary a little so a big payout reads as a shower, and the card's amount bumps once when the last one
     // lands (with a brass glint when the payout is above the estimate). They are fixed elements clamped to the
     // viewport, gone when they land.
-    payCoins(input, amount, above, to = null) {
+    payCoins(input, amount, above) {
       if (this._reduced() || !input) return;
       // on the weekly page the coins land on the Selected card; on the page where days are logged, on the bolt of the Freelance card
-      const target = to || document.querySelector('[data-testid="days-fl-total"] b') || document.querySelector('[data-testid="freelance-panel"] .fl-bolt');
+      const target = document.querySelector('[data-testid="days-fl-total"] b') || document.querySelector('[data-testid="freelance-panel"] .fl-bolt');
       if (!target) return;
       const vw = document.documentElement.clientWidth, vh = window.innerHeight;
       const clamp = (v, hi) => Math.max(10, Math.min(hi - 10, v));
@@ -3748,12 +3733,11 @@ function app() {
         return {
           lines: p.legs.map(l => ({ acc: l.account_id, typed: l.fixed ? this.fmtPlain(l.amount) : null })),
           eur: typedEur ? this.fmtPlain(p.amount_eur) : null,
-          arrived: p.arrived_on || null,
         };
       }
       const src = this.sourceById(sourceId);
       const chain = ((src && src.chain) || []).filter(id => { const a = this.accountById(id); return a && !a.archived; });
-      return { lines: chain.length ? chain.map(id => ({ acc: id, typed: null })) : [{ acc: null, typed: null }], eur: null, arrived: null };
+      return { lines: chain.length ? chain.map(id => ({ acc: id, typed: null })) : [{ acc: null, typed: null }], eur: null };
     },
     // What the row shows: { lines: [{ acc, typed }], eur } (typed is the text of a typed amount, null for a suggestion).
     payWork(sourceId, weekStart) {
@@ -3762,7 +3746,7 @@ function app() {
     // Two states of a row are the same row when they have the same accounts and the same typed numbers.
     _payNorm(w) {
       const t = s => (s === null ? null : Number.isNaN(this._payNum(s)) ? 'x' + s : this._payNum(s));
-      return JSON.stringify({ l: w.lines.map(l => [l.acc, t(l.typed)]), e: t(w.eur), a: w.arrived || null });
+      return JSON.stringify({ l: w.lines.map(l => [l.acc, t(l.typed)]), e: t(w.eur) });
     },
     // Change a row. The draft is what the change leaves, and it is dropped as soon as it equals the row without it.
     payEdit(sourceId, weekStart, mutate) {
@@ -3805,10 +3789,6 @@ function app() {
       _pay.editing = this.payKey(sourceId, weekStart) + ':' + i;
       const t = text.trim();
       this.payEdit(sourceId, weekStart, w => { w.lines[i].typed = t === '' ? null : t; });
-    },
-    // The day the money arrived goes through the draft like an amount: nothing is saved until Confirm.
-    payArrive(sourceId, weekStart, iso) {
-      this.payEdit(sourceId, weekStart, w => { w.arrived = iso || null; });
     },
     payWorthType(sourceId, weekStart, text) {
       _pay.editing = this.payKey(sourceId, weekStart) + ':e';
@@ -3884,7 +3864,6 @@ function app() {
       });
       const last = lines[lines.length - 1];
       const lastNonEur = !!last.a && last.a.currency !== 'EUR';
-      const arrived = w.arrived || null;
       const eurTyped = w.eur !== null, eurValue = eurTyped ? this._payNum(w.eur) : null, eurBad = eurTyped && Number.isNaN(eurValue);
       // a row can be asked about once every line has an account and nothing typed is bad
       const ready = lines.every(l => l.a) && !lines.some(l => l.bad) && !eurBad;
@@ -3893,9 +3872,6 @@ function app() {
       if (ready) {
         body = { source_id: sourceId, week_start: weekStart, legs: lines.map(l => ({ account_id: l.acc, amount: l.fixed ? l.value : null, fixed: l.fixed })) };
         if (lastNonEur && eurTyped) body.eur_amount = eurValue;
-        // the day it arrived: sent when picked, and as null when a saved one was cleared; never with paid_on
-        if (arrived) body.arrived_on = arrived;
-        else if (p && p.arrived_on) body.arrived_on = null;
         if (p) body.payout_id = p.id;
         // the answer also depends on what the request does not carry: the week's blocks and the currencies
         sig = JSON.stringify([body, src.currency, lines.map(l => l.a.currency), this._payWeekMark(sourceId, weekStart)]);
@@ -3940,11 +3916,7 @@ function app() {
         fx.conv = known ? '= ' + this.fmtMoney(ans.amount_eur) : '';
       }
       return {
-        key, sid: sourceId, week: weekStart, label, p, draft, n, lines: shown, fx, chip, chipAt: n === 1 ? 1 : n - 1, arrived,
-        // whose rate it is and of which day, only where a rate was needed (a typed euro value has no day). A payout that
-        // ends in euros stores no source, but a chain that crosses a currency was worked out at the ECB's rate (a coin's at CoinGecko's)
-        arriveRate: arrived && usable && ans.rate_source !== 'manual' && ans.rate_date && (lastNonEur || lines.some(l => l.a && l.a.currency !== lines[0].a.currency))
-          ? `${ans.rate_source || (lines.some(l => l.a && this.isCoin(l.a.currency)) ? 'CoinGecko' : 'ECB')} ${this._shortDay(ans.rate_date)}` : '',
+        key, sid: sourceId, week: weekStart, label, p, draft, n, lines: shown, fx, chip, chipAt: n === 1 ? 1 : n - 1,
         wide: shown.some(l => l.mark.length > 1),
         gap, gapText: gap !== null ? this.payGapLabel(gap, ans.gap_currency) : '', gapCls: gap !== null && gap < 0 ? 'deficit' : 'surplus',
         showEph, ephText: showEph ? (ans.amount_eur !== null && ans.amount_eur !== undefined ? this.fmtMoney(this._r2(ans.amount_eur / (ans.minutes / 60))) : 'no rate') : '',
@@ -4002,7 +3974,7 @@ function app() {
     },
     async reloadFlData() {
       try {
-        const [blocks, payouts] = await Promise.all([this.api('GET', '/api/freelance/blocks'), this.api('GET', '/api/freelance/payouts'), this.loadProjects()]);
+        const [blocks, payouts] = await Promise.all([this.api('GET', '/api/freelance/blocks'), this.api('GET', '/api/freelance/payouts')]);
         this.blocks = blocks;
         this.payouts = payouts;
       } catch (e) { this.error = e.message; }
@@ -4020,8 +3992,6 @@ function app() {
         legs: c.lines.map(l => ({ account_id: l.acc, amount: l.amount, fixed: l.fixed })),
       };
       if (c.fx.show && c.fx.typed) body.eur_amount = c.fx.value;
-      if (c.arrived) body.arrived_on = c.arrived;
-      else if (existing && existing.arrived_on) body.arrived_on = null;   // a saved day that was cleared
       const rect = btn ? btn.getBoundingClientRect() : null;   // the button is gone when the coins fly
       const tail = btn && btn.closest ? btn.closest('.wk-tail') : null;   // only a row of Weeks has one: "Payouts waiting" gets no seal
       const emptyChain = !((this.sourceById(sourceId) || {}).chain || []).length;
@@ -4114,9 +4084,8 @@ function app() {
       const last = p.legs[p.legs.length - 1];
       const body = { source_id: p.source_id, week_start: p.week_start, note: p.note, legs: p.legs.map(l => ({ account_id: l.account_id, amount: l.amount, fixed: l.fixed })) };
       // the euro value it had: typed by hand, or the rate of the day it was paid
-      if (p.arrived_on) body.arrived_on = p.arrived_on;   // its day, and then no paid_on
       if (p.rate_source === 'manual' && last.currency !== 'EUR' && p.amount_eur !== null) body.eur_amount = p.amount_eur;
-      else if (!p.arrived_on && p.rate_date) body.paid_on = p.rate_date;
+      else if (p.rate_date) body.paid_on = p.rate_date;
       try {
         await this.api('POST', '/api/freelance/payouts', body);
         await this.reloadFlData();
@@ -4805,7 +4774,7 @@ function app() {
       // The freelance blocks of the day, whatever the switch shows: a mixed day is shown whole.
       const fl = this.blocksOn(date);
       if (fl.length) {
-        const lines = fl.map(b => `<span class="hm-tip-fl-dot" style="background:${this.sourceColor(b.source_id)}"></span>${String(b.source_name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')} · ${b.kind === 'money' ? String(b.label || 'Money').replace(/&/g, '&amp;').replace(/</g, '&lt;') : this.fmtHours(b.hours)} · ${b.amount_eur === null ? 'no rate' : this.fmtMoney(b.amount_eur)}`);
+        const lines = fl.map(b => `<span class="hm-tip-fl-dot" style="background:${this.sourceColor(b.source_id)}"></span>${String(b.source_name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')} · ${this.fmtHours(b.hours)} · ${b.amount_eur === null ? 'no rate' : this.fmtMoney(b.amount_eur)}`);
         body += `<div class="hm-tip-fl">⚡ ${lines.join('<br>')}</div>`;
       }
       this.hmTip = { show: true, x: Math.min(window.innerWidth - 280, ev.clientX + 14), y: ev.clientY + 14, title, body, note, hint };
@@ -4900,16 +4869,14 @@ function app() {
       const flMode = this.hmMode === 'freelance' && this.hasFreelance();
       const flByDay = {};
       if (flMode) for (const b of this.blocks) if (b.date.startsWith(String(year))) flByDay[b.date] = (flByDay[b.date] || 0) + b.minutes / 60;
-      const flMoneyDay = new Set(flMode ? this.blocks.filter(b => b.kind === 'money' && b.date.startsWith(String(year))).map(b => b.date) : []);
       for (const day of rawDays) {
         const entry = map[day.iso];
         const draft = entry ? null : drafts[day.iso];
         let cls, style = '', title;
         if (flMode) {
           const h = Math.round((flByDay[day.iso] || 0) * 100) / 100;
-          const money = !h && flMoneyDay.has(day.iso);   // money only: no hours, but the day is not empty
-          cls = this.flLevelCls(money ? 0.5 : h);
-          title = h ? `${day.iso} · ${this.fmtHours(h)} freelance` : money ? `${day.iso} · freelance money` : day.iso;
+          cls = this.flLevelCls(h);
+          title = h ? `${day.iso} · ${this.fmtHours(h)} freelance` : day.iso;
         } else {
           cls = this.dayCellCls(entry, draft);
           style = this.entryCellStyle(entry);
@@ -5515,16 +5482,10 @@ function app() {
       await Promise.all([
         (async () => { try { this.sources = await this.api('GET', '/api/freelance/sources'); return true; } catch { return false; /* keep what we had */ } })(),
         this.loadAccounts(),
-        this.loadProjects(),
       ]).then(([sourcesOk, accountsOk]) => {
         if (sourcesOk && accountsOk) { _pay.sourcesOk = true; this._payDraftsCheck(); }
       });
       if (this.flForm.source_id == null || !this.sourceById(this.flForm.source_id)) this.flForm.source_id = this.defaultSource()?.id ?? null;
-    },
-    // The projects with their tasks and shortcuts. Read with the sources and again after anything that changes a
-    // project, a task or a block, because their totals move. A failed read keeps what the page had.
-    async loadProjects() {
-      try { this.projects = await this.api('GET', '/api/freelance/projects'); return true; } catch { return false; }
     },
 
     // ---------- money --------------------------------------------------------
@@ -5631,26 +5592,14 @@ function app() {
     },
     blockDuration(b) { return b.start_time ? `${b.start_time}–${b.end_time}` : ''; },
     blockAmountLabel(b) {
-      if (b.kind !== 'money' && b.rate === 0) return 'no money';   // a block of a project paid by blocks bills nothing
       if (b.currency === 'EUR') return this.fmtMoney(b.amount);
-      return this.fmtMoney(b.amount, b.currency) + (b.amount_eur === null ? ' · no rate' : ` → ${this.fmtMoney(b.amount_eur)}`);
+      return this.fmtMoney(b.amount, 'USD') + (b.amount_eur === null ? ' · no rate' : ` → ${this.fmtMoney(b.amount_eur)}`);
     },
-    // "› Code reviews › atlas-api": what a block is for, after its source's name
-    blockFor(b) { return [b.project_name, b.task_name].filter(Boolean).map(n => '› ' + n).join(' '); },
 
     // ---------- the block editor (Log tab) -------------------------------------
-    flBlank() {
-      return { id: null, source_id: this.defaultSource()?.id ?? null, by: 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null,
-        project_id: null, task_id: null, kind: 'time', amount: '', label: '', own: null };
-    },
-    flReset(keepFor = false) {
-      const keepBy = this.flForm.by, was = this.flForm;
-      this.flForm = { ...this.flBlank(), by: keepBy || 'hours' };
-      // the picker stays where it was while a block is added to the same task again and again; a closed or archived
-      // owner is not offered any more, so it falls back to the default
-      if (keepFor && this.hasProjects() && this.flKeys().includes(this.flKeyOf(was))) {
-        Object.assign(this.flForm, { source_id: was.source_id, project_id: was.project_id, task_id: was.task_id });
-      }
+    flReset() {
+      const keepBy = this.flForm.by;
+      this.flForm = { id: null, source_id: this.defaultSource()?.id ?? null, by: keepBy || 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null };
     },
     flCancelEdit() { this.flReset(); },
     // From the header chip straight to the panel, the hours field ready.
@@ -5661,12 +5610,8 @@ function app() {
       setTimeout(() => panel.querySelector('.fl-hours, .fl-times input')?.focus({ preventScroll: true }), 450);
     },
     flEdit(b) {
-      const money = b.kind === 'money';
-      this.flMoneyOpen = false;
-      this.flForm = { id: b.id, source_id: b.source_id, by: b.start_time ? 'times' : 'hours', hours: money ? 1 : b.hours,
-        start_time: b.start_time || '18:00', end_time: b.end_time || '19:00', notes: b.notes || '', rate: b.rate || null, fx_rate: b.fx_rate,
-        project_id: b.project_id ?? null, task_id: b.task_id ?? null, kind: b.kind || 'time', amount: money ? b.amount : '', label: b.label || '',
-        own: { source_id: b.source_id, project_id: b.project_id ?? null, task_id: b.task_id ?? null } };
+      this.flForm = { id: b.id, source_id: b.source_id, by: b.start_time ? 'times' : 'hours', hours: b.hours,
+        start_time: b.start_time || '18:00', end_time: b.end_time || '19:00', notes: b.notes || '', rate: b.rate, fx_rate: b.fx_rate };
       this.$nextTick(() => document.querySelector('.fl-editor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
     },
     // Quarter-hour steps on the hours field; the buttons are the phone's way in.
@@ -5678,54 +5623,30 @@ function app() {
       if (this.flForm.by === 'times') return Math.round(this.rangeMinutes(this.flForm.start_time, this.flForm.end_time) / 60 * 100) / 100;
       return Number(this.flForm.hours) || 0;
     },
-    // What the block will bill, from the source's rate, the project's when it is paid by the hour (or the rate kept on
-    // an edited block). Nothing for a money block or for a project paid by blocks: flPreviewAlt says those.
+    // What the block will bill, from the source's rate (or the rate kept on an edited block).
     flFormPreview() {
       const src = this.sourceById(this.flForm.source_id);
-      if (!src || this.flForm.kind === 'money') return null;
-      const prj = this.projectById(this.flForm.project_id);
-      if (prj && prj.pay_mode === 'blocks') return null;
-      const kept = this.flForm.id && this.flForm.rate != null && this.flOwnerSame();
-      const rate = kept ? Number(this.flForm.rate) : (prj ? prj.hourly_rate : src.hourly_rate);
+      if (!src) return null;
+      const rate = this.flForm.id && this.flForm.rate != null ? Number(this.flForm.rate) : src.hourly_rate;
       const currency = this.flForm.id ? (this.blocks.find(b => b.id === this.flForm.id)?.currency || src.currency) : src.currency;
       const amount = Math.round(rate * this.flFormHours() * 100) / 100;
       return { amount, currency, rate };
     },
-    // The preview line of the two cases the one above leaves out: hours that bill nothing, and a money block being edited.
-    flPreviewAlt() {
-      const f = this.flForm, src = this.sourceById(f.source_id);
-      if (!src) return null;
-      if (f.kind === 'money') {
-        const amount = Number(f.amount);
-        return amount > 0 ? { pre: '≈ ', bold: this.fmtMoney(amount, src.currency), rest: (f.label || '').trim() } : null;
-      }
-      const prj = this.projectById(f.project_id);
-      if (!prj || prj.pay_mode !== 'blocks') return null;
-      const task = this.taskById(f.task_id);
-      return { pre: '', bold: this.fmtHours(this.flFormHours()), rest: `toward ${task ? task.name : prj.name}, no money` };
-    },
     flFormValid() {
-      const f = this.flForm;
-      if (!f.source_id || !this.form.date) return false;
-      if (f.kind === 'money') return Number(f.amount) > 0;
-      return this.flFormHours() > 0 && this.flFormHours() <= 24;
+      return !!this.flForm.source_id && this.flFormHours() > 0 && this.flFormHours() <= 24 && !!this.form.date;
     },
     async flSave() {
       if (!this.flFormValid() || this.flBusy) return;
       this.flBusy = true;
       const f = this.flForm;
       const body = { date: this.form.date, source_id: f.source_id, notes: f.notes.trim() || null };
-      if (f.kind === 'money') { body.kind = 'money'; body.amount = Number(f.amount); body.label = (f.label || '').trim() || null; }
-      else if (f.by === 'times') { body.start_time = f.start_time; body.end_time = f.end_time; } else { body.hours = Number(f.hours); }
-      if (this.hasProjects() || f.project_id != null) { body.project_id = f.project_id; body.task_id = f.task_id; }
-      const added = !f.id;
+      if (f.by === 'times') { body.start_time = f.start_time; body.end_time = f.end_time; } else { body.hours = Number(f.hours); }
       try {
         let saved;
         if (f.id) {
           // Editing keeps the block's own rate and exchange rate (the past is not rewritten
-          // by a newer source rate); they are sent as shown, so a hand edit goes through. Another owner
-          // brings its own rate, so the old one is not sent.
-          if (f.rate != null && f.kind !== 'money' && this.flOwnerSame()) body.rate = Number(f.rate);
+          // by a newer source rate); they are sent as shown, so a hand edit goes through.
+          if (f.rate != null) body.rate = Number(f.rate);
           if (f.fx_rate) body.fx_rate = Number(f.fx_rate);
           saved = await this.api('PUT', `/api/freelance/blocks/${f.id}`, body);
           this.blocks = this.blocks.map(b => b.id === saved.id ? saved : b);
@@ -5734,26 +5655,13 @@ function app() {
           this.blocks = [...this.blocks, saved];
         }
         await this.reloadFlData();  // the year moved, and the week's payout may now split differently
-        this.flReset(added);
+        this.flReset();
         this.flFloatMoney(saved);
         this.showToast(`${f.id ? 'Block saved' : 'Block added'} — ${this.flDayLabel()} is ${this.flTotalLabel(this.flDayTotal())} freelance`, 'neutral');
         if (saved.currency === 'USD' && saved.fx_rate === null) this.error = 'No exchange rate was available for that day — the block counts its hours but not its money until you set one (✎).';
       } catch (e) { this.error = e.message; }
       finally { this.flBusy = false; }
     },
-    // What a removed block is put back with: the whole of it, its project, task, kind, amount and label too.
-    flBlockBody(b) {
-      const body = { date: b.date, source_id: b.source_id, notes: b.notes, project_id: b.project_id ?? null, task_id: b.task_id ?? null };
-      if (b.kind === 'money') {
-        body.kind = 'money'; body.amount = b.amount; body.label = b.label || null;
-      } else {
-        if (b.rate) body.rate = b.rate;
-        if (b.start_time) { body.start_time = b.start_time; body.end_time = b.end_time; } else { body.hours = b.hours; }
-      }
-      if (b.fx_rate) body.fx_rate = b.fx_rate;
-      return body;
-    },
-    flBlockName(b) { return b.kind === 'money' ? `${b.label || 'Money'} ${this.fmtMoney(b.amount, b.currency)}` : this.fmtHours(b.hours); },
     // A block gone is a block gone, but the ribbon offers to put it back for a few seconds.
     async flRemove(b) {
       if (this.flBusy) return;
@@ -5768,11 +5676,14 @@ function app() {
         this.blocks = this.blocks.filter(x => x.id !== b.id);
         await this.reloadFlData();
         if (this.flForm.id === b.id) this.flReset();
-        this.showToast(`Removed ${this.flBlockName(b)} of ${b.source_name}`, 'neutral', {
+        this.showToast(`Removed ${this.fmtHours(b.hours)} of ${b.source_name}`, 'neutral', {
           label: 'Undo',
           run: async () => {
+            const body = { date: b.date, source_id: b.source_id, notes: b.notes, rate: b.rate };
+            if (b.start_time) { body.start_time = b.start_time; body.end_time = b.end_time; } else { body.hours = b.hours; }
+            if (b.fx_rate) body.fx_rate = b.fx_rate;
             try {
-              const back = await this.api('POST', '/api/freelance/blocks', this.flBlockBody(b));
+              const back = await this.api('POST', '/api/freelance/blocks', body);
               this.blocks = [...this.blocks, back];
               await this.reloadFlData();
               this.showToast('Block restored', 'neutral');
@@ -5785,115 +5696,9 @@ function app() {
     // "+€170.07" floats up from the editor and fades — the coin landing in the jar.
     flFloatMoney(saved) {
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const text = saved.amount_eur !== null ? this.fmtMoneySigned(saved.amount_eur)
-        : saved.kind === 'money' ? this.fmtMoneySigned(saved.amount, saved.currency) : `+${this.fmtHours(saved.hours)}`;
+      const text = saved.amount_eur !== null ? this.fmtMoneySigned(saved.amount_eur) : `+${this.fmtHours(saved.hours)}`;
       this.flFloat = { text, key: Date.now() };
       setTimeout(() => { this.flFloat = null; }, 1300);
-    },
-
-    // ---------- the "For" picker, and the money shortcuts ----------------------
-    // With no project anywhere the card is the one it always was ("Source"). With one, a single picker says who a
-    // block is for: a task, a project, or just the source. A pick is a key: s<source>, p<project> or t<task>.
-    hasProjects() { return this.projects.length > 0; },
-    projectById(id) { return id == null ? null : this.projects.find(p => p.id === id) || null; },
-    taskById(id) {
-      if (id == null) return null;
-      for (const p of this.projects) { const t = p.tasks.find(x => x.id === id); if (t) return t; }
-      return null;
-    },
-    flKeyOf(f) { return f.task_id != null ? 't' + f.task_id : f.project_id != null ? 'p' + f.project_id : 's' + f.source_id; },
-    flPickKey() { return this.flKeyOf(this.flForm); },
-    flPickSet(key) {
-      const kind = key[0], id = Number(key.slice(1));
-      const f = this.flForm;
-      if (kind === 't') { const t = this.taskById(id), p = t && this.projectById(t.project_id); if (p) Object.assign(f, { source_id: p.source_id, project_id: p.id, task_id: t.id }); }
-      else if (kind === 'p') { const p = this.projectById(id); if (p) Object.assign(f, { source_id: p.source_id, project_id: p.id, task_id: null }); }
-      else Object.assign(f, { source_id: id, project_id: null, task_id: null });
-    },
-    // The same owner the edited block had, so that its own rate still applies.
-    flOwnerSame() {
-      const o = this.flForm.own;
-      return !o || (o.source_id === this.flForm.source_id && o.project_id === this.flForm.project_id && o.task_id === this.flForm.task_id);
-    },
-    // The groups of the picker: per source, in the sources' order, archived ones skipped; per project its open tasks, then
-    // the project, then the source with no project. A block being edited keeps its own option even when its task is
-    // closed or its project archived.
-    flGroups() {
-      const groups = [];
-      for (const s of this.liveSources()) {
-        const per = `${this.fmtMoney(s.hourly_rate, s.currency)}/h`, options = [];
-        const live = this.projects.filter(p => p.source_id === s.id && !p.archived);
-        for (const p of live) {
-          for (const t of p.tasks.filter(x => x.is_open)) options.push({ key: 't' + t.id, label: `${p.name} › ${t.name}` });
-          options.push({ key: 'p' + p.id, label: p.pay_mode === 'blocks' ? `${p.name}, no task` : `${p.name} · ${this.fmtMoney(p.hourly_rate, s.currency)}/h` });
-        }
-        options.push({ key: 's' + s.id, label: live.length ? `No project · ${per}` : `${s.name} · ${per}` });
-        groups.push({ id: s.id, label: s.name, options });
-      }
-      const f = this.flForm;
-      if (f.id && !groups.some(g => g.options.some(o => o.key === this.flKeyOf(f)))) {
-        const s = this.sourceById(f.source_id), p = this.projectById(f.project_id), t = this.taskById(f.task_id);
-        let g = groups.find(x => x.id === f.source_id);
-        if (!g) { g = { id: f.source_id, label: s ? s.name : 'Source', options: [] }; groups.push(g); }
-        const why = t ? 'closed' : p && p.archived ? 'archived' : s && s.archived ? 'archived' : '';
-        const name = t ? `${p.name} › ${t.name}` : p ? p.name : (s ? s.name : '');
-        g.options.push({ key: this.flKeyOf(f), label: name + (why ? ` (${why})` : '') });
-      }
-      return groups;
-    },
-    flKeys() { return this.flGroups().flatMap(g => g.options.map(o => o.key)); },
-    // The chips under the form: the shortcuts of the picked project (none for a task-less or project-less pick).
-    flShortcuts() {
-      const p = this.projectById(this.flForm.project_id);
-      return p && !this.flForm.id ? p.shortcuts.map((c, i) => ({ ...c, key: i, currency: p.currency })) : [];
-    },
-    flMoneyCurrency() { return this.sourceById(this.flForm.source_id)?.currency || 'EUR'; },
-    flMoneyToggle() {
-      this.flMoneyOpen = !this.flMoneyOpen;
-      if (this.flMoneyOpen) this.$nextTick(() => document.querySelector('.fl-money-in input[aria-label="Money amount"]')?.focus());
-    },
-    flMoneyValid() { return Number(this.flMoney.amount) > 0 && !!this.flForm.source_id && !!this.form.date; },
-    // One press writes a money block on the selected day for what the picker points at: no other step.
-    async flShortcut(c, ev) {
-      if (this.flCutBusy) return;
-      await this.flMoneyWrite(c.label, c.amount, ev && ev.currentTarget);
-    },
-    async flMoneyOther(ev) {
-      if (this.flCutBusy || !this.flMoneyValid()) return;
-      const ok = await this.flMoneyWrite((this.flMoney.label || '').trim() || null, Number(this.flMoney.amount), ev && ev.currentTarget);
-      if (ok) { this.flMoney = { amount: '', label: '' }; this.flMoneyOpen = false; }
-    },
-    async flMoneyWrite(label, amount, from) {
-      this.flCutBusy = true;
-      const f = this.flForm;
-      const body = { date: this.form.date, source_id: f.source_id, project_id: f.project_id, task_id: f.task_id, kind: 'money', amount, label: label || null };
-      try {
-        const saved = await this.api('POST', '/api/freelance/blocks', body);
-        this.blocks = [...this.blocks, saved];
-        await this.reloadFlData();
-        this.flCoin(from);
-        this.flFloatMoney(saved);
-        const name = saved.task_name || saved.project_name || saved.source_name;
-        this.showToast(`${saved.label || 'Money'} ${this.fmtMoney(saved.amount, saved.currency)} added to ${name}`, 'neutral', {
-          label: 'Undo',
-          run: async () => {
-            try {
-              await this.api('DELETE', `/api/freelance/blocks/${saved.id}`);
-              this.blocks = this.blocks.filter(x => x.id !== saved.id);
-              await this.reloadFlData();
-              this.showToast('Block removed', 'neutral');
-            } catch (e) { this.error = e.message; }
-          },
-        });
-        return true;
-      } catch (e) { this.error = e.message; return false; }
-      finally { this.flCutBusy = false; }
-    },
-    // A coin flies from the chip to the card's total, which bumps when it lands.
-    flCoin(from) {
-      if (!from || !from.isConnected) from = document.querySelector('.fl-money-row .fl-cut');
-      const to = document.querySelector('[data-testid="freelance-panel"] .fl-total b') || document.querySelector('[data-testid="freelance-panel"] .fl-bolt');
-      if (from && to) this.payCoins(from, 100, false, to);
     },
 
     // ---------- the ECB rate ----------------------------------------------------
@@ -6016,89 +5821,6 @@ function app() {
       if (!confirm(`Delete the source "${s.name}"?`)) return;
       try { await this.api('DELETE', `/api/freelance/sources/${s.id}`); await this.loadSources(); this._flStale = true; }
       catch (e) { this.error = e.message; }
-    },
-
-    // ---------- Settings → Sources: the projects of a source and their tasks ----------
-    // Under each source: its projects (a form in place to add or edit one, saved with its button, like the source form),
-    // and under each project its tasks. Closing a task only says it is done: its verdict is for the Projects page.
-    projectsOf(sid) { return this.projects.filter(p => p.source_id === sid); },
-    prjBlank(sid) {
-      return { id: null, source_id: sid, name: '', pay_mode: 'blocks', hourly_rate: '', min_hours: '', target_hours: '', shortcuts: [{ label: '', amount: '' }] };
-    },
-    prjNew(s) { this.taskForm = null; this.prjForm = this.prjBlank(s.id); this.$nextTick(() => document.querySelector('.prj-form input[aria-label="Project name"]')?.focus()); },
-    prjEdit(p) {
-      this.taskForm = null;
-      this.prjForm = { id: p.id, source_id: p.source_id, name: p.name, pay_mode: p.pay_mode, hourly_rate: p.hourly_rate ?? '',
-        min_hours: p.min_hours ?? '', target_hours: p.target_hours ?? '', shortcuts: p.shortcuts.map(c => ({ label: c.label, amount: c.amount })) };
-      this.$nextTick(() => document.querySelector('.prj-form input[aria-label="Project name"]')?.focus());
-    },
-    prjCancel() { this.prjForm = null; },
-    prjRateMark() { return this.curMark(this.sourceById(this.prjForm?.source_id)?.currency || 'EUR') + '/h'; },
-    prjAddShortcut() { if (this.prjForm.shortcuts.length < 8) this.prjForm.shortcuts.push({ label: '', amount: '' }); },
-    prjDropShortcut(i) { this.prjForm.shortcuts.splice(i, 1); },
-    prjRows() { return (this.prjForm?.shortcuts || []).filter(c => String(c.label).trim() || String(c.amount).trim()); },
-    prjFormValid() {
-      const f = this.prjForm;
-      if (!f || !f.name.trim()) return false;
-      if (f.pay_mode === 'hourly' && !(Number(f.hourly_rate) > 0)) return false;
-      if (f.pay_mode === 'blocks' && this.prjRows().some(c => !String(c.label).trim() || !(Number(c.amount) > 0))) return false;
-      const lo = Number(f.min_hours), hi = Number(f.target_hours);
-      if (String(f.min_hours).trim() && !(lo > 0)) return false;
-      if (String(f.target_hours).trim() && !(hi > 0)) return false;
-      return !(lo > 0 && hi > 0 && lo > hi);
-    },
-    async prjSave() {
-      if (!this.prjFormValid()) return;
-      const f = this.prjForm, hours = v => (String(v).trim() ? Number(v) : null);
-      const body = {
-        name: f.name.trim(), pay_mode: f.pay_mode, min_hours: hours(f.min_hours), target_hours: hours(f.target_hours),
-        shortcuts: f.pay_mode === 'blocks' ? this.prjRows().map(c => ({ label: String(c.label).trim(), amount: Number(c.amount) })) : [],
-      };
-      if (f.pay_mode === 'hourly') body.hourly_rate = Number(f.hourly_rate);
-      try {
-        if (f.id) await this.api('PUT', `/api/freelance/projects/${f.id}`, body);
-        else await this.api('POST', '/api/freelance/projects', { ...body, source_id: f.source_id });
-        await this.loadProjects();
-        this._flStale = true;
-        this.showToast(f.id ? 'Project saved' : 'Project added', 'neutral');
-        this.prjForm = null;
-      } catch (e) { this.error = e.message; }
-    },
-    async prjArchive(p, archived) {
-      try { await this.api('PUT', `/api/freelance/projects/${p.id}`, { archived }); await this.loadProjects(); this._flStale = true; }
-      catch (e) { this.error = e.message; }
-    },
-    async prjDelete(p) {
-      if (!confirm(`Delete the project "${p.name}"?`)) return;
-      try { await this.api('DELETE', `/api/freelance/projects/${p.id}`); await this.loadProjects(); this._flStale = true; if (this.prjForm?.id === p.id) this.prjForm = null; }
-      catch (e) { this.error = e.message; }
-    },
-    taskNew(p) { this.prjForm = null; this.taskForm = { project_id: p.id, name: '' }; this.$nextTick(() => document.querySelector('.task-form input')?.focus()); },
-    taskCancel() { this.taskForm = null; },
-    async taskSave() {
-      const f = this.taskForm;
-      if (!f || !f.name.trim()) return;
-      try {
-        await this.api('POST', `/api/freelance/projects/${f.project_id}/tasks`, { name: f.name.trim() });
-        await this.loadProjects();
-        this.taskForm = null;
-        this.showToast('Task added', 'neutral');
-      } catch (e) { this.error = e.message; }
-    },
-    // "Close" says the task is done, today: no verdict. "Reopen" clears the date, and the verdict with it.
-    async taskClose(t, closed) {
-      try { await this.api('PUT', `/api/freelance/tasks/${t.id}`, { closed_on: closed ? this.todayIso() : null }); await this.loadProjects(); }
-      catch (e) { this.error = e.message; }
-    },
-    async taskDelete(t) {
-      if (!confirm(`Delete the task "${t.name}"?`)) return;
-      try { await this.api('DELETE', `/api/freelance/tasks/${t.id}`); await this.loadProjects(); }
-      catch (e) { this.error = e.message; }
-    },
-    taskTag(t) { return t.is_open ? '' : (t.verdict ? t.verdict.replace('_', ' ') : 'closed'); },
-    // "min 4h · target 6h", only the parts that are set
-    prjHours(p) {
-      return [p.min_hours != null ? `min ${this.fmtHours(p.min_hours)}` : '', p.target_hours != null ? `target ${this.fmtHours(p.target_hours)}` : ''].filter(Boolean).join(' · ');
     },
 
     // ---------- Settings → Sources: the four boxes of accounts a source's payouts usually go through ----------
@@ -6585,33 +6307,6 @@ function app() {
         share,
         netPerHour: this.flSummary?.projection?.eur_per_hour_net ?? null,
       };
-    },
-    // The open tasks of projects that are not archived, in the order of their sources, projects and tasks: what the
-    // card's "Open tasks" row draws. The bar is the task's hours against its project's target (none without a target);
-    // it is the deficit colour under the project's minimum. At most six chips, the rest is "+N".
-    openTasks() {
-      const out = [];
-      for (const s of this.liveSources()) {
-        for (const p of this.projects.filter(x => x.source_id === s.id && !x.archived)) {
-          for (const t of p.tasks.filter(x => x.is_open)) {
-            const target = p.target_hours, hours = t.hours;
-            out.push({
-              id: t.id, name: t.name, project: p.name, hours, target,
-              say: target ? `${this.fmtHours(hours)} of ${this.fmtHours(target)}` : this.fmtHours(hours),
-              pct: target ? Math.min(100, Math.round(hours / target * 100)) : null,
-              under: !!p.min_hours && hours < p.min_hours,
-            });
-          }
-        }
-      }
-      return { shown: out.slice(0, 6), more: Math.max(0, out.length - 6), count: out.length };
-    },
-    // A chip of the card opens Days with the "For" picker on that task.
-    async openTaskInDays(id) {
-      this.flReset();
-      this.flMoneyOpen = false;
-      this.flPickSet('t' + id);
-      await this.go('log');
     },
     // Eight tiny bars: the freelance hours of the last eight weeks, this one last.
     flCardSpark() {

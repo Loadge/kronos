@@ -16,10 +16,8 @@ import pytest
 from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     _wipe,
-    _world,
     chain_url,
 )
-from .test_projects_weeks import _projects, _task_with_hours
 
 pytestmark = pytest.mark.e2e
 
@@ -336,9 +334,7 @@ def test_a_day_ribbon_label_that_wraps_is_reported(page, base_url, width, height
     page.wait_for_selector(".dr-tick b", timeout=5000)
     settled(page)
     assert page.locator(".dr-tick b").evaluate_all("l => l.filter(e => e.offsetParent).length") >= 4
-    # To the middle of the screen: at its bottom edge the phone's tab bar covers the grip, which
-    # is where a six-row month leaves it.
-    page.locator(".dr-grip--end").evaluate("e => e.scrollIntoView({ block: 'center' })")
+    page.locator(".dr-grip--end").scroll_into_view_if_needed()
     box = page.locator(".dr-grip--end").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
@@ -1198,8 +1194,6 @@ FAT_NOTES = [
     "Sprint planning and estimates for the reporting dashboard, with the data team",
 ]
 FAT_WIDTHS = [901, 950, 1023, 1024, 1100, 1200, 1279, 1280]
-FAT_TASK = "Migrate the billing services"  # 28 characters, in a project of 28
-FAT_PROJECT = "Code review and audit sprint"
 
 FAT_MEASURE = """() => {
   const wrap = document.querySelector('.days-wrap');
@@ -1207,14 +1201,13 @@ FAT_MEASURE = """() => {
     .some(el => el.getBoundingClientRect().width > 0);
   return { hscroll: document.documentElement.scrollWidth - window.innerWidth,
            wrapScrolls: getComputedStyle(wrap).overflowX !== 'visible',
-           time: shown('.blk-time'), rate: shown('.blk-rate'), task: shown('.blk-task') };
+           time: shown('.blk-time'), rate: shown('.blk-rate') };
 }"""
 
 
 @pytest.fixture
 def fat_rows(chain_url, cells):
-    """One more source with a long name and three blocks with a start, an end and a long note, in one week. They
-    belong to a task of 28 characters, so the table has its Task column too."""
+    """One more source with a long name and three blocks with a start, an end and a long note, in one week."""
     with httpx.Client(base_url=chain_url) as c:
         stripe = next(
             a["id"] for a in c.get("/api/freelance/accounts").json() if a["name"] == "Stripe"
@@ -1224,14 +1217,6 @@ def fat_rows(chain_url, cells):
             json={"name": FAT_SOURCE, "hourly_rate": 95, "currency": "USD", "chain": [stripe]},
         )
         assert r.status_code == 201, r.text
-        prj = c.post(
-            "/api/freelance/projects",
-            json={"source_id": r.json()["id"], "name": FAT_PROJECT, "pay_mode": "hourly"}
-            | {"hourly_rate": 95},
-        )
-        assert prj.status_code == 201, prj.text
-        task = c.post(f"/api/freelance/projects/{prj.json()['id']}/tasks", json={"name": FAT_TASK})
-        assert task.status_code == 201, task.text
         for k, note in enumerate(FAT_NOTES):
             day = (date(2026, 10, 26) + timedelta(days=k)).isoformat()
             body = {
@@ -1240,8 +1225,6 @@ def fat_rows(chain_url, cells):
                 "start_time": "18:30",
                 "end_time": "21:00",
                 "notes": note,
-                "project_id": prj.json()["id"],
-                "task_id": task.json()["id"],
             }
             b = c.post("/api/freelance/blocks", json=body)
             assert b.status_code == 201, b.text
@@ -1265,21 +1248,18 @@ def test_long_block_rows_never_scroll_the_page(page, chain_url, cells, fat_rows,
     # what each width gives up, and nothing more
     assert m["time"] == (width >= 1280), m
     assert m["rate"] == (width >= 1024), m
-    # the Task column gives way first: it goes with Rate and Amount, and is never dropped at 1280 and above
-    assert m["task"] == (width >= 1024), m
 
 
 @pytest.mark.parametrize("width", [950, 1100])
 def test_the_long_row_audit_can_fail(page, chain_url, cells, fat_rows, width):
-    """A positive control: with every column back and the names whole, the long rows scroll the page at both steps."""
+    """A positive control: with every column back, the long rows scroll the page at both steps."""
     assert _open_fat(page, chain_url, width)["hscroll"] <= 1
     page.add_style_tag(
         content=".days-table--fl tr.blk > td, .days-table--fl tr.blk-head > th { display: table-cell !important; }"
         " .days-table--fl tr.blk > td.day-sub { display: none !important; }"
-        " .days-table--fl tr.blk .blk-src, .days-table--fl tr.blk .blk-task-t { max-width: none !important; }"
     )
     m = page.evaluate(FAT_MEASURE)
-    assert m["time"] and m["rate"] and m["task"], m
+    assert m["time"] and m["rate"], m
     assert m["hscroll"] > 1, m
 
 
@@ -1370,367 +1350,3 @@ def test_the_seal_audit_can_fail(page, chain_url, cells, width, height):
     } or "seal outside its row" in {p[0] for p in pushed[0]["bad"]}
     clean = _confirm_and_measure(page, "Cell Four")
     assert not clean[0]["bad"], clean
-
-
-# ── the projects of a source (Options) and the Money row (Days) ──────────────────────────────────────
-# A source, a project and a task with names of 28 characters, and three shortcuts: the long names are what
-# breaks a row on a phone.
-SRC28 = "Long-name consulting company"
-PRJ28 = "Code review and audit sprint"
-TASK28 = "Migrate the billing services"
-assert {len(SRC28), len(PRJ28), len(TASK28)} == {28}
-CUTS3 = [
-    {"label": "Finished", "amount": 100},
-    {"label": "Accepted", "amount": 400},
-    {"label": "Milestone bonus", "amount": 1250.5},
-]
-HOUR_PROJECT = "Weekly advisory"
-
-
-@pytest.fixture
-def projects(base_url):
-    """A source with a project paid by blocks (three shortcuts, hours set, an open task, a closed one and
-    one with a name of 28 characters) and a project paid by the hour, next to the autouse source "Local"."""
-    with httpx.Client(base_url=base_url) as c:
-
-        def post(path, body):
-            r = c.post(path, json=body)
-            assert r.status_code == 201, r.text
-            return r.json()
-
-        src = post("/api/freelance/sources", {"name": SRC28, "hourly_rate": 95, "currency": "USD"})
-        by_blocks = post(
-            "/api/freelance/projects",
-            {"source_id": src["id"], "name": PRJ28, "pay_mode": "blocks", "shortcuts": CUTS3}
-            | {"min_hours": 4, "target_hours": 6},
-        )
-        post(
-            "/api/freelance/projects",
-            {"source_id": src["id"], "name": HOUR_PROJECT, "pay_mode": "hourly", "hourly_rate": 95},
-        )
-        post(f"/api/freelance/projects/{by_blocks['id']}/tasks", {"name": TASK28})
-        shut = post(f"/api/freelance/projects/{by_blocks['id']}/tasks", {"name": "atlas-api"})
-        r = c.put(
-            f"/api/freelance/tasks/{shut['id']}", json={"closed_on": date.today().isoformat()}
-        )
-        assert r.status_code == 200, r.text
-    yield {"source": SRC28, "project": PRJ28, "task": TASK28}
-    with httpx.Client(base_url=base_url) as c:
-        c.delete("/api/data")
-        for p in c.get("/api/freelance/projects").json():
-            c.delete(f"/api/freelance/projects/{p['id']}")
-        c.delete(f"/api/freelance/sources/{src['id']}")
-
-
-MEASURE_COINS = """
-([phone, scope]) => {
-  const bad = [], seen = { chips: 0, names: 0 };
-  const text = el => el.innerText.trim().replace(/\\s+/g, ' ');
-  const label = el => `${el.className} "${text(el).slice(0, 30)}"`;
-  const visible = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0;
-  const rangeOf = el => { const r = document.createRange(); r.selectNodeContents(el); return r; };
-  const root = document.querySelector(scope);
-  // a coin chip: its text in the vertical middle and inside the box, on one line, not cut
-  const chips = '.fl-cut, .prj-list button, .fl-money-row button, .fl-money-in button, .prj-form .seg-toggle button';
-  for (const el of root.querySelectorAll(chips)) {
-    if (!visible(el) || !text(el)) continue;
-    seen.chips++;
-    const t = rangeOf(el).getBoundingClientRect(), b = el.getBoundingClientRect();
-    if (Math.abs((t.top + t.height / 2) - (b.top + b.height / 2)) > 2) bad.push(['off-centre', label(el)]);
-    if (t.left < b.left - 0.5 || t.right > b.right + 0.5) bad.push(['text outside its chip', label(el)]);
-    const middles = [...rangeOf(el).getClientRects()].filter(r => r.width > 0).map(r => r.top + r.height / 2);
-    if (middles.length && Math.max(...middles) - Math.min(...middles) > 6) bad.push(['wraps', label(el)]);
-    if (el.scrollWidth - el.clientWidth > 1) bad.push(['clipped', label(el)]);
-  }
-  // the names and tags of the list: one line, not cut
-  for (const el of root.querySelectorAll('.prj-name, .task-name, .pj-mode, .prj-hours, .prj-rate, .task-tag, .fl-lbl')) {
-    if (!visible(el) || !text(el)) continue;
-    seen.names++;
-    const middles = [...rangeOf(el).getClientRects()].filter(r => r.width > 0).map(r => r.top + r.height / 2);
-    if (middles.length && Math.max(...middles) - Math.min(...middles) > 6) bad.push(['wraps', label(el)]);
-    if (el.scrollWidth - el.clientWidth > 1) bad.push(['clipped', label(el)]);
-  }
-  if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push(['h-scroll', 'page']);
-  if (phone) {
-    for (const el of root.querySelectorAll('button, input, select')) {
-      if (!visible(el) || el.closest('.visually-hidden')) continue;
-      const b = el.getBoundingClientRect();
-      if (b.width < 23.5 || b.height < 23.5) bad.push(['tap-small', label(el), `${Math.round(b.width)}x${Math.round(b.height)}`]);
-    }
-  }
-  return { bad, seen };
-}
-"""
-
-
-def _coin_problems(page, scope, expect_chips):
-    got = page.evaluate(MEASURE_COINS, [page.viewport_size["width"] <= 640, scope])
-    bad = [tuple(p) for p in got["bad"]]
-    if got["seen"]["chips"] < expect_chips:  # an audit that measured nothing is no audit
-        bad.append(("chips measured", got["seen"]["chips"], "wanted", expect_chips))
-    return bad
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_project_list_fits(page, base_url, projects, width, height):
-    """Under a source: its projects, the shortcuts as coin chips, the hours, the tasks (one closed), then
-    the project form and the task form open in place. Names of 28 characters, three shortcuts."""
-    _open_settings_group(page, base_url, width, height, "freelance")
-    page.wait_for_selector(".prj-item", timeout=5000)
-    settled(page, "#settings-sources")
-    # the two projects, three shortcuts, "+ Add task" and "+ Add project", the buttons of three rows
-    assert not (found := _coin_problems(page, "#settings-sources", 14)), "\n".join(map(str, found))
-    assert page.locator(".task-item.is-closed").count() == 1
-    page.get_by_role("button", name=f"Add project to {SRC28}").click()
-    page.wait_for_selector(".prj-form", timeout=3000)
-    page.get_by_label("Project name").fill(PRJ28)
-    page.get_by_role("button", name="+ Add shortcut").click()
-    settled(page, "#settings-sources")
-    assert not (found := _coin_problems(page, "#settings-sources", 20)), "\n".join(map(str, found))
-    page.get_by_role("button", name="Cancel").click()
-    page.wait_for_selector(".prj-form", state="detached", timeout=3000)
-    page.get_by_role("button", name=f"Add task to {PRJ28}").click()
-    page.wait_for_selector(".task-form", timeout=3000)
-    settled(page, "#settings-sources")
-    assert not (found := _coin_problems(page, "#settings-sources", 14)), "\n".join(map(str, found))
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_money_row_fits(page, base_url, projects, width, height):
-    """The Money row in Days with a task picked (three chips and "Other amount"), then with its amount
-    fields open. A source, a project and a task of 28 characters sit in the picker."""
-    page.set_viewport_size({"width": width, "height": height})
-    page.goto(f"{base_url}/#days")
-    page.wait_for_selector(".log-cal-day:not(.log-cal-pad)", timeout=5000)
-    iso = date.today().isoformat()
-    page.evaluate(f"Alpine.$data(document.querySelector('main')).openDayInLog('{iso}')")
-    page.wait_for_selector("[data-testid='freelance-panel']", timeout=5000)
-    picker = page.locator(".fl-card select[aria-label='Source, project and task']")
-    picker.select_option(label=f"{PRJ28} › {TASK28}")
-    page.wait_for_function(
-        "() => document.querySelectorAll('[data-testid=fl-money] button.fl-cut').length === 4",
-        timeout=5000,
-    )
-    settled(page, ".fl-card")
-    assert not (found := _coin_problems(page, ".fl-card", 4)), "\n".join(map(str, found))
-    page.get_by_role("button", name="Other amount").click()
-    page.wait_for_selector(".fl-money-in", timeout=3000)
-    settled(page, ".fl-card")
-    assert not (found := _coin_problems(page, ".fl-card", 5)), "\n".join(map(str, found))
-    # a money block in the list: its coin and label where the hours go
-    page.get_by_role("button", name="Finished").click()
-    page.wait_for_selector(".fl-block .fl-coin-kind", timeout=5000)
-    settled(page, ".fl-card")
-    assert not (found := _coin_problems(page, ".fl-card", 4)), "\n".join(map(str, found))
-
-
-@pytest.mark.parametrize("width,height", [(1280, 900), (375, 800)])
-def test_the_coin_chip_audit_can_fail(page, base_url, projects, width, height):
-    """A positive control: a coin chip squeezed to 4.5rem with a label that may wrap is reported."""
-    page.set_viewport_size({"width": width, "height": height})
-    page.goto(f"{base_url}/#days")
-    page.wait_for_selector(".log-cal-day:not(.log-cal-pad)", timeout=5000)
-    iso = date.today().isoformat()
-    page.evaluate(f"Alpine.$data(document.querySelector('main')).openDayInLog('{iso}')")
-    page.wait_for_selector("[data-testid='freelance-panel']", timeout=5000)
-    page.locator(".fl-card select[aria-label='Source, project and task']").select_option(
-        label=f"{PRJ28} › {TASK28}"
-    )
-    page.wait_for_function(
-        "() => document.querySelectorAll('[data-testid=fl-money] button.fl-cut').length === 4",
-        timeout=5000,
-    )
-    settled(page, ".fl-card")
-    assert not (found := _coin_problems(page, ".fl-card", 4)), "\n".join(map(str, found))
-    page.add_style_tag(
-        content=".fl-cut { white-space: normal !important; width: 4.5rem !important; }"
-    )
-    kinds = {p[0] for p in _coin_problems(page, ".fl-card", 4)}
-    assert "wraps" in kinds, kinds
-
-
-# ── the day a payout arrived, and the open tasks of the Dashboard's card ────────────────────────────────
-# Both are small chips: the arrival day is a dashed date field under the last account's line of a payout cell, and
-# a task chip hangs in a row under the Freelance card. Measured at 1280 and 375px, each with a planted bad style.
-
-MEASURE_ARR = """
-() => {
-  const bad = [], seen = { chips: 0, rates: 0 };
-  const visible = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0;
-  const name = el => `${el.className} ${el.getAttribute('aria-label') || ''}`.trim();
-  for (const lab of document.querySelectorAll('.payc .arr')) {
-    if (!visible(lab)) continue;
-    const inp = lab.querySelector('input.arr-in'), cell = lab.closest('.payc');
-    const b = inp.getBoundingClientRect(), c = cell.getBoundingClientRect();
-    seen.chips++;
-    if (b.height < 23.5 || b.width < 60) bad.push(['arrival chip too small', name(inp), `${Math.round(b.width)}x${Math.round(b.height)}`]);
-    if (b.left < c.left - 1 || b.right > c.right + 1) bad.push(['arrival chip outside its cell', name(inp)]);
-    // a date field draws its text and its calendar in a shadow tree that scrollWidth does not tell about: a width that shows both is the check
-    if (b.width < 130) bad.push(['arrival date too narrow', name(inp), Math.round(b.width)]);
-    const word = lab.querySelector('span:not(.arr-rate)').getBoundingClientRect();
-    if (word.top < b.bottom && b.top < word.bottom && Math.abs((word.top + word.height / 2) - (b.top + b.height / 2)) > 3) bad.push(['word off the chip middle', name(inp)]);
-    const lines = cell.querySelectorAll('.payc-l'), last = lines[lines.length - 1].getBoundingClientRect();
-    if (b.top < last.bottom - 1) bad.push(['arrival chip over the last account line', name(inp)]);
-    const rate = lab.querySelector('.arr-rate');
-    if (rate && visible(rate)) {
-      seen.rates++;
-      const r = document.createRange(); r.selectNodeContents(rate);
-      const mids = [...r.getClientRects()].filter(x => x.width > 0).map(x => x.top + x.height / 2);
-      if (mids.length && Math.max(...mids) - Math.min(...mids) > 6) bad.push(['arrival rate wraps', rate.textContent]);
-      if (rate.getBoundingClientRect().right > c.right + 1) bad.push(['arrival rate outside its cell', rate.textContent]);
-    }
-  }
-  if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push(['h-scroll', document.documentElement.scrollWidth - window.innerWidth]);
-  return { bad, seen };
-}
-"""
-
-
-def _arr_problems(page, want_rates=1):
-    got = page.evaluate(MEASURE_ARR)
-    bad = [tuple(p) for p in got["bad"]]
-    if (
-        got["seen"]["chips"] < 6
-    ):  # every kind of row of the fixture, so an audit that saw nothing is no audit
-        bad.append(("chips measured", got["seen"]["chips"]))
-    if got["seen"]["rates"] < want_rates:
-        bad.append(("rates measured", got["seen"]["rates"]))
-    return bad
-
-
-def _open_arrivals(page, chain_url, width, height):
-    _open_cells(page, chain_url, width, height)
-    # a day on a row that crosses a currency: its rate and day follow the chip
-    row = page.locator(".wk-line[data-source='Cell Fx']").first
-    row.get_by_test_id("pay-arrived").fill("2026-10-30")
-    page.wait_for_selector(".wk-line[data-source='Cell Fx'] .arr-rate", timeout=5000)
-    settled(page)
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_arrival_chip_fits_at_both_widths(page, chain_url, cells, width, height):
-    """Rows of one, two and four accounts, saved and not, one with a day picked and its rate after it: the chip is
-    24px tall at least, inside its cell, under the last line, its word level with it, and nothing scrolls sideways."""
-    _open_arrivals(page, chain_url, width, height)
-    assert not (found := _arr_problems(page)), "\n".join(map(str, found))
-    bad, counts = _cell_problems(page)  # the cell's own audit still holds with the chip in it
-    assert not bad, "\n".join(map(str, bad))
-    assert counts == [1, 1, 2, 2, 4, 4], counts
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_arrival_audit_can_fail(page, chain_url, cells, width, height):
-    """A positive control: a chip 12px tall, a chip pushed out of its cell and a rate that wraps are reported."""
-    _open_arrivals(page, chain_url, width, height)
-    assert not (found := _arr_problems(page)), "\n".join(map(str, found))
-    small = page.add_style_tag(
-        content=".arr input.arr-in { height: 12px !important; min-height: 0 !important; }"
-    )
-    assert "arrival chip too small" in {p[0] for p in _arr_problems(page)}
-    small.evaluate("el => el.remove()")
-    out = page.add_style_tag(
-        content=".arr { position: relative !important; left: 400px !important; }"
-    )
-    assert {"arrival chip outside its cell", "h-scroll"} & {p[0] for p in _arr_problems(page)}
-    out.evaluate("el => el.remove()")
-    page.add_style_tag(
-        content=".arr .arr-rate { white-space: normal !important; width: 1.2rem !important; display: block; }"
-    )
-    assert "arrival rate wraps" in {p[0] for p in _arr_problems(page)}
-
-
-MEASURE_TASK_CHIPS = """
-(phone) => {
-  const bad = [], seen = { chips: 0, bars: 0 };
-  const visible = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0;
-  const row = document.querySelector('.fl-open');
-  if (!row) return { bad: [['no row of open tasks', '']], seen };
-  const r = row.getBoundingClientRect(), card = document.querySelector('.fl-dash').getBoundingClientRect();
-  for (const el of row.querySelectorAll('.task-chip')) {
-    if (!visible(el)) continue;
-    seen.chips++;
-    const b = el.getBoundingClientRect(), label = el.textContent.trim().replace(/\s+/g, ' ').slice(0, 30);
-    if (b.height < 23.5 || (phone && b.height < 34)) bad.push(['task chip too short', label, Math.round(b.height)]);
-    if (b.left < r.left - 1 || b.right > r.right + 1) bad.push(['task chip outside its row', label]);
-    if (el.closest('button.fl-dash')) bad.push(['task chip inside the card button', label]);
-    const n = el.querySelector('.task-chip-n'), h = el.querySelector('.task-chip-h');
-    for (const t of [n, h]) {
-      const rg = document.createRange(); rg.selectNodeContents(t);
-      const mids = [...rg.getClientRects()].filter(x => x.width > 0).map(x => x.top + x.height / 2);
-      if (mids.length && Math.max(...mids) - Math.min(...mids) > 6) bad.push(['task chip text wraps', label]);
-      const tb = rg.getBoundingClientRect();
-      if (Math.abs((tb.top + tb.height / 2) - (b.top + b.height / 2)) > 3) bad.push(['task chip text off-centre', label]);
-    }
-    const bar = el.querySelector('.task-bar');
-    if (bar) { seen.bars++; const bb = bar.getBoundingClientRect(); if (bb.width < 20 || bb.height < 3 || bb.right > b.right) bad.push(['task bar squeezed', label]); }
-  }
-  if (r.left < card.left - 1 || r.right > card.right + 1) bad.push(['row of open tasks off the card', '']);
-  if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push(['h-scroll', document.documentElement.scrollWidth - window.innerWidth]);
-  return { bad, seen };
-}
-"""
-
-
-@pytest.fixture
-def dash_tasks(chain_url):
-    """Acme with a project paid by blocks that has seven open tasks (one with a name of 28 characters) and a closed one,
-    so the card shows six chips and "+N"."""
-    w = _world(chain_url)
-    made = _projects(chain_url, w)
-    for name, hours in (
-        (FAT_TASK, 4.5),
-        ("ledger-cli", 6.25),
-        ("t3", 1),
-        ("t4", 0),
-        ("t5", 2),
-        ("t6", 3),
-    ):
-        _task_with_hours(chain_url, w, made["cr"], name, hours)
-    shut = _task_with_hours(chain_url, w, made["cr"], "shipped", 3)
-    httpx.put(f"{chain_url}/api/freelance/tasks/{shut['id']}", json={"closed_on": "2026-11-09"})
-    yield
-    _wipe(chain_url)
-
-
-def _task_chip_problems(page, expect_chips=6):
-    got = page.evaluate(MEASURE_TASK_CHIPS, page.viewport_size["width"] <= 640)
-    bad = [tuple(p) for p in got["bad"]]
-    if got["seen"]["chips"] < expect_chips or not got["seen"]["bars"]:
-        bad.append(("chips measured", got["seen"]))
-    return bad
-
-
-def _open_dash(page, chain_url, width, height):
-    page.set_viewport_size({"width": width, "height": height})
-    page.goto(f"{chain_url}/#dashboard")
-    page.wait_for_selector(".fl-open .task-chip", timeout=5000)
-    settled(page)
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_task_chips_of_the_card_fit_at_both_widths(page, chain_url, dash_tasks, width, height):
-    _open_dash(page, chain_url, width, height)
-    assert page.locator(".fl-open .task-chip").count() == 6
-    assert page.locator(".fl-open-more").text_content() == "+1"
-    assert not (found := _task_chip_problems(page)), "\n".join(map(str, found))
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_task_chip_audit_can_fail(page, chain_url, dash_tasks, width, height):
-    """A positive control: a chip 10px tall, a chip wider than its row and a name that wraps are reported."""
-    _open_dash(page, chain_url, width, height)
-    assert not (found := _task_chip_problems(page)), "\n".join(map(str, found))
-    short = page.add_style_tag(
-        content=".fl-open .task-chip { min-height: 0 !important; height: 10px !important; padding: 0 !important; }"
-    )
-    assert "task chip too short" in {p[0] for p in _task_chip_problems(page)}
-    short.evaluate("el => el.remove()")
-    wide = page.add_style_tag(
-        content=".fl-open .task-chip { width: 120vw !important; max-width: none !important; flex: none !important; }"
-    )
-    assert {"task chip outside its row", "h-scroll"} & {p[0] for p in _task_chip_problems(page)}
-    wide.evaluate("el => el.remove()")
-    page.add_style_tag(
-        content=".task-chip-n { white-space: normal !important; max-width: 3rem !important; overflow: visible !important; }"
-    )
-    assert "task chip text wraps" in {p[0] for p in _task_chip_problems(page)}

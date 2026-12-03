@@ -208,7 +208,7 @@
           <table class="days-table days-table--fl">
             <thead>
               <tr>
-                <th colspan="11" :colspan="hasProjects() ? 12 : 11" class="wk-colhead">
+                <th colspan="11" class="wk-colhead">
                   <div class="wk-cols">
                     <span class="wk-h">Hours</span><span class="wk-est">Estimate</span><span class="wk-pay">Payout</span><span class="wk-gap">Gap</span><span class="wk-eph">€ / h</span>
                   </div>
@@ -220,7 +220,7 @@
                      :style="(r.kind === 'bhead' || r.kind === 'block') && r.week in daysWave ? '--wd:' + daysWave[r.week] + 'ms' : ''">
                 <template x-if="r.kind === 'sep'">
                   <tr class="month-sep">
-                    <td colspan="11" :colspan="hasProjects() ? 12 : 11">
+                    <td colspan="11">
                       <span class="month-sep-name" x-text="r.label"></span>
                       <span class="month-sep-sum metric">
                         <span x-text="r.count + (r.count === 1 ? ' block' : ' blocks')"></span> ·
@@ -232,7 +232,7 @@
                 </template>
                 <template x-if="r.kind === 'week'">
                   <tr class="wk-row" :id="'wk-' + r.week" :class="[r.current ? 'cur' : '', r.open ? 'open' : '', r.week === daysFlashWeek ? 'week-flash' : '']" :data-week="r.id">
-                    <td colspan="11" :colspan="hasProjects() ? 12 : 11">
+                    <td colspan="11">
                       <div class="wk-line wk-main" data-testid="wk-main" @click="daysWeekToggle(r.week)"
                         :class="r.lines.length === 1 && r.lines[0].payout ? 'has-pay' : ''"
                         :style="r.lines.length === 1 ? '--src:' + sourceColor(r.lines[0].source.id) : null"
@@ -270,7 +270,7 @@
                 </template>
                 <template x-if="r.kind === 'week' && r.lines.length > 1">
                   <tr class="wk-lines" :class="r.open && r.blocks.length ? 'has-blocks' : ''">
-                    <td colspan="11" :colspan="hasProjects() ? 12 : 11">
+                    <td colspan="11">
                       <template x-for="l in r.lines" :key="l.key">
                         <div class="wk-line" :class="l.payout ? 'has-pay' : ''" :style="'--src:' + sourceColor(l.source.id)" :data-source="l.source.name">
                           <span class="wk-src"><span class="fl-dot" aria-hidden="true"></span><span x-text="l.source.name"></span></span>
@@ -283,7 +283,6 @@
                 <template x-if="r.kind === 'bhead'">
                   <tr class="blk-head">
                     <th>Date</th><th><span class="visually-hidden">Day</span></th><th>Source</th>
-                    <template x-if="hasProjects()"><th class="blk-task">Task</th></template>
                     <th class="num blk-time">Start</th><th class="num blk-time">End</th><th class="num">Hours</th>
                     <th class="num blk-rate">Rate</th><th class="num blk-rate">Amount</th><th class="num">€</th>
                     <th class="notes-col">Note</th>
@@ -291,21 +290,15 @@
                   </tr>
                 </template>
                 <template x-if="r.kind === 'block'">
-                  <tr class="day-row blk" :class="(r.last ? 'blk-last ' : '') + (r.b.kind === 'money' ? 'blk-money' : '')" @click="openBlockInLog(r.b)" :title="'Edit this block in Days'" :style="'--src:' + sourceColor(r.b.source_id)">
+                  <tr class="day-row blk" :class="r.last ? 'blk-last' : ''" @click="openBlockInLog(r.b)" :title="'Edit this block in Days'" :style="'--src:' + sourceColor(r.b.source_id)">
                     <td class="metric" x-text="r.b.date"></td>
                     <td class="dow" x-text="r.dow"></td>
-                    <td :class="hasProjects() ? 'blk-srccell' : ''"><span class="fl-dot" aria-hidden="true"></span> <span class="blk-src" :title="r.b.source_name" x-text="r.b.source_name"></span></td>
-                    <template x-if="hasProjects()">
-                      <td class="blk-task phone-hide" :title="r.b.task_name && r.b.project_name ? r.b.project_name : null"><span class="blk-task-t" :class="r.b.task_name ? 'metric' : 'muted'" :title="r.b.task_name ? r.b.project_name + ' › ' + r.b.task_name : (r.b.project_name || null)" x-text="r.b.task_name || r.b.project_name || ''"></span></td>
-                    </template>
-                    <td class="num metric phone-hide blk-time" x-text="r.b.kind === 'money' ? '' : (r.b.start_time || '—')"></td>
-                    <td class="num metric phone-hide blk-time" x-text="r.b.kind === 'money' ? '' : (r.b.end_time || '—')"></td>
-                    <td class="num metric" x-text="r.b.kind === 'money' ? '' : fmtHours(r.b.hours)"></td>
-                    <td class="num metric phone-hide blk-rate">
-                      <template x-if="r.b.kind === 'money'"><span class="blk-coin"><i class="fl-coin-kind" aria-hidden="true"></i><span x-text="r.b.label || 'Money'"></span></span></template>
-                      <template x-if="r.b.kind !== 'money' && r.b.rate > 0"><span x-text="fmtMoney(r.b.rate, r.b.currency)"></span></template>
-                    </td>
-                    <td class="num metric phone-hide blk-rate" x-text="r.b.kind !== 'money' && !(r.b.rate > 0) ? '' : fmtMoney(r.b.amount, r.b.currency)"></td>
+                    <td><span class="fl-dot" aria-hidden="true"></span> <span class="blk-src" :title="r.b.source_name" x-text="r.b.source_name"></span></td>
+                    <td class="num metric phone-hide blk-time" x-text="r.b.start_time || '—'"></td>
+                    <td class="num metric phone-hide blk-time" x-text="r.b.end_time || '—'"></td>
+                    <td class="num metric" x-text="fmtHours(r.b.hours)"></td>
+                    <td class="num metric phone-hide blk-rate" x-text="fmtMoney(r.b.rate, r.b.currency)"></td>
+                    <td class="num metric phone-hide blk-rate" x-text="fmtMoney(r.b.amount, r.b.currency)"></td>
                     <td class="num metric" :class="r.b.amount_eur === null ? 'deficit' : (r.b.payout_id != null ? 'fl-est' : 'fl-money')" :title="r.b.payout_id != null ? 'estimate; the week\'s payout counts' : null" x-text="r.b.amount_eur === null ? 'no rate' : fmtMoney(r.b.amount_eur)"></td>
                     <td class="notes-col phone-hide" x-html="r.b.notes ? highlightNotes(r.b.notes, notesQuery) : ''"></td>
                     <td class="act-col phone-hide" @click.stop>

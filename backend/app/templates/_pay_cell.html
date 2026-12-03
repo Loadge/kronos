@@ -45,14 +45,6 @@
       </template>
     </span>
   </template>
-  {#- the day the money arrived: part of the row's draft, so a pick is saved by Confirm and thrown away by the arrow; after
-      it, whose rate it is and of which day, when the row needed a rate -#}
-  <label class="arr" :class="c.arrived ? 'is-set' : ''">
-    <span>arrived</span>
-    <input type="date" class="arr-in metric" data-testid="pay-arrived" :value="c.arrived || ''" :aria-label="'Day it arrived, ' + c.label"
-      @change="payArrive(c.sid, c.week, $event.target.value)">
-    <template x-if="c.arriveRate"><span class="arr-rate metric" data-testid="pay-arrived-rate" x-text="c.arriveRate"></span></template>
-  </label>
 </div>
 {% endmacro %}
 

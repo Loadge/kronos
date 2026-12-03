@@ -309,10 +309,7 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 7**. Version 7 brought the projects of a source (each with its shortcuts, in
-order) and their tasks, a block's `project_id`, `task_id`, `kind` (`time` or `money`),
-`fixed_amount` and `label`, and a payout's `arrived_on`; a file of an older version restores every
-block as a time block with no project, and every payout without an arrival day. Version 6 dropped what the chains replaced: an account's `role`, a
+Backups are **version 6**. Version 6 dropped what the chains replaced: an account's `role`, a
 source's two default accounts and a payout's sent side. Version 5 brought the chain of accounts
 and the hand-made order: every account and every source carries its `position`, a source its
 `chain` (the accounts it is usually paid through) and a payout its `legs`, from the first
@@ -326,9 +323,7 @@ files still restore (whole days, no freelance, and a payout or a source without 
 given one by the rule the migration used); an older Kronos refuses a newer file rather than
 silently dropping what it does not know. The entries CSV has a `fraction` column for the same
 reason — a CSV without it imports as whole days — and the freelance blocks and the payouts have
-a CSV each (`GET /api/freelance/export.csv` and `GET /api/freelance/payouts.csv`, export only). The
-blocks' CSV ends with `project`, `task`, `kind` and `label` (a money block is a row with 0.00 hours
-and its money in `amount`), the payouts' with `arrived_on`: columns were only ever added at the end.
+a CSV each (`GET /api/freelance/export.csv` and `GET /api/freelance/payouts.csv`, export only).
 
 ---
 
@@ -430,11 +425,11 @@ batch.
 | `GET /api/freelance/tax-years` · `GET · PUT · DELETE /api/freelance/tax-years/{year}` | The tax inputs in force for a year (own, inherited, or the defaults) |
 | `GET /api/freelance/summary?year=` | Totals, this week and month, per month and source, the four 130s, the projection and its tax figures |
 | `POST /api/freelance/calc` | The calculator: hourly ⇄ daily ⇄ net yearly with every assumption in the body; pure |
-| `GET /api/freelance/export.csv` | One row per block, money blocks included (`project`, `task`, `kind`, `label` at the end) |
+| `GET /api/freelance/export.csv` | One row per block |
 | `GET /api/freelance/payouts?from&to&source_id` · `POST /api/freelance/payouts` | What a source paid for an ISO week, with its `legs` (one per account of the chain); a second payout for the same source and week is a 409 |
 | `POST /api/freelance/payouts/preview` | What a save of this body would answer, worked out and never saved |
 | `GET · PUT · DELETE /api/freelance/payouts/{id}` | A saved payout |
-| `GET /api/freelance/payouts.csv` | One row per payout (`arrived_on` is the last column) |
+| `GET /api/freelance/payouts.csv` | One row per payout |
 | `GET /api/freelance/rate?from&to&on` | Units of `to` for one unit of `from` on a day, through the same rates as a payout; `{"rate": null}` when there is none |
 | `GET /api/fx` · `GET /api/fx?date=` · `?currency=` | The ECB's reference rate per euro (the dollar's, unless `currency` names another), latest or the one in force on a date; always 200, `available` says whether there is one |
 | `GET /api/currencies` | The currencies Kronos knows: code, name, kind (fiat or crypto), rate source and decimals |
@@ -447,7 +442,7 @@ batch.
 | `GET /timesheet?from&to&detail&hours&notes&sign&theme` | The printable timesheet (HTML, not JSON) — every switch is a query parameter, so a URL is a report |
 | `GET /timesheet/freelance?from&to&sources&hours&notes&sign&theme` | The freelance timesheet: one row per block for the sources listed (ids, comma-separated; every source when absent) |
 | `POST /api/import/csv` | Bulk import from a Kronos-format CSV |
-| `GET /api/backup` · `POST /api/restore` | Full JSON snapshot / restore (entries, settings, planner drafts, accounts and the freelance side, projects and tasks included) |
+| `GET /api/backup` · `POST /api/restore` | Full JSON snapshot / restore (entries, settings, planner drafts, accounts and the freelance side) |
 | `DELETE /api/data` · `POST /api/data/seed` | Wipe / sample data (admin, testing) |
 
 **Time-off planner**

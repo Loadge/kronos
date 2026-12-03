@@ -306,9 +306,7 @@ class TestTheChainsAndTheOrder:
         ]
         assert all(m[6] > 0 for m in made), "an account was made that no payout uses"
 
-    def test_the_models_read_a_chain_in_its_order(self, era_at_head):
-        # At head: the models are today's, and they read columns that later migrations added.
-        era = era_at_head
+    def test_the_models_read_a_chain_in_its_order(self, era):
         if era["name"] != "v57":
             pytest.skip("the two-account payouts are the v57 ones")
         with sessionmaker(bind=era["engine"])() as s:
@@ -476,10 +474,6 @@ class TestTheAppAfterTheCloseOfTheChain:
             "amount_eur",
             "notes",
             "account",
-            "project",
-            "task",
-            "kind",
-            "label",
         ]
         # the source of the first block (Northwind Labs) is usually paid into its chain's last
         northwind = [r for r in rows if r["source"] == "Northwind Labs"]

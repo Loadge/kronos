@@ -216,7 +216,7 @@ def test_a_money_figure_of_the_freelance_tab_reads_in_the_chosen_format(make_pag
     page = make_page("freelance")
     page.wait_for_selector("[data-testid=fl-gross] .odo", timeout=8000)
     en = _text(page, "[data-testid=fl-gross] .odo")
-    assert en == "€9,882.49", en  # 9,062.49 + 700.00 of money blocks + 2.5 h x €48 of Advisory
+    assert en == "€9,062.49", en
     put_config(number_format="es-ES")
     page = make_page("freelance")
     page.wait_for_selector("[data-testid=fl-gross] .odo", timeout=8000)
@@ -226,7 +226,7 @@ def test_a_money_figure_of_the_freelance_tab_reads_in_the_chosen_format(make_pag
         timeout=5000,
     )
     es = _text(page, "[data-testid=fl-gross] .odo")
-    assert es == "€9.882,49", es
+    assert es == "€9.062,49", es
 
 
 def test_the_odometer_and_the_dial_roll_with_a_decimal_comma(make_page, put_config):

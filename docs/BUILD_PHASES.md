@@ -59,77 +59,10 @@ it for the history of a decision, not by default). This file keeps only open and
 ## Open phases
 
 Suggested order (2026-11-04; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 and 63 archived (57 superseded by 58); 64 and 65 (projects and tasks) come first, because the
-freelance money stopped being hours times a rate on 2026-12-02; 59 is the next
+37 to 58 and 63 archived (57 superseded by 58); 59 is the next
 large one, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
-
-### Phase 64 — Projects and tasks (planned 2026-12-02)
-
-**Why.** Kronos estimates freelance money as hours times a rate. A client now pays per task: a fixed amount when
-the task is finished, more when it is accepted, sometimes a bonus, and nothing under a minimum of hours. Hours
-times a rate no longer says anything there, and the tasks only existed as words in a block's note.
-
-**Decisions (Miguel, interview and mockup of 2026-12-02).**
-- Three levels: source, project and task. A source is who pays; a project is a child of a source; a task is a child
-  of a project. Project and task are optional, so a block hangs from a source, a project or a task, and every
-  block from before this phase stays where it is.
-- The project says how it is paid: by the hour, with its rate, or by blocks, with its money shortcuts ("Finished
-  $100", "Accepted $400"). It can also set a minimum and a target of hours per task. The source keeps its
-  currency, its chain of accounts, its payouts and its rate, which is the one of a block with no project.
-- A block is time or money, and it has a date. A time block in a project paid by blocks gives hours and no money.
-  A money block in a project paid by the hour adds to the hours (a bonus). Overlaps are not detected: every
-  block counts as it is, so the hours of the tasks can add up to more than the clock.
-- A week's estimate is the sum of its blocks. There is no "weekly amount" field.
-- The payout stays one per source and ISO week, the week it pays for, and it replaces the estimate of the whole
-  source in that week. It is not linked to tasks. The money typed on blocks is only an estimate; the payout decides.
-- A payout can say the day it arrived. That day only sets the exchange rate (the ECB's of that day in place of the
-  week's Sunday). The quarter, the 130 and the year still follow the work date. Empty behaves as today.
-- A task is open, or closed with an optional verdict: accepted, rejected or given up.
-- A week awaits a payout only if it is over, has an estimate above zero and has no payout.
-- The projection keeps its formula. Before the first block of a year it uses last year's realised € per hour,
-  and the default source's rate only when there is none. The calculator is not touched.
-
-**Screens** (`docs/mockups/projects.html`, choices M1 to M9).
-- **Options.** The projects of a source hang under it, in the same card: the pay mode, the shortcuts, the hours.
-- **Days.** One "For" picker with source, project and task in a grouped list. The money shortcuts of the chosen
-  project are always in view under the form, and one press writes a money block on that day, with Undo. "Other
-  amount" is always there.
-- **Weeks.** The block rows get a "Task" column, and a money block shows its label in place of a rate. The day a
-  payout arrived is a chip under its last account.
-- **Dashboard.** The Freelance card gets a row of open tasks, each with its hours against the target.
-- Year and the tax year keep their shape: their figures already include the money blocks.
-
-**Data.** Migrations that only add, and that write no figure of an existing block or payout. The backup goes to
-version 7, and versions 1 to 6 still restore. The freelance CSV gains project, task and kind; the payouts CSV
-gains the day it arrived.
-
-**Checks.** A Kronos without projects answers every figure as before, to the cent, and the databases of
-`tests/fixtures/eras` answer the same after the new migrations. A week with hourly blocks, money blocks and a
-payout adds up to the payout to the cent.
-
-**Not in this phase.** The Projects page (Phase 65). Until then a task is created in Options and its blocks are
-typed in Days.
-
-Interview and specification: `.agents/changes/backlog/ingresos-semanales/`.
-
-### Phase 65 — The Projects page (planned 2026-12-02)
-
-**Why.** Phase 64 lets a block belong to a task, but it shows a task only where its blocks fall. Work paid per
-task needs one place that answers "how far is each task, and what has it earned".
-
-**What.**
-- A new page, Projects, with a tab in the freelance colour. One line per task under its project, like a week in
-  Weeks: the hours gauge (a notch where pay starts, a flag at the target), the hours, the estimate, the € per
-  hour, and the money shortcuts on the line. The line opens to show the task's blocks and to add time.
-- "Close task" asks for a verdict and takes "no verdict" too. A closed task leaves the pickers and keeps its
-  blocks. "Reopen" brings it back.
-- One action for the blocks from before Phase 64: "assign to this task every block whose note contains X".
-- An "Open / All" switch in the head, and the year, as on the other pages.
-
-**Checks.** The page head follows `UI_GUIDE.md`, the geometry audit measures the page at 1280 and 375 px, and
-the gauge has an audit of its own (the notch and the flag sit where the hours say).
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 

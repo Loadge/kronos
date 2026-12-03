@@ -41,12 +41,7 @@ from app.models import (  # noqa: E402
     PayoutLeg,
     WorkEntry,
 )
-from seed import (  # noqa: E402
-    add_chain_payout,
-    add_sample_projects,
-    give_chains,
-    make_sample_accounts,
-)
+from seed import add_chain_payout, give_chains, make_sample_accounts  # noqa: E402
 
 RNG = random.Random(42)
 
@@ -285,10 +280,6 @@ def build_freelance(session) -> tuple[int, int]:
         [(accounts["Deutsche Bank"], float(round(estimate)))],
         note="invoice paid",
     )
-    # The first source also gets the sample projects of backend/seed.py (a project paid by blocks of
-    # money with its tasks, and one paid by the hour), relative to the last day. Added after the
-    # payout, which stays what it was: their blocks keep out of its week.
-    blocks += add_sample_projects(session, sources["Lumen Studio"], LAST_DAY, {PAYOUT_WEEK})
     return len(sources), len(blocks)
 
 
