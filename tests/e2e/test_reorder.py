@@ -390,8 +390,13 @@ def test_g_the_order_reaches_every_picker(page, base_url):
         sources = [_create(c, "sources", n)["id"] for n in LISTS["sources"]["names"]]
         for n in LISTS["accounts"]["names"]:
             _create(c, "accounts", n)
-        for s in sources:  # one block each, all in the same week
-            body = {"date": monday, "source_id": s, "start_time": "09:00", "end_time": "10:00"}
+        for i, s in enumerate(sources):  # one block each, all in the same week, none over another
+            body = {
+                "date": monday,
+                "source_id": s,
+                "start_time": f"{9 + i:02d}:00",
+                "end_time": f"{10 + i:02d}:00",
+            }
             r = c.post("/api/freelance/blocks", json=body)
             assert r.status_code == 201, r.text
 

@@ -444,6 +444,26 @@ class FreelanceTimer(Base):
     task: Mapped[FreelanceTask] = relationship()
 
 
+class ClientTimerDay(Base):
+    """What the client's own timer showed for one day of one source, typed by hand.
+
+    It is a figure to compare my clock with, never hours of its own: no total reads it.
+    """
+
+    __tablename__ = "freelance_client_timer_days"
+    __table_args__ = (
+        UniqueConstraint("source_id", "date", name="uq_freelance_client_timer_days_source_date"),
+        CheckConstraint("minutes >= 0", name="ck_freelance_client_timer_days_minutes"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("income_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    date: Mapped[date_] = mapped_column(Date, nullable=False)
+    minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class MachineSpan(Base):
     """Time a machine works on a task while I may be elsewhere (a model writing an answer, a
     build). It is never my hours; whether it counts for the task is the project's rule.

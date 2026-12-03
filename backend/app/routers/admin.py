@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_session
 from app.models import (
+    ClientTimerDay,
     DayType,
     FreelanceBlock,
     FreelancePayout,
@@ -42,6 +43,7 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     plans = session.execute(delete(Plan))
     # What hangs from a task first, then the tasks: never rely on the database's cascade.
     session.execute(delete(FreelanceTimer))
+    session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     blocks = session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))
@@ -74,6 +76,7 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
     session.execute(delete(FreelanceTimer))
+    session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))

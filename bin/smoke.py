@@ -21,6 +21,7 @@ Each check is a plain GET with a 10 s timeout, run in this order:
     /api/freelance/payouts          200, JSON list
     /api/freelance/projects         200, JSON list
     /api/freelance/tasks            200, JSON list
+    /api/freelance/bench            200, JSON object with now and tasks
     /api/freelance/payouts.csv      200, CSV starting with the week_start,week_end,source header
     /api/freelance/summary          200, JSON object containing keys "total" and "quarters"
     /timesheet                      200, HTML containing "Timesheet" and a "table"
@@ -208,6 +209,14 @@ def check_api_freelance_tasks(status: int, body: bytes) -> str | None:
     return _check_json(status, body, list)
 
 
+def check_api_freelance_bench(status: int, body: bytes) -> str | None:
+    if (err := _check_json(status, body, dict)) is not None:
+        return err
+    data = json.loads(body)
+    missing = {"now", "day", "tasks", "blocks", "client_timer"} - set(data)
+    return f"the bench lacks {sorted(missing)}" if missing else None
+
+
 def check_api_freelance_payouts_csv(status: int, body: bytes) -> str | None:
     if (err := _expected_200(status)) is not None:
         return err
@@ -285,6 +294,7 @@ CHECKS: list[tuple[str, Validator]] = [
     ("/api/freelance/payouts", check_api_freelance_payouts),
     ("/api/freelance/projects", check_api_freelance_projects),
     ("/api/freelance/tasks", check_api_freelance_tasks),
+    ("/api/freelance/bench", check_api_freelance_bench),
     ("/api/freelance/payouts.csv", check_api_freelance_payouts_csv),
     ("/api/freelance/summary", check_api_freelance_summary),
     ("/timesheet", check_timesheet),

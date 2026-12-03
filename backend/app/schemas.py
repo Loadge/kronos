@@ -363,12 +363,13 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
+# 8: the client timer's totals; 7: projects, tasks, machine spans and my running time;
 # 6: no account role, no default accounts of a source, no sent side of a payout: the chains say it;
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 7
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+BACKUP_VERSION = 8
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
 
 
 class PlanIn(BaseModel):
@@ -414,6 +415,8 @@ class RestoreIn(BaseModel):
     freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
     freelance_machine_spans: list[MachineSpanBackup] = Field(default_factory=list)
     freelance_timer: FreelanceTimerBackup | None = None
+    # Version 8: the client timer's totals, typed per source and day.
+    freelance_client_timer: list[ClientTimerBackup] = Field(default_factory=list)
 
 
 class CountryOut(BaseModel):
@@ -941,6 +944,65 @@ class TimerOut(BaseModel):
     project_name: str
     started_at: datetime_
     minutes: int  # so far
+
+
+class ClientTimerIn(BaseModel):
+    """Body for PUT /api/freelance/client-timer: what the client's timer showed for a day of a
+    source. ``minutes`` null takes the typed figure away."""
+
+    source_id: int
+    date: date_
+    minutes: int | None = Field(default=None, ge=0, le=24 * 60)
+
+
+class ClientTimerOut(BaseModel):
+    """A day of a source: the client timer's total as typed (null when none was), my clock of
+    that day for the source (its blocks, plus my running time when it is on one of its tasks)
+    and the gap, typed minus mine."""
+
+    source_id: int
+    source_name: str
+    date: date_
+    minutes: int | None
+    my_minutes: int
+    gap: int | None
+
+
+class BenchBlockOut(BaseModel):
+    """A block of mine on the bench's day, with or without a task."""
+
+    id: int
+    date: date_
+    source_id: int
+    start_time: str | None
+    end_time: str | None
+    minutes: int
+    task_id: int | None
+    task_name: str | None
+    notes: str | None
+
+
+class BenchOut(BaseModel):
+    """Everything the bench draws, read in one go so the page and the server agree on now.
+
+    ``all_waiting`` is true when I am on no task and every open task has its machine running:
+    there is nothing for me to do, so the client's timer should not be running either.
+    """
+
+    now: datetime_
+    day: date_
+    timer: TimerOut | None
+    tasks: list[FreelanceTaskOut]  # open first, then the ones awaiting a verdict
+    blocks: list[BenchBlockOut]  # mine on ``day``, every source
+    projects: list[FreelanceProjectOut]
+    client_timer: list[ClientTimerOut]  # one per source with a project, for ``day``
+    all_waiting: bool
+
+
+class ClientTimerBackup(BaseModel):
+    source_id: int
+    date: date_
+    minutes: int = Field(..., ge=0, le=24 * 60)
 
 
 class TimerStopOut(BaseModel):

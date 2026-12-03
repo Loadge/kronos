@@ -14,6 +14,15 @@ import httpx
 import pytest
 
 from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
+from .test_bench import (  # noqa: F401  (a server whose clock is frozen: the bench has a known day)
+    DAY,
+    at,
+    bench_url,
+    make_tasks,
+    open_bench,
+)
+from .test_bench import api as bench_api
+from .test_bench import reset as bench_reset
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     _wipe,
     chain_url,
@@ -26,7 +35,7 @@ TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"
 # Controls whose text must sit in the middle of the box and on a single line.
 CENTRED = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tabs a, .bz-btn, .q-chip, "
-    ".net-banner-retry, .nf-back, .fl-wait-chip, .fl-wait-save, .fx-chip, .dial-tile-key"
+    ".net-banner-retry, .nf-back, .fl-wait-chip, .fl-wait-save, .fx-chip, .dial-tile-key, .bn-btn, .bn-chip"
 )
 # A tab is an icon over a label on a phone: it is the label that has to stay on one line
 ONE_LINE = (
@@ -35,7 +44,8 @@ ONE_LINE = (
     ".week-sep-name, .week-sep-range, .ws-days, .ws-net, .ws-target, .ws-delta, .ws-sigma, "
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
     ".fl-wait-save, "
-    ".fx-chip, .dial-tile-day, .dial-tile-sub, .dial-tile-go, .calc-p .fl-lbl, .q-tip li"
+    ".fx-chip, .dial-tile-day, .dial-tile-sub, .dial-tile-go, .calc-p .fl-lbl, .q-tip li, "
+    ".bn-btn, .bn-state, .bn-hrs, .bn-left, .bn-step-v, .bn-title"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
 VIEWPORTS = [(1280, 900), (375, 800)]
@@ -1352,3 +1362,77 @@ def test_the_seal_audit_can_fail(page, chain_url, cells, width, height):
     } or "seal outside its row" in {p[0] for p in pushed[0]["bad"]}
     clean = _confirm_and_measure(page, "Cell Four")
     assert not clean[0]["bad"], clean
+
+
+# ── the bench ─────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def bench_with_both_spans(bench_url):
+    """A task with a block of mine and a machine span, one that runs, a submitted one and a typed
+    client timer: every kind of thing the bench draws."""
+    source = bench_reset(bench_url)
+    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("08:00")})
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{b}/here", {"at": at("09:00")})
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/machine/start", {"at": at("08:30")})
+    bench_api(
+        bench_url,
+        "POST",
+        f"/api/freelance/tasks/{a}/machine/end",
+        {"source": "typed", "at": at("09:30")},
+    )
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{b}/machine/start", {"at": at("09:40")})
+    bench_api(
+        bench_url,
+        "PUT",
+        "/api/freelance/client-timer",
+        {"source_id": source, "date": DAY, "minutes": 80},
+    )
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{c}/submit", {})
+    yield bench_url
+    bench_reset(bench_url)
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_bench_fits_at_every_width(page, bench_with_both_spans, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    open_bench(page, bench_with_both_spans)
+    page.wait_for_selector("[data-testid=bn-ct]")
+    settled(page, "[data-testid=bench]")
+    assert (
+        page.locator(".bn-sp[data-kind=me]").count()
+        and page.locator(".bn-sp[data-kind=machine]").count()
+    )
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    # the same with the rows a card can open: where a machine ends, and the warning of a submit
+    page.get_by_test_id("bn-machine").first.click()
+    page.get_by_test_id("bn-submit").first.click()
+    page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
+    page.get_by_role("button", name="+ New task").click()
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    # and the row of a selected span, a block of mine and then a machine's
+    for kind in ("me", "machine"):
+        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").first
+        span.click()
+        page.wait_for_selector("[data-testid=bn-edit]")
+        settled(page, "[data-testid=bench]")
+        assert not (found := _problems(page)), "\n".join(map(str, found))
+        span.click()  # the same span again closes the row, and its handles stop covering the next span
+        page.wait_for_selector("[data-testid=bn-edit]", state="detached")
+
+
+def test_the_bench_audit_can_fail(page, bench_with_both_spans):
+    """A positive control: a bench button that wraps and sits off-centre must be reported."""
+    page.set_viewport_size({"width": 1280, "height": 900})
+    open_bench(page, bench_with_both_spans)
+    settled(page, "[data-testid=bench]")
+    page.evaluate(
+        """() => {
+          const b = document.querySelector('.bn-actions .bn-btn');
+          b.style.cssText = 'width:30px;white-space:normal;padding:0 0 12px 0';
+        }"""
+    )
+    kinds = {p[0] for p in _problems(page)}
+    assert {"off-centre", "wraps"} <= kinds, kinds

@@ -187,7 +187,7 @@ class TestDryRunAndSafety:
         run("--target", "prod", "task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
         (snapshot,) = prod.glob("kronos_backup_*.json")
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["version"] == 7 and before["freelance_timer"] is None  # taken before
+        assert before["version"] == 8 and before["freelance_timer"] is None  # taken before
         run("--target", "int", "task", "leave", "--at", f"{YESTERDAY}T10:05")
         assert not (run.backups / "int").exists()
 

@@ -13,6 +13,8 @@ span are counted up to now.
     /api/freelance/machine-spans/{id}  correct or delete a span afterwards
     /api/freelance/tasks/{id}/submit   and /verdict, /reopen: what happened to the task
     /api/freelance/tasks/{id}/log      every span of the task, in order
+    /api/freelance/client-timer        the client timer's total of a day, typed, and the gap
+    /api/freelance/bench               all of the above for one day, read in one go
 
 Every moment is the wall clock in the app's time zone, to the minute (``services.clock``), so a
 bot in another zone and the browser agree on when something started.
@@ -28,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_session
 from app.models import (
+    ClientTimerDay,
     FreelanceBlock,
     FreelanceProject,
     FreelanceProjectRule,
@@ -36,8 +39,13 @@ from app.models import (
     IncomeSource,
     MachineSpan,
 )
+from app.routers.freelance import overlap_message, overlapping_block
 from app.schemas import (
     AtIn,
+    BenchBlockOut,
+    BenchOut,
+    ClientTimerIn,
+    ClientTimerOut,
     FreelanceProjectIn,
     FreelanceProjectOut,
     FreelanceProjectUpdate,
@@ -481,6 +489,11 @@ def _stop_timer(session: Session, timer: FreelanceTimer, at: datetime) -> list[F
     source = task.project.source
     blocks = []
     for day, start, end, minutes in task_figures.split_at_midnight(timer.started_at, at):
+        other = overlapping_block(session, day, start, end)
+        if other is not None:
+            raise _conflict(
+                f"the time on {task.name!r} cannot stop there: {overlap_message(other)}"
+            )
         fx_rate = None
         if source.currency != "EUR":
             answer = currencies.rate_for(source.currency, day)
@@ -788,3 +801,162 @@ def task_log(task_id: int, session: Session = Depends(get_session)) -> list[Task
         )
     rows.sort(key=lambda r: (r.start or datetime(r.date.year, r.date.month, r.date.day), r.kind))
     return rows
+
+
+# ---------- the client's timer and the bench --------------------------------------------
+
+
+def _my_minutes(
+    session: Session, source_id: int, day: date, timer: FreelanceTimer | None, now: datetime
+) -> int:
+    """My clock of ``day`` for a source: its blocks, plus the part of my running time that
+    falls on that day when it runs on one of the source's tasks."""
+    minutes = (
+        session.scalar(
+            select(func.coalesce(func.sum(FreelanceBlock.minutes), 0)).where(
+                FreelanceBlock.source_id == source_id, FreelanceBlock.date == day
+            )
+        )
+        or 0
+    )
+    if timer is not None and timer.task.project.source_id == source_id:
+        start = datetime(day.year, day.month, day.day)
+        lo, hi = max(timer.started_at, start), min(now, start + timedelta(days=1))
+        if hi > lo:
+            minutes += task_figures.join_minutes([(lo, hi)])
+    return minutes
+
+
+def _client_timer_out(
+    session: Session,
+    source: IncomeSource,
+    day: date,
+    typed: int | None,
+    timer: FreelanceTimer | None,
+    now: datetime,
+) -> ClientTimerOut:
+    mine = _my_minutes(session, source.id, day, timer, now)
+    return ClientTimerOut(
+        source_id=source.id,
+        source_name=source.name,
+        date=day,
+        minutes=typed,
+        my_minutes=mine,
+        gap=None if typed is None else typed - mine,
+    )
+
+
+def _typed(session: Session, source_id: int, day: date) -> ClientTimerDay | None:
+    return session.scalars(
+        select(ClientTimerDay).where(
+            ClientTimerDay.source_id == source_id, ClientTimerDay.date == day
+        )
+    ).first()
+
+
+@router.get("/client-timer", response_model=list[ClientTimerOut])
+def list_client_timer(
+    from_: date | None = Query(None, alias="from"),
+    to: date | None = None,
+    session: Session = Depends(get_session),
+) -> list[ClientTimerOut]:
+    """The days with a typed total, oldest first, each with my clock and the gap."""
+    stmt = select(ClientTimerDay).order_by(ClientTimerDay.date, ClientTimerDay.source_id)
+    if from_:
+        stmt = stmt.where(ClientTimerDay.date >= from_)
+    if to:
+        stmt = stmt.where(ClientTimerDay.date <= to)
+    now, timer = _now(), _timer(session)
+    return [
+        _client_timer_out(
+            session, session.get(IncomeSource, c.source_id), c.date, c.minutes, timer, now
+        )
+        for c in session.scalars(stmt)
+    ]
+
+
+@router.put("/client-timer", response_model=ClientTimerOut)
+def set_client_timer(
+    body: ClientTimerIn, session: Session = Depends(get_session)
+) -> ClientTimerOut:
+    """Type what the client's timer showed for a day of a source; ``minutes`` null takes it away."""
+    source = session.get(IncomeSource, body.source_id)
+    if source is None:
+        raise _refuse("unknown income source")
+    row = _typed(session, source.id, body.date)
+    if body.minutes is None:
+        if row is not None:
+            session.delete(row)
+    elif row is None:
+        session.add(ClientTimerDay(source_id=source.id, date=body.date, minutes=body.minutes))
+    else:
+        row.minutes = body.minutes
+    session.commit()
+    return _client_timer_out(session, source, body.date, body.minutes, _timer(session), _now())
+
+
+@router.get("/bench", response_model=BenchOut)
+def bench(day: date | None = None, session: Session = Depends(get_session)) -> BenchOut:
+    """What the bench draws for ``day`` (today when left out)."""
+    now = _now()
+    day = day or now.date()
+    timer = _timer(session)
+    order = {"open": 0, "submitted": 1}
+    tasks = sorted(
+        (t for t in session.scalars(select(FreelanceTask)) if t.state in order),
+        key=lambda t: (order[t.state], t.project_id, t.position, t.id),
+    )
+    open_tasks = [t for t in tasks if t.state == "open"]
+    projects = list(
+        session.scalars(
+            select(FreelanceProject).order_by(
+                FreelanceProject.source_id, FreelanceProject.position, FreelanceProject.id
+            )
+        )
+    )
+    blocks = session.scalars(
+        select(FreelanceBlock)
+        .where(FreelanceBlock.date == day)
+        .order_by(FreelanceBlock.start_time, FreelanceBlock.id)
+    )
+    sources: dict[int, IncomeSource] = {}
+    for p in projects:
+        if not p.archived:
+            sources.setdefault(p.source_id, p.source)
+    return BenchOut(
+        now=now,
+        day=day,
+        timer=None if timer is None else _timer_out(timer, now),
+        tasks=[task_out(session, t, now) for t in tasks],
+        blocks=[
+            BenchBlockOut(
+                id=b.id,
+                date=b.date,
+                source_id=b.source_id,
+                start_time=b.start_time,
+                end_time=b.end_time,
+                minutes=b.minutes,
+                task_id=b.task_id,
+                task_name=None if b.task is None else b.task.name,
+                notes=b.notes,
+            )
+            for b in blocks
+        ],
+        projects=[_project_out(p) for p in projects],
+        client_timer=[
+            _client_timer_out(
+                session,
+                src,
+                day,
+                None if (row := _typed(session, src.id, day)) is None else row.minutes,
+                timer,
+                now,
+            )
+            for src in sources.values()
+        ],
+        all_waiting=bool(
+            timer is None
+            and open_tasks
+            and all(any(m.is_running for m in t.machine_spans) for t in open_tasks)
+        ),
+    )

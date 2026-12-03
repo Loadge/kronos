@@ -26,8 +26,13 @@ The backup format is intentionally simple (version 7):
   "freelance_projects": [ { "id": 1, "source_id": 1, "name": "Reviews", "rules": [ ... ] } ],
   "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "task A", "submitted_on": null, ... } ],
   "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00", ... } ],
-  "freelance_timer": { "task_id": 1, "started_at": "2026-03-02T21:00:00" }
+  "freelance_timer": { "task_id": 1, "started_at": "2026-03-02T21:00:00" },
+  "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
 }
+
+Version 8 adds ``freelance_client_timer``: what the client's own timer showed for a day of a
+source, typed by hand. It is data, so every restore wipes it; a row of an unknown source is a
+422, and so are two rows for the same source and day. An older file has none.
 
 Version 7 adds the tasks and removes nothing: the projects of the sources (with their ids and
 their dated rules), the tasks (with their ids), ``task_id`` on a block, the machine spans and my
@@ -85,6 +90,7 @@ from app.database import get_session
 from app.models import (  # Break imported for explicit pre-delete
     Account,
     Break,
+    ClientTimerDay,
     FreelanceBlock,
     FreelancePayout,
     FreelanceProject,
@@ -326,6 +332,12 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         if timer is None
         else {"task_id": timer.task_id, "started_at": timer.started_at.isoformat()}
     )
+    freelance_client_timer = [
+        {"source_id": c.source_id, "date": c.date.isoformat(), "minutes": c.minutes}
+        for c in session.scalars(
+            select(ClientTimerDay).order_by(ClientTimerDay.date, ClientTimerDay.source_id)
+        )
+    ]
     freelance_payouts = [
         {
             "source_id": p.source_id,
@@ -374,6 +386,7 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         "freelance_tasks": freelance_tasks,
         "freelance_machine_spans": freelance_machine_spans,
         "freelance_timer": freelance_timer,
+        "freelance_client_timer": freelance_client_timer,
     }
 
     filename = f"kronos_backup_{date_.today().isoformat()}.json"
@@ -410,6 +423,7 @@ def restore_backup(
     session.execute(delete(Plan))
     # What hangs from a task goes before the tasks: tasks, spans and the timer are data.
     session.execute(delete(FreelanceTimer))
+    session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))
@@ -541,6 +555,18 @@ def restore_backup(
             )
     if payload.freelance_timer and payload.freelance_timer.task_id not in task_project:
         raise _refuse(f"the running time references unknown task {payload.freelance_timer.task_id}")
+    typed_days: set[tuple[int, object]] = set()
+    for c in payload.freelance_client_timer:
+        if c.source_id not in known_sources:
+            raise _refuse(
+                f"client timer total of {c.date.isoformat()} references unknown income "
+                f"source {c.source_id}"
+            )
+        if (c.source_id, c.date) in typed_days:
+            raise _refuse(
+                f"two client timer totals for source {c.source_id} on {c.date.isoformat()}"
+            )
+        typed_days.add((c.source_id, c.date))
     for p in payload.freelance_payouts:
         if p.source_id not in known_sources:
             raise HTTPException(
@@ -643,6 +669,8 @@ def restore_backup(
                 label=m.label,
             )
         )
+    for c in payload.freelance_client_timer:
+        session.add(ClientTimerDay(source_id=c.source_id, date=c.date, minutes=c.minutes))
     if payload.freelance_timer:
         session.add(
             FreelanceTimer(

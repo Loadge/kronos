@@ -142,13 +142,18 @@ The page where the tasks are driven and corrected. It sits at the top of the Fre
 **What.**
 - One lane per open task and one for me: my time solid, machine time pale, a pause as a gap. A gauge per task,
   with a notch at the minimum and a flag at the target.
-- Three buttons per task: "I'm here", the machine's start and end, and "Submit". The words of the machine's
-  button are settled in the phase's own mockup.
+- Three buttons per task: "I'm here", the machine's "Run" and "Done", and "Submit".
+- Projects, their rule and tasks are created from the bench itself, with "+ New task". A submitted task folds
+  to one line at the end of the bench, with "Accepted" and "Rejected" (Miguel, fourth mockup round).
 - A chip says when I am on no task and every machine is running, which is when the client's timer has to stop.
 - Correcting: drag the end of a span (5 minutes a step), click a span to type its times or delete it, with the
   ribbon's Undo. The keyboard does the same on the handle (the rules of Phase 36).
 - "Still here?" on a block of mine left running, and the three ends a machine span can take.
-- The client timer's total of the day, typed, and the gap with my clock.
+- The client timer's total of the day, typed per source, and the gap with my clock of that source. The backup
+  goes up to version 8 to carry it.
+- Two blocks of mine on one day can no longer overlap, whatever their source: writing one over another is
+  refused, and so is stopping my time over a block. A block that only changes its note is not checked, so
+  older data that overlaps can still be fixed.
 - The task's log, copied as a table.
 - The page follows the server's clock, and works on a phone.
 

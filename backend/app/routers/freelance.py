@@ -12,7 +12,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.database import get_session
 from app.models import (
     Account,
+    ClientTimerDay,
     FreelanceBlock,
     FreelancePayout,
     FreelanceProject,
@@ -203,6 +204,8 @@ def delete_source(source_id: int, session: Session = Depends(get_session)) -> Re
             select(FreelanceTimer).where(FreelanceTimer.task_id.in_(task_ids))
         ):
             session.delete(timer)
+    for typed in session.scalars(select(ClientTimerDay).where(ClientTimerDay.source_id == src.id)):
+        session.delete(typed)
     session.delete(src)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -401,6 +404,55 @@ def _task_id_or_422(session: Session, task_id: int | None, src: IncomeSource) ->
     return task.id
 
 
+def overlapping_block(
+    session: Session, day: date, start: str | None, end: str | None, own_id: int | None = None
+) -> FreelanceBlock | None:
+    """The first block of ``day`` whose times cross ``start``-``end``, whatever its source: my
+    clock cannot be in two places. A block without times (typed as hours) crosses nothing, and
+    two blocks that only touch (one ends at 10:00, the next starts at 10:00) do not overlap."""
+    if not (start and end):
+        return None
+    for other in session.scalars(
+        select(FreelanceBlock)
+        .where(FreelanceBlock.date == day)
+        .order_by(FreelanceBlock.start_time, FreelanceBlock.id)
+    ):
+        if other.id == own_id or not (other.start_time and other.end_time):
+            continue
+        if start < other.end_time and other.start_time < end:
+            return other
+    return None
+
+
+def overlap_message(other: FreelanceBlock) -> str:
+    what = f" on {other.task.name!r}" if other.task is not None else ""
+    return (
+        f"it overlaps the block of {other.start_time}-{other.end_time}{what} "
+        f"on {other.date.isoformat()}"
+    )
+
+
+def _refuse_overlap(
+    session: Session, day: date, start: str | None, end: str | None, own_id: int | None = None
+) -> None:
+    other = overlapping_block(session, day, start, end, own_id)
+    if other is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, overlap_message(other))
+    # My running time is a block in the making, from its start to whenever it stops: a block
+    # that ends after that start, today or later, would be in its way when it stops.
+    timer = session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
+    if timer is None or not (start and end):
+        return
+    began = timer.started_at
+    ends = datetime(day.year, day.month, day.day, int(end[:2]), int(end[3:]))
+    if ends > began:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"it overlaps my running time on {timer.task.name!r}, since "
+            f"{began.isoformat(sep=' ', timespec='minutes')}",
+        )
+
+
 @router.get("/blocks", response_model=list[FreelanceBlockOut])
 def list_blocks(
     from_: date | None = Query(None, alias="from"),
@@ -427,6 +479,7 @@ def create_block(
     body: FreelanceBlockIn, session: Session = Depends(get_session)
 ) -> FreelanceBlockOut:
     src = _source_or_422(session, body.source_id)
+    _refuse_overlap(session, body.date, body.start_time, body.end_time)
     block = FreelanceBlock(
         date=body.date,
         source_id=src.id,
@@ -467,6 +520,10 @@ def update_block(
     src = _source_or_422(session, body.source_id)
     source_changed = src.id != block.source_id
     date_changed = body.date != block.date
+    # Only a block that moves is checked, so a note can still be fixed on one that already
+    # overlapped (older data, or a restored file).
+    if date_changed or (body.start_time, body.end_time) != (block.start_time, block.end_time):
+        _refuse_overlap(session, body.date, body.start_time, body.end_time, own_id=block.id)
     block.date = body.date
     block.source_id = src.id
     block.minutes = body.minutes

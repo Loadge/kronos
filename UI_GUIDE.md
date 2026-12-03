@@ -98,6 +98,23 @@ A phone is not a small desktop, and it is held in one hand. The tabs are a bar a
 
 👔 marks the employee side and ⚡ the freelance side, and 🧰 the General group of Settings. They go on the pill, on titles and buttons that exist for one side only (the Freelance exports, the Settings navigation, "Balance over time") and on the Dashboard blocks that sit next to each other. They are decoration plus a quick signal, so they are `aria-hidden` and the accessible name stays plain ("Employee", "Freelance"). An icon or emoji is never the only label of a button.
 
+# Bench
+
+The bench (`_tab_bench.html`, `bench.js`, `.bn-*`) is the top of the Freelance page: the tasks that run in parallel, seen and driven from one screen. A later screen that touches it keeps these rules.
+
+- Controls are the ones listed here and no more. Head: the day stepper, one status chip and "+ New task". A task card: "I'm here", "Run" or "Done", "Submit". A row opens inside the card for the rest ("Just now", "Last seen", "Ended then", "Submit anyway", and the edit row of a selected span); the only other control is the small "Copy the log" icon in the top row. Nothing else is added to the card.
+- The words are plain: "I'm here", "Run" and "Done" (the machine), "Submit". The state chip says "you", "machine", "you + machine" or "paused". The line at the right of the buttons is one conclusion: "1:54 to the minimum", "3:54 to the target" or "Ready to submit". No hint lines.
+- Hours are `h:mm` through one formatter, `benchHM`. The server's `now` is the clock: between two reads it is advanced here, and no "so far" is read from the browser's own date.
+- One colour per task, from `--k-*` only (brass, flex, paid, surplus, deficit, by the task's id). Mine is solid and inset, the machine's is pale and full height, the minimum is a notch (deficit until reached, surplus after) and the target a flag. All lanes share one time window, at least six hours wide.
+- Every span element carries `data-kind="me|machine"` and `data-id` (a block id, or a machine span id), and a lane of a task is `role="group"` with the task and its hours in its label (the "you" lane stays `role="img"`).
+- Correcting a span, and only that, lives in the task's lane. A finished span there is a button ("Mine, 19:07 to 19:16, 0:09"); selecting it (click, tap, Enter, Space) outlines it and opens one row in its card: who, a start time, "to", an end time and "Delete". The same span again, or Escape, closes the row (before the card's other rows). The "you" lane is a picture; a block of mine without a task is corrected on the Days page. Mine that still runs cannot be selected.
+- Both ends are dragged by a handle, in steps of 5 minutes, never past now, never past the other end minus 5 minutes and, for a block of mine, never into the next block of mine. The handle is a `role="slider"` (Left/Right 5 minutes, Shift 15, Home/End to the limit) and shows on the selected span and, with a mouse, on hover. An end on another day is text, not a field. A drag is never also a click.
+- Every saved correction shows one toast with Undo, and only one at a time: "task A · 19:07 to 19:20" after a move or a typed time, "Removed 0:09 of task A" after a delete. Undo puts the span back as it was, a machine span with its end source. A refusal puts the span back and shows the API's sentence.
+- Motion: the gauge and the spans ease when they change, a press sinks, a pressed "I'm here" pulses once. All of it is off under reduced motion.
+- On a phone the page is one column, the three buttons share a row and are 40px tall at least, and the chip goes under the title.
+- An action that the API refuses shows its `detail` as the page's toast, in the deficit colour. The page never guesses what the API would not accept.
+- Tests: `tests/e2e/test_bench.py` drives it on a server with a frozen clock, and `tests/e2e/test_ui_geometry.py` measures it at 1280 and 375px.
+
 # Decisions log
 
 - 2026-11-05: the Employee/Freelance pill sits in the page head, left of the year, on every page that has it. It replaced the tab strip of Days.

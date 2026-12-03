@@ -6091,3 +6091,158 @@ body.dragging-acct .slot.over {
   body.dragging-acct .slot { animation: none; }
   body.dragging-acct .slot.over { transform: none; }
 }
+
+/* ── bench ── */
+/* The tasks that run in parallel (bench.js, _tab_bench.html). Colours come from the --k-* tokens only;
+   a task takes one of five by its id. Motion eases what changes and answers every press, and is off
+   under reduced motion. */
+.bn { margin: 0 0 1.75rem; }
+.bn button, .bn input, .bn select { margin: 0; }
+.bn-spacer { flex: 1 1 0; min-width: 0; }
+.bn-c0 { --bn-c: var(--k-brass); }
+.bn-c1 { --bn-c: var(--k-flex); }
+.bn-c2 { --bn-c: var(--paid); }
+.bn-c3 { --bn-c: var(--k-surplus); }
+.bn-c4 { --bn-c: var(--k-deficit); }
+.bn-cnone { --bn-c: var(--k-muted); }
+
+.bn-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin-bottom: 0.9rem; }
+.bn-title { margin: 0; font-size: 1.1rem; font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-text); }
+.bn-step { display: inline-flex; align-items: stretch; height: 2rem; border: 1px solid var(--k-border-strong); border-radius: 999px; overflow: hidden; flex-shrink: 0; }
+.bn-step button { width: 2rem; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--k-muted); font-size: 1.05rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), background var(--k-transition-fast), transform 0.12s ease-out; }
+.bn-step button:hover:not(:disabled), .bn-step button:focus-visible { color: var(--k-brass); background: color-mix(in srgb, var(--k-brass) 10%, transparent); }
+.bn-step button:active:not(:disabled) { transform: scale(0.88); }
+.bn-step button:disabled { opacity: 0.35; cursor: default; }
+.bn-step-v { display: inline-flex; align-items: center; justify-content: center; min-width: 6.4rem; padding: 0 0.6rem; border-left: 1px solid var(--k-border); border-right: 1px solid var(--k-border); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.bn-chip { white-space: nowrap; font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; color: var(--k-muted); border: 1px solid var(--k-border-strong); border-radius: 999px; padding: 0.1rem 0.65rem; transition: color 0.3s ease, border-color 0.3s ease; }
+.bn-chip.is-on { color: var(--k-brass); border-color: color-mix(in srgb, var(--k-brass) 55%, transparent); }
+.bn-chip.is-wait { color: var(--k-deficit); border-color: color-mix(in srgb, var(--k-deficit) 55%, transparent); }
+.bn-new { margin: 0; }
+.bn-empty { margin: 0.25rem 0 0; color: var(--k-muted); }
+
+/* the one look of a bench button: an outline that lifts, presses and, when it is on, fills with brass */
+.bn-btn { display: inline-flex; align-items: center; justify-content: center; width: auto; height: 2.1rem; padding: 0 0.9rem; border: 1px solid var(--k-border-strong); border-radius: 6px; background: transparent; color: var(--k-text); font-size: 0.85rem; line-height: 1; white-space: nowrap; cursor: pointer; transition: transform 0.12s ease-out, border-color var(--k-transition-fast), color var(--k-transition-fast), background var(--k-transition-fast), box-shadow var(--k-transition-fast); }
+.bn-btn:hover { background: transparent; border-color: var(--k-brass); color: var(--k-brass); transform: translateY(-1px); }
+.bn-btn:active { transform: scale(0.96); }
+.bn-btn[aria-pressed="true"] { background: var(--k-brass); border-color: var(--k-brass); color: var(--k-bg); font-weight: 700; animation: bn-pulse 0.9s ease-out 1; }
+.bn-btn[aria-pressed="true"]:hover { background: var(--k-brass); color: var(--k-bg); }
+.bn-btn--sm { height: 1.8rem; padding: 0 0.65rem; font-size: 0.78rem; }
+@keyframes bn-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--k-brass) 55%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+
+.bn-group { margin-top: 1.1rem; }
+.bn-ghead { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.6rem; }
+.bn-gname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-text); font-size: 0.9rem; }
+.bn-rule { color: var(--k-muted); font-size: 0.78rem; }
+.bn-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--k-muted); font-size: 0.95rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), border-color var(--k-transition-fast), transform 0.12s ease-out; }
+.bn-icon:hover, .bn-icon:focus-visible, .bn-icon[aria-expanded="true"] { background: transparent; color: var(--k-brass); border-color: color-mix(in srgb, var(--k-brass) 45%, transparent); }
+.bn-icon:active { transform: scale(0.9); }
+
+.bn-card { background: var(--k-surface); border: 1px solid var(--k-border); border-radius: 10px; padding: 0.75rem 0.9rem; margin: 0.6rem 0 0; animation: bn-in 0.3s ease-out both; }
+@keyframes bn-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.bn-top { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.bn-sq { flex: none; align-self: center; width: 0.7rem; height: 0.7rem; border-radius: 2px; background: var(--bn-c); }
+.bn-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.bn-state { flex: none; font-size: 0.72rem; color: var(--k-muted); border: 1px solid var(--k-border-strong); border-radius: 999px; padding: 0 0.5rem; white-space: nowrap; }
+.bn-hrs { font-size: 1.15rem; font-weight: 700; white-space: nowrap; }
+.bn-of { color: var(--k-muted); font-size: 0.85rem; white-space: nowrap; }
+
+.bn-gauge { position: relative; height: 8px; margin: 0.6rem 0 0.55rem; background: var(--k-bg); border: 1px solid var(--k-border); border-radius: 4px; }
+.bn-gfill { height: 100%; border-radius: 3px; background: var(--bn-c); transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.bn-notch { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--k-deficit); transition: background 0.3s ease, left 0.3s ease; }
+.bn-notch.is-met { background: var(--k-surplus); }
+.bn-flag { position: absolute; top: -6px; bottom: -3px; right: -1px; width: 1px; background: var(--k-muted); }
+.bn-flag::after { content: ""; position: absolute; top: 0; right: 1px; border: 4px solid transparent; border-right-color: var(--k-muted); border-top-color: var(--k-muted); }
+
+.bn-lane { position: relative; height: 30px; background: var(--k-bg); border: 1px solid var(--k-border); border-radius: 4px; --bn-in: 5px; }
+.bn-sp { position: absolute; display: block; min-width: 2px; transition: left 0.35s ease, width 0.35s ease, outline-color 0.2s ease, outline-offset 0.2s ease; transform-origin: left center; animation: bn-grow 0.4s ease-out both; outline: 1px solid transparent; outline-offset: 0; }
+.bn-sp[data-kind="me"] { top: var(--bn-in); bottom: var(--bn-in); border-radius: 2px; background: var(--bn-c, var(--k-muted)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-bg) 40%, transparent); z-index: 2; }
+.bn-sp[data-kind="machine"] { top: 0; bottom: 0; background: color-mix(in srgb, var(--bn-c) 38%, transparent); z-index: 1; }
+@keyframes bn-grow { from { transform: scaleX(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
+.bn-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--k-text); transition: left 0.35s ease; z-index: 3; pointer-events: none; }
+/* role="group" brings Pico's button-group look (inline flex, full width, a bottom margin, a focus ring): undone */
+.bn .bn-lane[role="group"] { display: block; width: auto; margin: 0; box-shadow: none; transition: none; vertical-align: baseline; }
+.bn .bn-lane[role="group"] > * { margin: 0; }
+.bn .bn-lane .bn-sp-b { margin: 0; }
+/* a span of a task lane is a button over its whole box; the selected one is outlined and shows its handles */
+/* the button is centred on the span and never smaller than a finger's 24px, so a span of a few minutes can still be hit */
+.bn .bn-sp-b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block; width: max(100%, 24px); height: max(100%, 24px); min-height: 0; padding: 0; margin: 0; border: 0; border-radius: inherit; background: transparent; box-shadow: none; cursor: pointer; }
+.bn .bn-sp-b:hover, .bn .bn-sp-b:active, .bn .bn-sp-b:focus { background: transparent; box-shadow: none; }
+.bn .bn-sp-b:focus-visible { outline: 2px solid var(--k-brass); outline-offset: 2px; }
+.bn-sp.is-sel { outline-color: var(--k-text); outline-offset: 2px; z-index: 4; }
+.bn-sp.is-drag, .bn-lane.is-drag .bn-sp { transition: none; }
+/* a handle: a 24px hit area that leans outwards, so the two of a short span stay apart, with a bar on the edge */
+.bn-h { position: absolute; top: calc(-1 * var(--bn-in, 0px)); bottom: calc(-1 * var(--bn-in, 0px)); width: 24px; z-index: 2; touch-action: none; cursor: ew-resize; opacity: 0; pointer-events: none; transition: opacity 0.15s ease; outline: none; }
+.bn-h--s { left: -18px; }
+.bn-h--e { right: -18px; }
+.bn-h::before { content: ""; position: absolute; top: 4px; bottom: 4px; width: 4px; border-radius: 2px; background: var(--k-text); box-shadow: 0 0 0 1px var(--k-bg); transition: transform 0.15s ease; }
+.bn-h--s::before { left: 16px; }
+.bn-h--e::before { left: 4px; }
+.bn-sp.is-sel .bn-h { opacity: 1; pointer-events: auto; }
+.bn-h:hover::before, .bn-sp.is-drag .bn-h::before { transform: scaleX(1.5); }
+.bn-h:focus-visible { opacity: 1; }
+.bn-h:focus-visible::before { outline: 2px solid var(--k-brass); outline-offset: 2px; }
+@media (hover: hover) { .bn-sp:hover .bn-h { opacity: 1; pointer-events: auto; } }
+
+.bn-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.65rem; }
+.bn-left { margin-left: auto; font-size: 0.8rem; white-space: nowrap; }
+.bn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.5rem; margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px dashed var(--k-border); font-size: 0.85rem; animation: bn-in 0.25s ease-out both; }
+.bn .bn-time { width: 6.4rem; flex: none; height: 1.8rem; font-size: 0.85rem; }
+.bn-who { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); }
+.bn-to, .bn-etext { color: var(--k-muted); }
+.bn-edit .bn-time { color: var(--k-text); }
+
+.bn-form { background: var(--k-surface); border: 1px solid var(--k-border); border-radius: 10px; padding: 0.75rem 0.9rem; margin: 0 0 0.9rem; animation: bn-in 0.25s ease-out both; }
+.bn-group .bn-form { margin: 0.5rem 0 0; }
+.bn-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.5rem 1rem; margin-bottom: 0.6rem; }
+.bn-fields label { font-variant: small-caps; letter-spacing: 0.04em; color: var(--k-muted); font-size: 0.82rem; }
+.bn-fields input:not([type=checkbox]), .bn-fields select { margin-top: 0.15rem; font-size: 0.9rem; color: var(--k-text); }
+.bn-fields .bn-check { display: flex; align-items: center; gap: 0.5rem; align-self: end; padding-bottom: 0.5rem; color: var(--k-text); font-variant: normal; letter-spacing: 0; }
+.bn-fields .bn-check input { margin: 0; }
+.bn-nosrc { margin: 0; align-self: end; font-size: 0.85rem; }
+
+.bn-still { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.5rem; margin: 0 0 0.9rem; padding: 0.6rem 0.9rem; background: var(--k-surface); border: 1px solid color-mix(in srgb, var(--k-deficit) 55%, var(--k-border)); border-radius: 10px; font-size: 0.88rem; animation: bn-in 0.25s ease-out both; }
+
+.bn-youwrap { margin-top: 1.1rem; }
+.bn-youname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); font-size: 0.82rem; margin-bottom: 0.25rem; }
+.bn-ticks { position: relative; height: 1rem; margin-top: 3px; font-size: 0.68rem; color: var(--k-muted); }
+.bn-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.bn-ticks span:first-child { transform: none; }
+.bn-ticks span:last-child { transform: translateX(-100%); }
+.bn-ct { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 1rem; margin-top: 0.8rem; font-size: 0.85rem; }
+.bn-ctname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); }
+.bn-ctl { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--k-muted); font-size: 0.85rem; }
+.bn-ctl input { width: 5rem; height: 1.8rem; font-size: 0.85rem; text-align: center; color: var(--k-text); }
+.bn-gap { font-size: 0.82rem; }
+
+.bn-subrow { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.5rem; margin-top: 0.6rem; padding: 0.4rem 0; border-top: 1px dashed var(--k-border); font-size: 0.85rem; color: var(--k-muted); }
+.bn-subtext { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .bn-head .bn-spacer { display: none; }
+  .bn-title { order: 0; flex: 1 1 auto; }
+  .bn-new { order: 1; }
+  .bn-step { order: 2; }
+  .bn-chip { order: 3; white-space: normal; }
+  .bn-actions .bn-btn { flex: 1 1 0; min-width: 0; height: 2.75rem; padding: 0 0.4rem; }
+  .bn-left { flex: 1 0 100%; margin-left: 0; text-align: right; }
+  .bn-row .bn-btn, .bn-still .bn-btn, .bn-subrow .bn-btn { height: 2.5rem; }
+  .bn .bn-time { height: 2.5rem; }
+  .bn-lane { height: 36px; --bn-in: 6px; }
+  .bn-h { width: 28px; }
+  .bn-h--s { left: -20px; }
+  .bn-h--e { right: -20px; }
+  .bn-h--s::before { left: 18px; }
+  .bn-h--e::before { left: 6px; }
+  .bn-ctl input { height: 2.5rem; }
+  .bn-icon { width: 2.5rem; height: 2.5rem; }
+  .bn-step { height: 2.5rem; }
+  .bn-step button { width: 2.5rem; }
+  .bn-fields { grid-template-columns: 1fr; }
+  .bn-fields .bn-check input { width: 1.5rem; height: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bn *, .bn *::before, .bn *::after { transition: none !important; animation: none !important; }
+  .bn-btn:hover, .bn-btn:active, .bn-icon:active, .bn-step button:active { transform: none; }
+  .bn-h:hover::before, .bn-sp.is-drag .bn-h::before { transform: none; }
+}

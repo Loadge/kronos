@@ -256,6 +256,7 @@ function drTicks(lo) {
 
 function app() {
   return {
+    ...kronosBench(),   // bench.js: the Freelance page's bench
     // ---------- nav + global state ---------------------------------------
     tab: 'dashboard',
     error: null,
@@ -6271,6 +6272,7 @@ function app() {
     // freelance — the year (Freelance tab + dashboard card)
     // =====================================================================
     async loadFreelance() {
+      this.benchStart();  // fire and forget: the bench reads for itself
       // the projection's inputs are settings: have them before the strip renders
       await Promise.all([this.loadSources(), this.loadFlSummary(), this.blocks.length ? Promise.resolve() : this.loadDays(), this._settingsSaved ? Promise.resolve() : this.loadSettings()]);
       if (!this.calc.result && this.flSummary) { this.calcFromYear(false); }

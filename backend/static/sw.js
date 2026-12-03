@@ -19,6 +19,7 @@ const PRECACHE_URLS = [
   '/static/styles.css?v=__BUILD__',
   '/static/app.js?v=__BUILD__',
   '/static/dial.js?v=__BUILD__',
+  '/static/bench.js?v=__BUILD__',
   '/static/favicon-32.png',
   '/static/icon-96.png',
   '/static/icon-192.png',

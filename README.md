@@ -316,7 +316,8 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 7**. Version 7 brought the tasks: the projects of the sources with their
+Backups are **version 8**. Version 8 brought the client timer's totals of a day, typed by
+hand (`freelance_client_timer`); they are data, so a restore wipes them. Version 7 brought the tasks: the projects of the sources with their
 dated rules, the tasks, the task of a block, the machine spans and my running time. Tasks,
 spans and the running time are data, so a restore wipes them; projects go with the sources.
 Version 6 dropped what the chains replaced: an account's `role`, a
@@ -458,6 +459,8 @@ batch.
 | `PUT · DELETE /api/freelance/machine-spans/{id}` | Correct or delete a machine span afterwards |
 | `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |
 | `GET /api/freelance/tasks/{id}/log` | Every span of the task, oldest first |
+| `GET · PUT /api/freelance/client-timer` | What the client's own timer showed for a day of a source, typed (`minutes` null takes it away), with my clock of that day and the gap |
+| `GET /api/freelance/bench?day` | Everything the bench draws for a day, in one call: the server's now, my running time, the open and submitted tasks, my blocks, the projects and the client timer |
 | `GET /api/freelance/tax-years` · `GET · PUT · DELETE /api/freelance/tax-years/{year}` | The tax inputs in force for a year (own, inherited, or the defaults) |
 | `GET /api/freelance/summary?year=` | Totals, this week and month, per month and source, the four 130s, the projection and its tax figures |
 | `POST /api/freelance/calc` | The calculator: hourly ⇄ daily ⇄ net yearly with every assumption in the body; pure |
