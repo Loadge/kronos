@@ -31,6 +31,7 @@ from app.routers import (
     fx,
     holidays,
     plans,
+    tasks,
     timesheet,
 )
 from app.routers import (
@@ -179,6 +180,7 @@ app.include_router(clock.router)
 app.include_router(fx.router)
 app.include_router(currencies.router)
 app.include_router(freelance.router)
+app.include_router(tasks.router)
 
 
 def site_origin(request: Request) -> str:

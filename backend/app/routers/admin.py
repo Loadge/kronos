@@ -13,16 +13,26 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.database import get_session
-from app.models import DayType, FreelanceBlock, FreelancePayout, PayoutLeg, Plan, WorkEntry
+from app.models import (
+    DayType,
+    FreelanceBlock,
+    FreelancePayout,
+    FreelanceTask,
+    FreelanceTimer,
+    MachineSpan,
+    PayoutLeg,
+    Plan,
+    WorkEntry,
+)
 
 router = APIRouter(tags=["admin"])
 
 
 @router.delete("/api/data", status_code=200)
 def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
-    """Delete every work-entry row (breaks cascade), every planner draft and every
-    freelance block and payout. Settings — the income sources and the tax years among them — are
-    preserved.
+    """Delete every work-entry row (breaks cascade), every planner draft, every freelance
+    block and payout, and every task with its machine spans and my running time. Settings — the
+    income sources, their projects and the tax years among them — are preserved.
 
     The frontend requires the user to type a confirmation phrase before
     calling this endpoint.  The endpoint itself has no soft-delete or
@@ -30,8 +40,12 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     """
     result = session.execute(delete(WorkEntry))
     plans = session.execute(delete(Plan))
+    # What hangs from a task first, then the tasks: never rely on the database's cascade.
+    session.execute(delete(FreelanceTimer))
+    session.execute(delete(MachineSpan))
     blocks = session.execute(delete(FreelanceBlock))
-    session.execute(delete(PayoutLeg))  # the legs first: never rely on the database's cascade
+    session.execute(delete(FreelanceTask))
+    session.execute(delete(PayoutLeg))  # the legs first, for the same reason
     session.execute(delete(FreelancePayout))
     session.commit()
     return {
@@ -59,7 +73,10 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(Plan))
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
+    session.execute(delete(FreelanceTimer))
+    session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlock))
+    session.execute(delete(FreelanceTask))
     session.flush()
 
     today = date.today()

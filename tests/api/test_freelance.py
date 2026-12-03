@@ -547,11 +547,11 @@ class TestExport:
         assert (
             lines[0]
             == "date,source,hours,start_time,end_time,rate,currency,fx_rate,amount,amount_eur,notes"
-            ",account"
+            ",account,project,task"
         )
         # 2h x 95 = 190 USD / 1.1172 = 170.07
         assert (
-            lines[1] == "2026-03-06,Northwind,2.00,18:00,20:00,95.0,USD,1.1172,190.00,170.07,a b,"
+            lines[1] == "2026-03-06,Northwind,2.00,18:00,20:00,95.0,USD,1.1172,190.00,170.07,a b,,,"
         )
 
 

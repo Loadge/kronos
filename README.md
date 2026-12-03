@@ -146,6 +146,13 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   terminal, a script or a bot: `today`, `balance`, `days`, `plan`, `log`, `clock in|out`,
   `holidays import`, `backup` / `restore`, each with `--json` and `--dry-run`, against
   `local`, `int` or `prod` — a write to prod takes a backup first
+- **Tasks and time in parallel** — a source has projects and a project has tasks. A task
+  collects my time (ordinary freelance blocks that carry the task) and its machine's time (a
+  model writing an answer, a build), which can run while I am on another task. The hours of
+  a task join both with every overlap counted once, so the tasks can add up to more than my
+  clock. How the time counts (whether the machine counts, the minimum and the target of
+  hours) is a rule of the project with a start date. `bin/kronos.py task` drives it; the
+  screen comes in a later phase
 - **Printable timesheets** (Weeks → **PDF**, and **⚡ PDF** on the freelance side: the blocks of
   a range for the sources you tick, in their currency and in euros) — a month, a year, or any
   range as a clean A4 document:
@@ -309,7 +316,10 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 6**. Version 6 dropped what the chains replaced: an account's `role`, a
+Backups are **version 7**. Version 7 brought the tasks: the projects of the sources with their
+dated rules, the tasks, the task of a block, the machine spans and my running time. Tasks,
+spans and the running time are data, so a restore wipes them; projects go with the sources.
+Version 6 dropped what the chains replaced: an account's `role`, a
 source's two default accounts and a payout's sent side. Version 5 brought the chain of accounts
 and the hand-made order: every account and every source carries its `position`, a source its
 `chain` (the accounts it is usually paid through) and a payout its `legs`, from the first
@@ -352,6 +362,18 @@ python bin/kronos.py holidays import --country ES --region ES-MD --year 2027
 python bin/kronos.py backup --out snap.json
 python bin/kronos.py restore snap.json --yes
 python bin/kronos.py --target prod --json today
+
+python bin/kronos.py project new Reviews --source Northwind --machine --min-hours 4 --target-hours 6
+python bin/kronos.py task new "task A" --project Reviews
+python bin/kronos.py task here "task A"                     # I am on it; the task I was on stops
+python bin/kronos.py task machine start "task A" --label 1A # its machine starts working
+python bin/kronos.py task machine seen "task A"             # still running when I looked
+python bin/kronos.py task leave --at 21:40                  # every stop takes a time
+python bin/kronos.py task machine end "task A" --source file --at 2026-12-03T01:12
+python bin/kronos.py task                                   # the open tasks, with their hours
+python bin/kronos.py task log "task A"                      # its log as a Markdown table
+python bin/kronos.py task submit "task A"
+python bin/kronos.py task verdict "task A" accepted
 ```
 
 - **Targets.** `--target local|int|prod` (default `local`). URLs come from `KRONOS_LOCAL_URL`,
@@ -367,6 +389,12 @@ python bin/kronos.py --target prod --json today
   wipes before loading, so it takes that backup on every target and needs `--yes`.
 - `log` on a date that is already logged fails unless `--replace`; a range of dates takes one
   leave type and never overwrites. Dates are `2026-10-27`, `today`, `yesterday` or `A..B`.
+- **Tasks.** A task is named, any case; `--project` tells two of the same name apart. A
+  moment is `20:28` (today) or `2026-12-02T20:28`, and without `--at` the server's clock is
+  used. `task machine end` says where the end comes from with `--source`: `typed` (a time, or
+  now), `file` (the time of the last file the turn wrote, with `--at`) or `seen` (the last
+  time it was seen running). What comes after that end is a pause and counts nothing. On
+  these commands `--dry-run` prints the request and sends nothing.
 - `check` is a GET-only report of every read the CLI relies on — safe on prod; the deploy
   scripts run it after `smoke.py`.
 - Exit codes: 0 ok · 1 the API refused · 2 usage · 3 target unreachable (or the backup failed).
@@ -420,8 +448,16 @@ batch.
 | `PUT /api/freelance/sources/order` | The order of the sources, as a list of ids |
 | `GET · POST /api/freelance/accounts` · `PUT · DELETE /api/freelance/accounts/{id}` | Accounts: a name, a kind and a currency (an account a payout went through is a 409 on delete: archive it; one in use is a 409 on a change of currency) |
 | `PUT /api/freelance/accounts/order` | The order of the accounts, as a list of ids |
-| `GET /api/freelance/blocks?from&to&year` · `POST /api/freelance/blocks` | Hour blocks; `hours` or `start_time` + `end_time`, optional `rate` and `fx_rate` overrides |
+| `GET /api/freelance/blocks?from&to&year` · `POST /api/freelance/blocks` | Hour blocks; `hours` or `start_time` + `end_time`, optional `rate` and `fx_rate` overrides, optional `task_id` (a task of that source) |
 | `GET · PUT · DELETE /api/freelance/blocks/{id}` | A block keeps its stored rate and exchange rate unless told otherwise |
+| `GET · POST /api/freelance/projects` · `PUT · DELETE /api/freelance/projects/{id}` | The projects of a source (one whose tasks hold time is a 409 on delete: archive it) |
+| `POST /api/freelance/projects/{id}/rules` · `DELETE .../rules/{rule_id}` | The rule from a date on: whether the machine counts, the minimum and the target of hours. The same date rewrites it, another date adds one |
+| `GET /api/freelance/tasks?state&project_id` · `POST /api/freelance/tasks` · `GET · PUT · DELETE /api/freelance/tasks/{id}` | Tasks with their live figures: my minutes, the machine's, the task's, and what is left to the minimum and the target |
+| `POST /api/freelance/tasks/{id}/here` · `GET /api/freelance/timer` · `POST /api/freelance/timer/stop` | My running time: on a task from now or `at` (the task I was on stops), and stopping it, which makes one block per calendar day |
+| `POST /api/freelance/tasks/{id}/machine/start` · `/seen` · `/end` | The task's machine; `end` takes `source` (`typed`, `file`, `seen`) |
+| `PUT · DELETE /api/freelance/machine-spans/{id}` | Correct or delete a machine span afterwards |
+| `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |
+| `GET /api/freelance/tasks/{id}/log` | Every span of the task, oldest first |
 | `GET /api/freelance/tax-years` · `GET · PUT · DELETE /api/freelance/tax-years/{year}` | The tax inputs in force for a year (own, inherited, or the defaults) |
 | `GET /api/freelance/summary?year=` | Totals, this week and month, per month and source, the four 130s, the projection and its tax figures |
 | `POST /api/freelance/calc` | The calculator: hourly ⇄ daily ⇄ net yearly with every assumption in the body; pure |

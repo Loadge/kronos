@@ -90,8 +90,9 @@ Kronos is mirrored publicly, so a client's rules and names are data typed in Opt
 - Three levels: source (who pays), project (the rules) and task. A source without projects works as it does today.
 - My freelance hours of a day are my clock: my own blocks, as today, which is also what the client's timer shows.
   Task hours are a second figure, shown per task.
-- A block of mine can belong to a task and can be running (a start and no end). "I'm here" on a task leaves the
-  task I was on. The blocks of one day never overlap, and a block that crosses midnight becomes two.
+- A block of mine can belong to a task. My running time ("I'm here") is kept apart until it stops, and then it
+  becomes blocks; "I'm here" on a task leaves the task I was on. The blocks of one day never overlap, and time
+  that crosses midnight becomes two blocks (the first ends at 23:59, so the minute of midnight is lost).
 - Machine time is a span of its own on a task. Its start and its end can be on different days, and it is never
   my hours.
 - A machine span ends at the time of the last file its turn wrote, when the turn's download gives it. Without
@@ -114,7 +115,8 @@ Data, API and CLI, with no new screen. From this phase on the task's session wri
 
 **What.**
 - Projects under a source, each with its dated rule of how time counts. Tasks under a project. A block gains its
-  task and can be running. Machine spans, with how their end is known (a file, seen, typed).
+  task. My running time, one row at most, which no total counts until it stops. Machine spans, with how their
+  end is known (a file, seen, typed) and when they were found finished.
 - One function gives a task's figures: my hours, machine hours, task hours, and what is left to the minimum and
   to the target.
 - The API for all of it, and `kronos.py task`: start and stop my time, start a machine span, mark it "still
@@ -127,7 +129,11 @@ Data, API and CLI, with no new screen. From this phase on the task's session wri
 and the clock of the hand count, with overlaps and a midnight in them.
 
 **Not in this phase.** The money of a task (Phase 67): until then a block bills at its source's rate, with or
-without a task.
+without a task. Refusing two blocks that overlap comes with the bench (Phase 66), where blocks are corrected:
+here the buttons cannot make an overlap, and a block typed by hand is stored as typed.
+
+**Known limits.** A write to PROD from the CLI takes a backup first, and the newest 50 are kept: a day of task
+commands can fill that folder by itself. Whether those writes keep the rule is Miguel's call.
 
 ### Phase 66 — The bench
 

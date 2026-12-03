@@ -474,6 +474,8 @@ class TestTheAppAfterTheCloseOfTheChain:
             "amount_eur",
             "notes",
             "account",
+            "project",
+            "task",
         ]
         # the source of the first block (Northwind Labs) is usually paid into its chain's last
         northwind = [r for r in rows if r["source"] == "Northwind Labs"]

@@ -1,0 +1,790 @@
+"""Projects, tasks and their time.
+
+A source has projects, a project has dated rules and tasks, and a task collects time of two kinds:
+mine (ordinary freelance blocks that carry the task) and its machine's (``MachineSpan``). The
+figures of a task come from ``services.tasks`` and are live: my running time and a running machine
+span are counted up to now.
+
+    /api/freelance/projects            the projects and their rules
+    /api/freelance/tasks               the tasks, with their figures
+    /api/freelance/tasks/{id}/here     I am on this task from now (or ``at``); the other one stops
+    /api/freelance/timer               my running time; POST /timer/stop turns it into blocks
+    /api/freelance/tasks/{id}/machine/ start, seen, end: the task's machine
+    /api/freelance/machine-spans/{id}  correct or delete a span afterwards
+    /api/freelance/tasks/{id}/submit   and /verdict, /reopen: what happened to the task
+    /api/freelance/tasks/{id}/log      every span of the task, in order
+
+Every moment is the wall clock in the app's time zone, to the minute (``services.clock``), so a
+bot in another zone and the browser agree on when something started.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.database import get_session
+from app.models import (
+    FreelanceBlock,
+    FreelanceProject,
+    FreelanceProjectRule,
+    FreelanceTask,
+    FreelanceTimer,
+    IncomeSource,
+    MachineSpan,
+)
+from app.schemas import (
+    AtIn,
+    FreelanceProjectIn,
+    FreelanceProjectOut,
+    FreelanceProjectUpdate,
+    FreelanceTaskIn,
+    FreelanceTaskOut,
+    FreelanceTaskUpdate,
+    MachineEndIn,
+    MachineSpanOut,
+    MachineSpanUpdate,
+    MachineStartIn,
+    ProjectRuleIn,
+    ProjectRuleOut,
+    SubmitIn,
+    TaskBlockOut,
+    TaskLogRow,
+    TimerOut,
+    TimerStopOut,
+    VerdictIn,
+)
+from app.services import currencies
+from app.services import tasks as task_figures
+from app.services.clock import local_now
+
+router = APIRouter(prefix="/api/freelance", tags=["tasks"])
+
+# A moment may run a little ahead of the server's clock (a phone a minute fast), not more.
+FUTURE_SLACK = timedelta(minutes=2)
+
+
+def _now() -> datetime:
+    """Now as Kronos stores it: local wall clock, to the minute, no zone."""
+    return local_now().replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _conflict(message: str) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, message)
+
+
+def _refuse(message: str) -> HTTPException:
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+
+
+def _moment(at: datetime | None, now: datetime) -> datetime:
+    """``at`` when given, else now; never later than now."""
+    if at is None:
+        return now
+    if at > now + FUTURE_SLACK:
+        raise _refuse(f"{at.isoformat(timespec='minutes')} has not happened yet")
+    return at
+
+
+def _project_or_404(session: Session, project_id: int) -> FreelanceProject:
+    project = session.get(FreelanceProject, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    return project
+
+
+def _task_or_404(session: Session, task_id: int) -> FreelanceTask:
+    task = session.get(FreelanceTask, task_id)
+    if task is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    return task
+
+
+def _span_or_404(session: Session, span_id: int) -> MachineSpan:
+    span = session.get(MachineSpan, span_id)
+    if span is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "machine span not found")
+    return span
+
+
+def _timer(session: Session) -> FreelanceTimer | None:
+    return session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
+
+
+def _has_time(session: Session, task_ids: list[int]) -> bool:
+    """Whether any of the tasks has a block or a machine span."""
+    if not task_ids:
+        return False
+    blocks = session.scalar(
+        select(func.count()).select_from(FreelanceBlock).where(FreelanceBlock.task_id.in_(task_ids))
+    )
+    spans = session.scalar(
+        select(func.count()).select_from(MachineSpan).where(MachineSpan.task_id.in_(task_ids))
+    )
+    return bool(blocks or spans)
+
+
+# ---------- projects --------------------------------------------------------------------
+
+
+def _project_out(p: FreelanceProject) -> FreelanceProjectOut:
+    return FreelanceProjectOut(
+        id=p.id,
+        source_id=p.source_id,
+        source_name=p.source.name,
+        name=p.name,
+        archived=bool(p.archived),
+        position=p.position,
+        rules=[
+            ProjectRuleOut(
+                id=r.id,
+                valid_from=r.valid_from,
+                counts_machine=bool(r.counts_machine),
+                min_hours=r.min_hours,
+                target_hours=r.target_hours,
+            )
+            for r in p.rules
+        ],
+        tasks=len(p.tasks),
+    )
+
+
+def _refuse_duplicate_project(
+    session: Session, source_id: int, name: str, own_id: int | None = None
+) -> None:
+    clash = session.scalars(
+        select(FreelanceProject).where(
+            FreelanceProject.source_id == source_id,
+            func.lower(FreelanceProject.name) == name.lower(),
+        )
+    ).first()
+    if clash is not None and clash.id != own_id:
+        raise _conflict(f"this source already has a project named {clash.name!r}")
+
+
+@router.get("/projects", response_model=list[FreelanceProjectOut])
+def list_projects(
+    source_id: int | None = None, session: Session = Depends(get_session)
+) -> list[FreelanceProjectOut]:
+    stmt = select(FreelanceProject).order_by(
+        FreelanceProject.source_id, FreelanceProject.position, FreelanceProject.id
+    )
+    if source_id is not None:
+        stmt = stmt.where(FreelanceProject.source_id == source_id)
+    return [_project_out(p) for p in session.scalars(stmt)]
+
+
+@router.post("/projects", response_model=FreelanceProjectOut, status_code=status.HTTP_201_CREATED)
+def create_project(
+    body: FreelanceProjectIn, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    if session.get(IncomeSource, body.source_id) is None:
+        raise _refuse("unknown income source")
+    name = body.name.strip()
+    if not name:
+        raise _refuse("a project needs a name")
+    _refuse_duplicate_project(session, body.source_id, name)
+    last = session.scalar(
+        select(func.max(FreelanceProject.position)).where(
+            FreelanceProject.source_id == body.source_id
+        )
+    )
+    rule = body.rule or ProjectRuleIn(valid_from=_now().date())
+    project = FreelanceProject(
+        source_id=body.source_id,
+        name=name,
+        position=0 if last is None else last + 1,
+        rules=[
+            FreelanceProjectRule(
+                valid_from=rule.valid_from,
+                counts_machine=rule.counts_machine,
+                min_hours=rule.min_hours,
+                target_hours=rule.target_hours,
+            )
+        ],
+    )
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    return _project_out(project)
+
+
+@router.put("/projects/{project_id}", response_model=FreelanceProjectOut)
+def update_project(
+    project_id: int, body: FreelanceProjectUpdate, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    project = _project_or_404(session, project_id)
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise _refuse("a project needs a name")
+        _refuse_duplicate_project(session, project.source_id, name, own_id=project.id)
+        project.name = name
+    if body.archived is not None:
+        project.archived = body.archived
+    session.commit()
+    session.refresh(project)
+    return _project_out(project)
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, session: Session = Depends(get_session)) -> Response:
+    """Delete a project whose tasks hold no time. One with time is a 409: archive it."""
+    project = _project_or_404(session, project_id)
+    task_ids = [t.id for t in project.tasks]
+    if _has_time(session, task_ids):
+        raise _conflict("this project has tasks with time; archive it instead of deleting it")
+    for timer in session.scalars(select(FreelanceTimer)):
+        if timer.task_id in task_ids:
+            session.delete(timer)
+    session.delete(project)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/projects/{project_id}/rules", response_model=FreelanceProjectOut)
+def set_rule(
+    project_id: int, body: ProjectRuleIn, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    """Add the rule that starts on ``valid_from``, or rewrite the one that already starts then.
+    The rules of other dates stay, which is what keeps the history."""
+    project = _project_or_404(session, project_id)
+    rule = next((r for r in project.rules if r.valid_from == body.valid_from), None)
+    if rule is None:
+        rule = FreelanceProjectRule(valid_from=body.valid_from)
+        project.rules.append(rule)
+    rule.counts_machine = body.counts_machine
+    rule.min_hours = body.min_hours
+    rule.target_hours = body.target_hours
+    session.commit()
+    session.refresh(project)
+    return _project_out(project)
+
+
+@router.delete("/projects/{project_id}/rules/{rule_id}", response_model=FreelanceProjectOut)
+def delete_rule(
+    project_id: int, rule_id: int, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    project = _project_or_404(session, project_id)
+    rule = next((r for r in project.rules if r.id == rule_id), None)
+    if rule is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "rule not found")
+    if len(project.rules) == 1:
+        raise _conflict("a project keeps at least one rule; change it instead")
+    project.rules.remove(rule)
+    session.commit()
+    session.refresh(project)
+    return _project_out(project)
+
+
+# ---------- tasks -----------------------------------------------------------------------
+
+
+def _at(day: date, hhmm: str) -> datetime:
+    return datetime(day.year, day.month, day.day, int(hhmm[:2]), int(hhmm[3:]))
+
+
+def _block_row(b: FreelanceBlock) -> TaskBlockOut:
+    return TaskBlockOut(
+        id=b.id,
+        date=b.date,
+        start_time=b.start_time,
+        end_time=b.end_time,
+        minutes=b.minutes,
+        notes=b.notes,
+    )
+
+
+def _span_out(m: MachineSpan, now: datetime) -> MachineSpanOut:
+    counted_to = m.ended_at or max(now, m.started_at)
+    return MachineSpanOut(
+        id=m.id,
+        task_id=m.task_id,
+        started_at=m.started_at,
+        last_seen_at=m.last_seen_at,
+        noticed_at=m.noticed_at,
+        ended_at=m.ended_at,
+        end_source=m.end_source,
+        label=m.label,
+        running=m.is_running,
+        counted_to=counted_to,
+        minutes=task_figures.join_minutes([(m.started_at, counted_to)]),
+    )
+
+
+def task_out(
+    session: Session, task: FreelanceTask, now: datetime | None = None
+) -> FreelanceTaskOut:
+    now = now or _now()
+    timer = _timer(session)
+    mine = timer is not None and timer.task_id == task.id
+    blocks = sorted(task.blocks, key=lambda b: (b.date, b.start_time or "", b.id))
+    my_spans = [
+        (_at(b.date, b.start_time), _at(b.date, b.end_time))
+        for b in blocks
+        if b.start_time and b.end_time
+    ]
+    untimed = sum(b.minutes for b in blocks if not (b.start_time and b.end_time))
+    if mine:
+        my_spans.append((timer.started_at, now))
+    machine = [(m.started_at, m.ended_at or now) for m in task.machine_spans]
+    project = task.project
+    rule = project.rule_on(task.submitted_on or now.date())
+    counts_machine = bool(rule.counts_machine) if rule else False
+    min_hours = rule.min_hours if rule else None
+    target_hours = rule.target_hours if rule else None
+    f = task_figures.task_figures(
+        my_spans=my_spans,
+        untimed_minutes=untimed,
+        machine_spans=machine,
+        counts_machine=counts_machine,
+        min_hours=min_hours,
+        target_hours=target_hours,
+    )
+    return FreelanceTaskOut(
+        id=task.id,
+        project_id=project.id,
+        project_name=project.name,
+        source_id=project.source_id,
+        source_name=project.source.name,
+        name=task.name,
+        state=task.state,
+        submitted_on=task.submitted_on,
+        verdict=task.verdict,
+        verdict_on=task.verdict_on,
+        position=task.position,
+        counts_machine=counts_machine,
+        min_hours=min_hours,
+        target_hours=target_hours,
+        my_minutes=f.my_minutes,
+        machine_minutes=f.machine_minutes,
+        task_minutes=f.task_minutes,
+        left_to_min=f.left_to_min,
+        left_to_target=f.left_to_target,
+        under_minimum=bool(f.left_to_min),
+        running_since=timer.started_at if mine else None,
+        machine_running=any(m.is_running for m in task.machine_spans),
+        blocks=[_block_row(b) for b in blocks],
+        machine_spans=[_span_out(m, now) for m in task.machine_spans],
+    )
+
+
+def _refuse_duplicate_task(
+    session: Session, project_id: int, name: str, own_id: int | None = None
+) -> None:
+    clash = session.scalars(
+        select(FreelanceTask).where(
+            FreelanceTask.project_id == project_id, func.lower(FreelanceTask.name) == name.lower()
+        )
+    ).first()
+    if clash is not None and clash.id != own_id:
+        raise _conflict(f"this project already has a task named {clash.name!r}")
+
+
+@router.get("/tasks", response_model=list[FreelanceTaskOut])
+def list_tasks(
+    state: str = Query(
+        "active",
+        pattern="^(active|open|submitted|closed|all)$",
+        description="active: open or awaiting a verdict; closed: with a verdict",
+    ),
+    project_id: int | None = None,
+    session: Session = Depends(get_session),
+) -> list[FreelanceTaskOut]:
+    stmt = select(FreelanceTask).order_by(
+        FreelanceTask.project_id, FreelanceTask.position, FreelanceTask.id
+    )
+    if project_id is not None:
+        stmt = stmt.where(FreelanceTask.project_id == project_id)
+    wanted = {
+        "active": {"open", "submitted"},
+        "open": {"open"},
+        "submitted": {"submitted"},
+        "closed": {"accepted", "rejected", "given_up"},
+    }.get(state)
+    now = _now()
+    return [
+        task_out(session, t, now)
+        for t in session.scalars(stmt)
+        if wanted is None or t.state in wanted
+    ]
+
+
+@router.post("/tasks", response_model=FreelanceTaskOut, status_code=status.HTTP_201_CREATED)
+def create_task(body: FreelanceTaskIn, session: Session = Depends(get_session)) -> FreelanceTaskOut:
+    project = session.get(FreelanceProject, body.project_id)
+    if project is None:
+        raise _refuse("unknown project")
+    name = body.name.strip()
+    if not name:
+        raise _refuse("a task needs a name")
+    _refuse_duplicate_task(session, project.id, name)
+    last = session.scalar(
+        select(func.max(FreelanceTask.position)).where(FreelanceTask.project_id == project.id)
+    )
+    task = FreelanceTask(project_id=project.id, name=name, position=0 if last is None else last + 1)
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task)
+
+
+@router.get("/tasks/{task_id}", response_model=FreelanceTaskOut)
+def get_task(task_id: int, session: Session = Depends(get_session)) -> FreelanceTaskOut:
+    return task_out(session, _task_or_404(session, task_id))
+
+
+@router.put("/tasks/{task_id}", response_model=FreelanceTaskOut)
+def rename_task(
+    task_id: int, body: FreelanceTaskUpdate, session: Session = Depends(get_session)
+) -> FreelanceTaskOut:
+    task = _task_or_404(session, task_id)
+    name = body.name.strip()
+    if not name:
+        raise _refuse("a task needs a name")
+    _refuse_duplicate_task(session, task.project_id, name, own_id=task.id)
+    task.name = name
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task)
+
+
+@router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_task(task_id: int, session: Session = Depends(get_session)) -> Response:
+    """Delete a task that holds no time. One with blocks or machine spans is a 409."""
+    task = _task_or_404(session, task_id)
+    if _has_time(session, [task.id]):
+        raise _conflict("this task has time logged to it; it cannot be deleted")
+    timer = _timer(session)
+    if timer is not None and timer.task_id == task.id:
+        session.delete(timer)
+    session.delete(task)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- my running time -------------------------------------------------------------
+
+
+def _stop_timer(session: Session, timer: FreelanceTimer, at: datetime) -> list[FreelanceBlock]:
+    """Turn my running time into blocks, one per calendar day it covered, and drop the timer.
+    Nothing is made when it stops in the minute it started."""
+    if at < timer.started_at:
+        raise _refuse(
+            f"the time on {timer.task.name!r} started at "
+            f"{timer.started_at.isoformat(timespec='minutes')}; it cannot stop before that"
+        )
+    task = timer.task
+    source = task.project.source
+    blocks = []
+    for day, start, end, minutes in task_figures.split_at_midnight(timer.started_at, at):
+        fx_rate = None
+        if source.currency != "EUR":
+            answer = currencies.rate_for(source.currency, day)
+            fx_rate = answer["per_eur"] if answer["available"] else None
+        block = FreelanceBlock(
+            date=day,
+            source_id=source.id,
+            minutes=minutes,
+            start_time=start,
+            end_time=end,
+            rate=source.hourly_rate,
+            currency=source.currency,
+            fx_rate=fx_rate,
+            task_id=task.id,
+        )
+        session.add(block)
+        blocks.append(block)
+    session.delete(timer)
+    session.flush()
+    return blocks
+
+
+def _timer_out(timer: FreelanceTimer, now: datetime) -> TimerOut:
+    return TimerOut(
+        task_id=timer.task_id,
+        task_name=timer.task.name,
+        project_name=timer.task.project.name,
+        started_at=timer.started_at,
+        minutes=task_figures.join_minutes([(timer.started_at, now)]),
+    )
+
+
+@router.get("/timer", response_model=TimerOut | None)
+def read_timer(session: Session = Depends(get_session)) -> TimerOut | None:
+    """My running time, or null when I am on no task."""
+    timer = _timer(session)
+    return None if timer is None else _timer_out(timer, _now())
+
+
+@router.post("/tasks/{task_id}/here", response_model=FreelanceTaskOut)
+def here(task_id: int, body: AtIn, session: Session = Depends(get_session)) -> FreelanceTaskOut:
+    """I am on this task from now (or ``at``). The task I was on stops at that same moment and
+    becomes blocks. Already being here changes nothing."""
+    task = _task_or_404(session, task_id)
+    now = _now()
+    timer = _timer(session)
+    if timer is not None and timer.task_id == task.id:
+        return task_out(session, task, now)
+    if task.state != "open":
+        raise _conflict(f"{task.name!r} is {task.state.replace('_', ' ')}; reopen it first")
+    at = _moment(body.at, now)
+    if timer is not None:
+        _stop_timer(session, timer, at)
+    session.add(FreelanceTimer(task_id=task.id, started_at=at))
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task, now)
+
+
+@router.post("/timer/stop", response_model=TimerStopOut)
+def stop_timer(body: AtIn, session: Session = Depends(get_session)) -> TimerStopOut:
+    """I left the task I was on, now or at ``at``: the time becomes blocks."""
+    timer = _timer(session)
+    if timer is None:
+        raise _conflict("no time is running")
+    now = _now()
+    task = timer.task
+    blocks = _stop_timer(session, timer, _moment(body.at, now))
+    session.commit()
+    session.refresh(task)
+    return TimerStopOut(task=task_out(session, task, now), blocks=[_block_row(b) for b in blocks])
+
+
+# ---------- the machine -----------------------------------------------------------------
+
+
+def _running_span(task: FreelanceTask, label: str | None) -> MachineSpan:
+    """The running span an action on the task's machine means: the only one, or the one with
+    ``label`` when several run."""
+    running = [m for m in task.machine_spans if m.is_running]
+    if label is not None:
+        running = [m for m in running if (m.label or "") == label]
+    if not running:
+        raise _conflict(f"no machine is running on {task.name!r}")
+    if len(running) > 1:
+        labels = ", ".join(repr(m.label or "") for m in running)
+        raise _conflict(f"several machines run on {task.name!r} ({labels}); say which with `label`")
+    return running[0]
+
+
+@router.post(
+    "/tasks/{task_id}/machine/start",
+    response_model=MachineSpanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def machine_start(
+    task_id: int, body: MachineStartIn, session: Session = Depends(get_session)
+) -> MachineSpanOut:
+    task = _task_or_404(session, task_id)
+    if task.state != "open":
+        raise _conflict(f"{task.name!r} is {task.state.replace('_', ' ')}; reopen it first")
+    now = _now()
+    label = (body.label or "").strip() or None
+    if any(m.is_running and (m.label or None) == label for m in task.machine_spans):
+        raise _conflict(
+            f"a machine {'labelled ' + repr(label) + ' ' if label else ''}"
+            f"is already running on {task.name!r}"
+        )
+    span = MachineSpan(task_id=task.id, started_at=_moment(body.at, now), label=label)
+    session.add(span)
+    session.commit()
+    session.refresh(span)
+    return _span_out(span, now)
+
+
+@router.post("/tasks/{task_id}/machine/seen", response_model=MachineSpanOut)
+def machine_seen(
+    task_id: int,
+    body: AtIn,
+    label: str | None = None,
+    session: Session = Depends(get_session),
+) -> MachineSpanOut:
+    """The task's machine was seen running, now or at ``at``."""
+    task = _task_or_404(session, task_id)
+    span = _running_span(task, label)
+    now = _now()
+    at = _moment(body.at, now)
+    if at < span.started_at:
+        raise _refuse("it cannot be seen running before it started")
+    if span.last_seen_at is None or at > span.last_seen_at:
+        span.last_seen_at = at
+    session.commit()
+    session.refresh(span)
+    return _span_out(span, now)
+
+
+@router.post("/tasks/{task_id}/machine/end", response_model=MachineSpanOut)
+def machine_end(
+    task_id: int,
+    body: MachineEndIn,
+    label: str | None = None,
+    session: Session = Depends(get_session),
+) -> MachineSpanOut:
+    """End the task's running machine span. Where its time stops depends on ``source``: the
+    last time it was seen running, the time of the last file its turn wrote, or a typed time
+    (now by default). What comes after that moment is a pause and counts nothing."""
+    task = _task_or_404(session, task_id)
+    span = _running_span(task, label)
+    now = _now()
+    if body.source == "seen":
+        if span.last_seen_at is None:
+            raise _refuse("it was never seen running; give a time instead")
+        ended = span.last_seen_at
+    else:
+        ended = _moment(body.at, now)
+    if ended < span.started_at:
+        raise _refuse("it cannot end before it started")
+    span.ended_at = ended
+    span.end_source = body.source
+    span.noticed_at = _moment(body.noticed_at, now)
+    session.commit()
+    session.refresh(span)
+    return _span_out(span, now)
+
+
+@router.put("/machine-spans/{span_id}", response_model=MachineSpanOut)
+def update_span(
+    span_id: int, body: MachineSpanUpdate, session: Session = Depends(get_session)
+) -> MachineSpanOut:
+    """Correct a span afterwards: it becomes exactly what the body says."""
+    span = _span_or_404(session, span_id)
+    now = _now()
+    for moment in (body.started_at, body.ended_at, body.last_seen_at, body.noticed_at):
+        _moment(moment, now)
+    span.started_at = body.started_at
+    span.ended_at = body.ended_at
+    span.end_source = body.end_source
+    span.last_seen_at = body.last_seen_at
+    span.noticed_at = body.noticed_at
+    span.label = (body.label or "").strip() or None
+    session.commit()
+    session.refresh(span)
+    return _span_out(span, now)
+
+
+@router.delete("/machine-spans/{span_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_span(span_id: int, session: Session = Depends(get_session)) -> Response:
+    session.delete(_span_or_404(session, span_id))
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- what happened to the task ---------------------------------------------------
+
+
+def _refuse_running_machine(task: FreelanceTask) -> None:
+    if any(m.is_running for m in task.machine_spans):
+        raise _conflict(f"a machine is still running on {task.name!r}; end it first")
+
+
+def _leave_if_here(session: Session, task: FreelanceTask, now: datetime) -> None:
+    timer = _timer(session)
+    if timer is not None and timer.task_id == task.id:
+        _stop_timer(session, timer, now)
+
+
+@router.post("/tasks/{task_id}/submit", response_model=FreelanceTaskOut)
+def submit_task(
+    task_id: int, body: SubmitIn, session: Session = Depends(get_session)
+) -> FreelanceTaskOut:
+    """Mark the task as submitted, today or on ``on``. My running time on it stops first. A task
+    under its minimum is submitted all the same: the answer says so in ``under_minimum``."""
+    task = _task_or_404(session, task_id)
+    if task.state != "open":
+        raise _conflict(f"{task.name!r} is already {task.state.replace('_', ' ')}")
+    _refuse_running_machine(task)
+    now = _now()
+    _leave_if_here(session, task, now)
+    task.submitted_on = body.on or now.date()
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task, now)
+
+
+@router.post("/tasks/{task_id}/verdict", response_model=FreelanceTaskOut)
+def set_verdict(
+    task_id: int, body: VerdictIn, session: Session = Depends(get_session)
+) -> FreelanceTaskOut:
+    """Accepted or rejected, for a submitted task; given up, for any task without a verdict."""
+    task = _task_or_404(session, task_id)
+    if task.verdict:
+        raise _conflict(f"{task.name!r} is already {task.verdict.replace('_', ' ')}")
+    if body.verdict != "given_up" and task.submitted_on is None:
+        raise _conflict(f"{task.name!r} has not been submitted")
+    _refuse_running_machine(task)
+    now = _now()
+    _leave_if_here(session, task, now)
+    task.verdict = body.verdict
+    task.verdict_on = body.on or now.date()
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task, now)
+
+
+@router.post("/tasks/{task_id}/reopen", response_model=FreelanceTaskOut)
+def reopen_task(task_id: int, session: Session = Depends(get_session)) -> FreelanceTaskOut:
+    """One step back: a verdict is taken off; without one, the submission is."""
+    task = _task_or_404(session, task_id)
+    if task.verdict:
+        task.verdict = None
+        task.verdict_on = None
+    elif task.submitted_on:
+        task.submitted_on = None
+    else:
+        raise _conflict(f"{task.name!r} is open already")
+    session.commit()
+    session.refresh(task)
+    return task_out(session, task)
+
+
+@router.get("/tasks/{task_id}/log", response_model=list[TaskLogRow])
+def task_log(task_id: int, session: Session = Depends(get_session)) -> list[TaskLogRow]:
+    """Every span of the task, oldest first: my blocks, my running time and the machine's."""
+    task = _task_or_404(session, task_id)
+    now = _now()
+    rows: list[TaskLogRow] = []
+    for b in task.blocks:
+        timed = bool(b.start_time and b.end_time)
+        rows.append(
+            TaskLogRow(
+                kind="me",
+                date=b.date,
+                start=_at(b.date, b.start_time) if timed else None,
+                end=_at(b.date, b.end_time) if timed else None,
+                minutes=b.minutes,
+                label=b.notes,
+                running=False,
+            )
+        )
+    timer = _timer(session)
+    if timer is not None and timer.task_id == task.id:
+        rows.append(
+            TaskLogRow(
+                kind="me",
+                date=timer.started_at.date(),
+                start=timer.started_at,
+                end=None,
+                minutes=task_figures.join_minutes([(timer.started_at, now)]),
+                label=None,
+                running=True,
+            )
+        )
+    for m in task.machine_spans:
+        out = _span_out(m, now)
+        rows.append(
+            TaskLogRow(
+                kind="machine",
+                date=m.started_at.date(),
+                start=m.started_at,
+                end=m.ended_at,
+                minutes=out.minutes,
+                label=m.label,
+                running=m.is_running,
+            )
+        )
+    rows.sort(key=lambda r: (r.start or datetime(r.date.year, r.date.month, r.date.day), r.kind))
+    return rows

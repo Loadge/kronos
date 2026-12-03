@@ -205,6 +205,12 @@ class IncomeSource(Base):
 
     blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="source")
     payouts: Mapped[list[FreelancePayout]] = relationship(back_populates="source")
+    # The pieces of work it pays for, each with its own rules and tasks.
+    projects: Mapped[list[FreelanceProject]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        order_by="FreelanceProject.position",
+    )
     # The accounts it is usually paid through, in order (none to four of them).
     chain: Mapped[list[SourceAccount]] = relationship(
         back_populates="source",
@@ -263,8 +269,13 @@ class FreelanceBlock(Base):
     rate: Mapped[float] = mapped_column(Float, nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     fx_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The task the hours were for, when there is one. A task with blocks cannot be deleted.
+    task_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("freelance_tasks.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
 
     source: Mapped[IncomeSource] = relationship(back_populates="blocks", lazy="joined")
+    task: Mapped[FreelanceTask | None] = relationship(back_populates="blocks")
 
     @property
     def hours(self) -> float:
@@ -284,6 +295,197 @@ class FreelanceBlock(Base):
         if self.fx_rate:
             return self.amount / self.fx_rate
         return None
+
+
+class FreelanceProject(Base):
+    """A piece of work under an income source: the level that carries the rules and the tasks.
+
+    The source stays who pays (its currency, its accounts, its payouts). A project says how the
+    time of its tasks counts, through dated rules (``FreelanceProjectRule``). A project whose
+    tasks have time cannot be deleted: it is archived instead, which hides it from the pickers.
+    """
+
+    __tablename__ = "freelance_projects"
+    __table_args__ = (UniqueConstraint("source_id", "name", name="uq_freelance_projects_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("income_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    source: Mapped[IncomeSource] = relationship(back_populates="projects")
+    rules: Mapped[list[FreelanceProjectRule]] = relationship(
+        back_populates="project",
+        cascade="all, delete-orphan",
+        order_by="FreelanceProjectRule.valid_from",
+    )
+    tasks: Mapped[list[FreelanceTask]] = relationship(
+        back_populates="project",
+        cascade="all, delete-orphan",
+        order_by="FreelanceTask.position",
+    )
+
+    def rule_on(self, day: date_) -> FreelanceProjectRule | None:
+        """The rule in force on ``day``: the latest one that had started by then, and the
+        earliest one for a day before any of them. None only for a project without rules."""
+        current = None
+        for rule in self.rules:  # ordered by valid_from
+            if rule.valid_from <= day:
+                current = rule
+        if current is None and self.rules:
+            current = self.rules[0]
+        return current
+
+
+class FreelanceProjectRule(Base):
+    """How the time of a project's tasks counts, from ``valid_from`` on.
+
+    ``counts_machine`` says whether the time a machine works on a task is part of the task's
+    hours. ``min_hours`` is the mark under which a task is not paid, ``target_hours`` the hours it
+    aims for; both are optional. Rules are never rewritten when a client changes its mind: a new
+    row with a later date is added, so a task keeps the rule of the day it was submitted.
+    """
+
+    __tablename__ = "freelance_project_rules"
+    __table_args__ = (
+        UniqueConstraint("project_id", "valid_from", name="uq_freelance_project_rules_from"),
+        CheckConstraint(
+            "(min_hours IS NULL OR min_hours > 0) AND (target_hours IS NULL OR target_hours > 0)"
+            " AND (min_hours IS NULL OR target_hours IS NULL OR min_hours <= target_hours)",
+            name="ck_freelance_project_rules_hours",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("freelance_projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    valid_from: Mapped[date_] = mapped_column(Date, nullable=False)
+    counts_machine: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    min_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    project: Mapped[FreelanceProject] = relationship(back_populates="rules")
+
+
+class FreelanceTask(Base):
+    """A task of a project: the thing the hours are for.
+
+    It is open until ``submitted_on`` is set. A ``verdict`` ('accepted', 'rejected' or
+    'given_up') comes with the day it was known, ``verdict_on``. A task with blocks or machine
+    spans cannot be deleted. My running time on a task lives in ``FreelanceTimer`` until it stops.
+    """
+
+    __tablename__ = "freelance_tasks"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_freelance_tasks_name"),
+        CheckConstraint(
+            "verdict IS NULL OR verdict IN ('accepted', 'rejected', 'given_up')",
+            name="ck_freelance_tasks_verdict",
+        ),
+        CheckConstraint(
+            "(verdict IS NULL) = (verdict_on IS NULL)", name="ck_freelance_tasks_verdict_on"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("freelance_projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    submitted_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
+    verdict: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    verdict_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    project: Mapped[FreelanceProject] = relationship(back_populates="tasks")
+    blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="task")
+    machine_spans: Mapped[list[MachineSpan]] = relationship(
+        back_populates="task", order_by="MachineSpan.started_at"
+    )
+
+    @property
+    def state(self) -> str:
+        """'open', 'submitted', or the verdict."""
+        if self.verdict:
+            return self.verdict
+        return "submitted" if self.submitted_on else "open"
+
+
+class FreelanceTimer(Base):
+    """My time that is running right now: the task I am on and since when.
+
+    At most one row. It is not a block yet, so no total counts it; when it stops it becomes one
+    block per calendar day it covered and the row goes. ``started_at`` is the wall clock in the
+    app's time zone, to the minute.
+    """
+
+    __tablename__ = "freelance_timers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("freelance_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    task: Mapped[FreelanceTask] = relationship()
+
+
+class MachineSpan(Base):
+    """Time a machine works on a task while I may be elsewhere (a model writing an answer, a
+    build). It is never my hours; whether it counts for the task is the project's rule.
+
+    It runs from ``started_at`` until ``ended_at``, which can be days apart. While it runs,
+    ``last_seen_at`` is the last time it was seen running. ``ended_at`` is where its time stops
+    counting and ``end_source`` says how that is known: 'file' (the last file its turn wrote),
+    'seen' (the last time it was seen running) or 'typed'. ``noticed_at`` is when it was found
+    finished, which can be later than ``ended_at``: the stretch between the two is a pause and
+    counts nothing. All four are the wall clock in the app's time zone, to the minute.
+    """
+
+    __tablename__ = "freelance_machine_spans"
+    __table_args__ = (
+        CheckConstraint(
+            "end_source IS NULL OR end_source IN ('file', 'seen', 'typed')",
+            name="ck_freelance_machine_spans_end_source",
+        ),
+        CheckConstraint(
+            "(ended_at IS NULL) = (end_source IS NULL)", name="ck_freelance_machine_spans_ended"
+        ),
+        CheckConstraint(
+            "ended_at IS NULL OR ended_at >= started_at", name="ck_freelance_machine_spans_order"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("freelance_tasks.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    noticed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    end_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    label: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    task: Mapped[FreelanceTask] = relationship(back_populates="machine_spans")
+
+    @property
+    def is_running(self) -> bool:
+        return self.ended_at is None
 
 
 class FreelancePayout(Base):

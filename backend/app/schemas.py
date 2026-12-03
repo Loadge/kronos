@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import date as date_
 from datetime import datetime as datetime_
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -16,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.config import TIMEZONE
 from app.models import DayType
 from app.services.computations import minutes_between
 from app.services.currencies import CODES as CURRENCY_CODES
@@ -364,8 +367,8 @@ class ConfigIn(BaseModel):
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 6
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6)
+BACKUP_VERSION = 7
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 
 
 class PlanIn(BaseModel):
@@ -405,6 +408,12 @@ class RestoreIn(BaseModel):
     freelance_blocks: list[FreelanceBlockBackup] = Field(default_factory=list)
     freelance_tax_years: list[FreelanceTaxYearIn] = Field(default_factory=list)
     freelance_payouts: list[FreelancePayoutBackup] = Field(default_factory=list)
+    # Version 7: projects (with their rules), tasks, machine spans and my running time. An older
+    # file has none, and its blocks have no task.
+    freelance_projects: list[FreelanceProjectBackup] = Field(default_factory=list)
+    freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
+    freelance_machine_spans: list[MachineSpanBackup] = Field(default_factory=list)
+    freelance_timer: FreelanceTimerBackup | None = None
 
 
 class CountryOut(BaseModel):
@@ -737,13 +746,16 @@ class FreelanceBlockIn(_BlockDuration):
     notes: str | None = None
     rate: float | None = Field(default=None, gt=0, le=100000)
     fx_rate: float | None = Field(default=None, gt=0)
+    task_id: int | None = None  # a task of a project of this source
 
 
 class FreelanceBlockUpdate(_BlockDuration):
     """Body for PUT /api/freelance/blocks/{id}: the same, the date included.
 
     The stored rate and currency stay unless ``rate`` is given or the source changes (then
-    the new source's rate applies); the stored ``fx_rate`` stays unless given.
+    the new source's rate applies); the stored ``fx_rate`` stays unless given. The task stays
+    too unless ``task_id`` is in the body: a task id moves the block to it, null takes it off its
+    task. A body without it that changes the source of a block with a task is refused.
     """
 
     date: date_
@@ -751,6 +763,7 @@ class FreelanceBlockUpdate(_BlockDuration):
     notes: str | None = None
     rate: float | None = Field(default=None, gt=0, le=100000)
     fx_rate: float | None = Field(default=None, gt=0)
+    task_id: int | None = None
 
 
 class FreelanceBlockOut(BaseModel):
@@ -770,6 +783,9 @@ class FreelanceBlockOut(BaseModel):
     amount_eur: float | None  # None for a USD block without a rate
     effective_eur: float | None  # what counts: its share of the week's payout, else amount_eur
     payout_id: int | None  # the payout of its source and week, when there is one
+    task_id: int | None = None
+    task_name: str | None = None
+    project_name: str | None = None
 
 
 class FreelanceBlockBackup(BaseModel):
@@ -782,6 +798,273 @@ class FreelanceBlockBackup(BaseModel):
     rate: float = Field(..., gt=0)
     currency: Currency = "EUR"
     fx_rate: float | None = Field(default=None, gt=0)
+    task_id: int | None = None  # version 7
+
+
+# ---------- projects, tasks and their time ----------------------------------------------
+
+
+def _to_local_minute(value: datetime_) -> datetime_:
+    """A moment as Kronos stores it: the wall clock in the app's time zone, to the minute, with
+    no zone attached. A value that carries a zone is moved to the app's first."""
+    if value.tzinfo is not None:
+        value = value.astimezone(ZoneInfo(TIMEZONE)).replace(tzinfo=None)
+    return value.replace(second=0, microsecond=0)
+
+
+LocalMinute = Annotated[datetime_, AfterValidator(_to_local_minute)]
+Verdict = Literal["accepted", "rejected", "given_up"]
+EndSource = Literal["file", "seen", "typed"]
+
+
+class ProjectRuleIn(BaseModel):
+    """How the time of a project's tasks counts from ``valid_from`` on."""
+
+    valid_from: date_
+    counts_machine: bool = False
+    min_hours: float | None = Field(default=None, gt=0, le=1000)
+    target_hours: float | None = Field(default=None, gt=0, le=1000)
+
+    @model_validator(mode="after")
+    def _min_under_target(self):
+        if (
+            self.min_hours is not None
+            and self.target_hours is not None
+            and self.min_hours > self.target_hours
+        ):
+            raise ValueError("min_hours cannot be above target_hours")
+        return self
+
+
+class ProjectRuleOut(ProjectRuleIn):
+    id: int
+
+
+class FreelanceProjectIn(BaseModel):
+    """Body for POST /api/freelance/projects. Without ``rule`` the project starts with one that
+    counts only my time and sets no hours, from today."""
+
+    source_id: int
+    name: str = Field(..., min_length=1, max_length=100)
+    rule: ProjectRuleIn | None = None
+
+
+class FreelanceProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    archived: bool | None = None
+
+
+class FreelanceProjectOut(BaseModel):
+    id: int
+    source_id: int
+    source_name: str
+    name: str
+    archived: bool
+    position: int
+    rules: list[ProjectRuleOut]
+    tasks: int  # how many tasks it has
+
+
+class FreelanceTaskIn(BaseModel):
+    project_id: int
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class FreelanceTaskUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class TaskBlockOut(BaseModel):
+    """One block of mine on a task, as the task shows it."""
+
+    id: int
+    date: date_
+    start_time: str | None
+    end_time: str | None
+    minutes: int
+    notes: str | None
+
+
+class MachineSpanOut(BaseModel):
+    id: int
+    task_id: int
+    started_at: datetime_
+    last_seen_at: datetime_ | None
+    noticed_at: datetime_ | None
+    ended_at: datetime_ | None
+    end_source: str | None
+    label: str | None
+    running: bool
+    counted_to: datetime_  # where its time is counted to right now: its end, or now while it runs
+    minutes: int
+
+
+class FreelanceTaskOut(BaseModel):
+    """A task with its figures, which are live: my running time and a running machine span are
+    counted up to now."""
+
+    id: int
+    project_id: int
+    project_name: str
+    source_id: int
+    source_name: str
+    name: str
+    state: str  # open, submitted, accepted, rejected, given_up
+    submitted_on: date_ | None
+    verdict: str | None
+    verdict_on: date_ | None
+    position: int
+    counts_machine: bool
+    min_hours: float | None
+    target_hours: float | None
+    my_minutes: int
+    machine_minutes: int
+    task_minutes: int
+    left_to_min: int | None
+    left_to_target: int | None
+    under_minimum: bool  # there is a minimum and the task has not reached it
+    running_since: datetime_ | None  # my running time on this task, when I am on it
+    machine_running: bool
+    blocks: list[TaskBlockOut]
+    machine_spans: list[MachineSpanOut]
+
+
+class AtIn(BaseModel):
+    """A moment, or now when it is left out."""
+
+    at: LocalMinute | None = None
+
+
+class TimerOut(BaseModel):
+    task_id: int
+    task_name: str
+    project_name: str
+    started_at: datetime_
+    minutes: int  # so far
+
+
+class TimerStopOut(BaseModel):
+    """What stopping my time made: one block per calendar day it covered (none when it stopped
+    in the minute it started)."""
+
+    task: FreelanceTaskOut
+    blocks: list[TaskBlockOut]
+
+
+class MachineStartIn(AtIn):
+    label: str | None = Field(default=None, max_length=40)
+
+
+class MachineEndIn(BaseModel):
+    """How a machine span ends. ``source`` 'seen' ends it at the last time it was seen running
+    and takes no ``at``; 'file' needs ``at`` (the time of the last file its turn wrote); 'typed',
+    the default, takes ``at`` or now. ``noticed_at`` is when it was found finished: now unless
+    given."""
+
+    source: EndSource = "typed"
+    at: LocalMinute | None = None
+    noticed_at: LocalMinute | None = None
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if self.source == "seen" and self.at is not None:
+            raise ValueError("source 'seen' takes no time: it ends at the last time it was seen")
+        if self.source == "file" and self.at is None:
+            raise ValueError("source 'file' needs `at`, the time of the last file written")
+        return self
+
+
+class MachineSpanUpdate(BaseModel):
+    """Body for PUT /api/freelance/machine-spans/{id}: the span as it should be. Without
+    ``ended_at`` it is running again."""
+
+    started_at: LocalMinute
+    ended_at: LocalMinute | None = None
+    end_source: EndSource | None = None
+    last_seen_at: LocalMinute | None = None
+    noticed_at: LocalMinute | None = None
+    label: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if (self.ended_at is None) != (self.end_source is None):
+            raise ValueError("give both ended_at and end_source, or neither")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("ended_at must not be before started_at")
+        return self
+
+
+class SubmitIn(BaseModel):
+    on: date_ | None = None  # today when left out
+
+
+class VerdictIn(BaseModel):
+    verdict: Verdict
+    on: date_ | None = None  # today when left out
+
+
+class TaskLogRow(BaseModel):
+    """One line of a task's log: a block of mine or a machine span."""
+
+    kind: Literal["me", "machine"]
+    date: date_
+    start: datetime_ | None  # None for a block entered as hours
+    end: datetime_ | None  # None while it runs, or for a block entered as hours
+    minutes: int
+    label: str | None
+    running: bool
+
+
+class ProjectRuleBackup(ProjectRuleIn):
+    pass
+
+
+class FreelanceProjectBackup(BaseModel):
+    id: int
+    source_id: int
+    name: str = Field(..., min_length=1, max_length=100)
+    archived: bool = False
+    position: int = 0
+    rules: list[ProjectRuleBackup] = Field(default_factory=list)
+
+
+class FreelanceTaskBackup(BaseModel):
+    id: int
+    project_id: int
+    name: str = Field(..., min_length=1, max_length=100)
+    submitted_on: date_ | None = None
+    verdict: Verdict | None = None
+    verdict_on: date_ | None = None
+    position: int = 0
+
+    @model_validator(mode="after")
+    def _verdict_has_its_day(self):
+        if (self.verdict is None) != (self.verdict_on is None):
+            raise ValueError("a verdict and the day it was known go together")
+        return self
+
+
+class MachineSpanBackup(BaseModel):
+    task_id: int
+    started_at: LocalMinute
+    last_seen_at: LocalMinute | None = None
+    noticed_at: LocalMinute | None = None
+    ended_at: LocalMinute | None = None
+    end_source: EndSource | None = None
+    label: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if (self.ended_at is None) != (self.end_source is None):
+            raise ValueError("ended_at and end_source go together")
+        if self.ended_at is not None and self.ended_at < self.started_at:
+            raise ValueError("ended_at must not be before started_at")
+        return self
+
+
+class FreelanceTimerBackup(BaseModel):
+    task_id: int
+    started_at: LocalMinute
 
 
 def _must_be_monday(value: date_) -> date_:

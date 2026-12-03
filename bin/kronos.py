@@ -31,9 +31,22 @@ Usage
     backup [--out FILE]
     restore FILE --yes
 
+    task [--all]                            the tasks, with their hours
+    task show NAME | task log NAME          one task and its spans; its log as a table
+    task new NAME --project P               a task in a project
+    task here NAME [--at T]                 I am on it from now; the one I was on stops
+    task leave [--at T]                     I left the task I was on
+    task machine start|seen|end NAME [--at T] [--label L] [--source typed|file|seen]
+    task submit NAME [--on DATE] | task verdict NAME accepted|rejected|given_up | task reopen NAME
+    project                                 the projects and their rules
+    project new NAME --source S [--machine] [--min-hours H] [--target-hours H] [--from DATE]
+    project rule NAME --from DATE [--machine | --no-machine] [--min-hours H] [--target-hours H]
+
 A DATE is ``2026-10-27``, ``today``, ``yesterday`` or a range ``2026-12-24..2026-12-31``.
+A moment T is ``20:28`` (today) or ``2026-12-02T20:28``; without it, the server's clock.
 Every write takes ``--dry-run``: the request is printed, the server is asked what the
-day would look like, and nothing is written.
+day would look like, and nothing is written. The task and project commands print the request
+and send nothing.
 
 Targets
 -------
@@ -61,6 +74,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -1182,6 +1196,302 @@ def cmd_restore(ctx: Ctx, args) -> int:
 
 
 # --------------------------------------------------------------------------
+# tasks and their time
+# --------------------------------------------------------------------------
+
+
+def parse_moment(raw: str, today: date | None = None) -> str:
+    """``20:28`` (today) or ``2026-12-02T20:28`` / ``2026-12-02 20:28`` → ``2026-12-02T20:28``."""
+    text = raw.strip()
+    if re.fullmatch(r"\d{1,2}:\d{2}", text):
+        return f"{(today or date.today()).isoformat()}T{parse_hhmm(text)}"
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2})", text)
+    if not m:
+        raise Fail(f"expected a moment like 20:28 or 2026-12-02T20:28, got {raw!r}", EXIT_USAGE)
+    return f"{parse_date(m.group(1)).isoformat()}T{parse_hhmm(m.group(2))}"
+
+
+def fmt_minutes(minutes: int | None) -> str:
+    if minutes is None:
+        return "-"
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def find_task(ctx: Ctx, name: str, project: str | None = None) -> dict:
+    """The task called ``name`` (any case), within ``project`` when two projects have one."""
+    wanted = name.strip().casefold()
+    found = [
+        t
+        for t in ctx.api.get("/api/freelance/tasks?state=all")
+        if t["name"].casefold() == wanted
+        and (project is None or t["project_name"].casefold() == project.strip().casefold())
+    ]
+    if not found:
+        raise Fail(f"no task named {name!r}" + (f" in project {project!r}" if project else ""))
+    if len(found) > 1:
+        where = ", ".join(repr(t["project_name"]) for t in found)
+        raise Fail(f"{name!r} is a task of several projects ({where}); add --project", EXIT_USAGE)
+    return found[0]
+
+
+def find_project(ctx: Ctx, name: str, source: str | None = None) -> dict:
+    wanted = name.strip().casefold()
+    found = [
+        p
+        for p in ctx.api.get("/api/freelance/projects")
+        if p["name"].casefold() == wanted
+        and (source is None or p["source_name"].casefold() == source.strip().casefold())
+    ]
+    if not found:
+        raise Fail(f"no project named {name!r}" + (f" under source {source!r}" if source else ""))
+    if len(found) > 1:
+        where = ", ".join(repr(p["source_name"]) for p in found)
+        raise Fail(f"{name!r} is a project of several sources ({where}); add --source", EXIT_USAGE)
+    return found[0]
+
+
+def task_line(t: dict) -> str:
+    left = ""
+    if t["left_to_min"]:
+        left = f" · {fmt_minutes(t['left_to_min'])} to the minimum"
+    elif t["left_to_target"]:
+        left = f" · {fmt_minutes(t['left_to_target'])} to the target"
+    doing = []
+    if t["running_since"]:
+        doing.append("I am here")
+    if t["machine_running"]:
+        doing.append("machine running")
+    return (
+        f"{t['name']}  [{t['state'].replace('_', ' ')}]  task {fmt_minutes(t['task_minutes'])}"
+        f" (mine {fmt_minutes(t['my_minutes'])}, machine {fmt_minutes(t['machine_minutes'])})"
+        f"{left}" + (f" · {', '.join(doing)}" if doing else "")
+    )
+
+
+def log_table(rows: list[dict]) -> str:
+    """A task's log as a Markdown table: one line per span, oldest first."""
+    lines = [
+        "| Day | Start | End | Who | Minutes | Note |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in rows:
+        start = r["start"][11:16] if r["start"] else ""
+        end = "running" if r["running"] else (r["end"][11:16] if r["end"] else "")
+        if r["end"] and r["start"] and r["end"][:10] != r["start"][:10]:
+            end = f"{r['end'][:10]} {end}"
+        lines.append(
+            f"| {r['date']} | {start} | {end} | {r['kind']} | {r['minutes']} | {r['label'] or ''} |"
+        )
+    return "\n".join(lines)
+
+
+def cmd_task_list(ctx: Ctx, args) -> int:
+    state = "all" if getattr(args, "all", False) else "active"
+    tasks = ctx.api.get(f"/api/freelance/tasks?state={state}")
+    timer = ctx.api.get("/api/freelance/timer")
+    ctx.emit({"tasks": tasks, "timer": timer})
+    if not tasks:
+        ctx.say("no tasks")
+    project = None
+    for t in tasks:
+        if t["project_name"] != project:
+            project = t["project_name"]
+            ctx.say(f"{t['source_name']} / {project}")
+        ctx.say(f"  {task_line(t)}")
+    if timer:
+        ctx.say(f"on {timer['task_name']} for {fmt_minutes(timer['minutes'])}")
+    return EXIT_OK
+
+
+def cmd_task_show(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    rows = ctx.api.get(f"/api/freelance/tasks/{t['id']}/log")
+    ctx.emit({"task": t, "log": rows})
+    ctx.say(task_line(t))
+    ctx.say(log_table(rows))
+    return EXIT_OK
+
+
+def cmd_task_log(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    rows = ctx.api.get(f"/api/freelance/tasks/{t['id']}/log")
+    ctx.emit({"task": t["name"], "log": rows})
+    ctx.say(log_table(rows))
+    return EXIT_OK
+
+
+def _write(ctx: Ctx, method: str, path: str, body: dict | None, action: str) -> object | None:
+    """One write of the task commands: printed and not sent under --dry-run."""
+    if ctx.dry_run:
+        show_request(ctx, method, path, body)
+        ctx.emit(
+            {
+                "dry_run": True,
+                "action": action,
+                "request": {"method": method, "path": path, "body": body},
+            }
+        )
+        return None
+    ctx.guard_write()
+    return ctx.api.call(method, path, body if body is not None else {})
+
+
+def _moment_body(args) -> dict:
+    return {"at": parse_moment(args.at)} if getattr(args, "at", None) else {}
+
+
+def cmd_task_new(ctx: Ctx, args) -> int:
+    project = find_project(ctx, args.project, args.source)
+    body = {"project_id": project["id"], "name": args.name}
+    t = _write(ctx, "POST", "/api/freelance/tasks", body, "task new")
+    if t is not None:
+        ctx.emit({"action": "task new", "task": t})
+        ctx.say(f"new task  {project['name']} / {t['name']}")
+    return EXIT_OK
+
+
+def cmd_task_here(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    out = _write(
+        ctx, "POST", f"/api/freelance/tasks/{t['id']}/here", _moment_body(args), "task here"
+    )
+    if out is not None:
+        ctx.emit({"action": "task here", "task": out})
+        ctx.say(f"here      {task_line(out)}")
+    return EXIT_OK
+
+
+def cmd_task_leave(ctx: Ctx, args) -> int:
+    out = _write(ctx, "POST", "/api/freelance/timer/stop", _moment_body(args), "task leave")
+    if out is not None:
+        ctx.emit({"action": "task leave", **out})
+        made = ", ".join(f"{b['date']} {b['start_time']}-{b['end_time']}" for b in out["blocks"])
+        ctx.say(
+            f"left      {out['task']['name']}" + (f" · {made}" if made else " · no time to keep")
+        )
+    return EXIT_OK
+
+
+def cmd_task_machine(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    body = _moment_body(args)
+    path = f"/api/freelance/tasks/{t['id']}/machine/{args.what}"
+    if args.what == "start":
+        if args.label:
+            body["label"] = args.label
+    elif args.label:
+        path += "?" + urllib.parse.urlencode({"label": args.label})
+    if args.what == "end":
+        body["source"] = args.source
+        if args.source == "seen" and "at" in body:
+            raise Fail("--source seen takes no --at: it ends where it was last seen", EXIT_USAGE)
+        if args.source == "file" and "at" not in body:
+            raise Fail("--source file needs --at, the time of the last file written", EXIT_USAGE)
+    elif args.source != "typed":
+        raise Fail("--source only goes with `machine end`", EXIT_USAGE)
+    out = _write(ctx, "POST", path, body, f"task machine {args.what}")
+    if out is not None:
+        ctx.emit({"action": f"task machine {args.what}", "span": out})
+        upto = "running" if out["running"] else f"to {out['ended_at'][:16]} ({out['end_source']})"
+        ctx.say(
+            f"machine   {t['name']} · from {out['started_at'][:16]} {upto}"
+            f" · {fmt_minutes(out['minutes'])}"
+        )
+    return EXIT_OK
+
+
+def cmd_task_submit(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    body = {"on": parse_date(args.on).isoformat()} if args.on else {}
+    out = _write(ctx, "POST", f"/api/freelance/tasks/{t['id']}/submit", body, "task submit")
+    if out is not None:
+        ctx.emit({"action": "task submit", "task": out})
+        ctx.say(f"submitted {task_line(out)}")
+        if out["under_minimum"]:
+            ctx.say(f"warning   under the minimum of {out['min_hours']:g} h")
+    return EXIT_OK
+
+
+def cmd_task_verdict(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    body = {"verdict": args.verdict}
+    if args.on:
+        body["on"] = parse_date(args.on).isoformat()
+    out = _write(ctx, "POST", f"/api/freelance/tasks/{t['id']}/verdict", body, "task verdict")
+    if out is not None:
+        ctx.emit({"action": "task verdict", "task": out})
+        ctx.say(f"verdict   {task_line(out)}")
+    return EXIT_OK
+
+
+def cmd_task_reopen(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.name, args.project)
+    out = _write(ctx, "POST", f"/api/freelance/tasks/{t['id']}/reopen", None, "task reopen")
+    if out is not None:
+        ctx.emit({"action": "task reopen", "task": out})
+        ctx.say(f"reopened  {task_line(out)}")
+    return EXIT_OK
+
+
+def _rule_body(args, valid_from: date) -> dict:
+    body: dict = {"valid_from": valid_from.isoformat(), "counts_machine": bool(args.machine)}
+    if args.min_hours is not None:
+        body["min_hours"] = args.min_hours
+    if args.target_hours is not None:
+        body["target_hours"] = args.target_hours
+    return body
+
+
+def rule_line(r: dict) -> str:
+    hours = []
+    if r["min_hours"] is not None:
+        hours.append(f"minimum {r['min_hours']:g} h")
+    if r["target_hours"] is not None:
+        hours.append(f"target {r['target_hours']:g} h")
+    machine = "machine counts" if r["counts_machine"] else "my time only"
+    return f"from {r['valid_from']}: {machine}" + (f", {', '.join(hours)}" if hours else "")
+
+
+def cmd_project_list(ctx: Ctx, args) -> int:
+    projects = ctx.api.get("/api/freelance/projects")
+    ctx.emit({"projects": projects})
+    if not projects:
+        ctx.say("no projects")
+    for p in projects:
+        flag = "  [archived]" if p["archived"] else ""
+        ctx.say(f"{p['source_name']} / {p['name']}{flag} · {p['tasks']} tasks")
+        for r in p["rules"]:
+            ctx.say(f"  {rule_line(r)}")
+    return EXIT_OK
+
+
+def cmd_project_new(ctx: Ctx, args) -> int:
+    wanted = args.source.strip().casefold()
+    sources = [s for s in ctx.api.get("/api/freelance/sources") if s["name"].casefold() == wanted]
+    if not sources:
+        raise Fail(f"no income source named {args.source!r}")
+    start = parse_date(args.valid_from) if args.valid_from else date.today()
+    body = {"source_id": sources[0]["id"], "name": args.name, "rule": _rule_body(args, start)}
+    p = _write(ctx, "POST", "/api/freelance/projects", body, "project new")
+    if p is not None:
+        ctx.emit({"action": "project new", "project": p})
+        ctx.say(f"new project  {p['source_name']} / {p['name']} · {rule_line(p['rules'][0])}")
+    return EXIT_OK
+
+
+def cmd_project_rule(ctx: Ctx, args) -> int:
+    project = find_project(ctx, args.name, args.source)
+    body = _rule_body(args, parse_date(args.valid_from))
+    p = _write(ctx, "POST", f"/api/freelance/projects/{project['id']}/rules", body, "project rule")
+    if p is not None:
+        ctx.emit({"action": "project rule", "project": p})
+        ctx.say(f"{p['source_name']} / {p['name']}")
+        for r in p["rules"]:
+            ctx.say(f"  {rule_line(r)}")
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------
 # cli
 # --------------------------------------------------------------------------
 
@@ -1318,6 +1628,93 @@ def build_parser() -> argparse.ArgumentParser:
         help="ISO-3166-2 code, e.g. ES-MD; default: the one in Settings ('' for national only)",
     )
     hi.add_argument("--year", type=int, help="default: this year")
+
+    task = sub.add_parser(
+        "task",
+        help="tasks: list, show, log, here, leave, machine, submit, verdict",
+        description="Tasks.",
+    )
+    _common(task, write=True)
+    task.set_defaults(func=cmd_task_list)
+    task.add_argument("--all", action="store_true", help="closed tasks too")
+    tsub = task.add_subparsers(dest="task_command", metavar="action")
+
+    def tadd(name: str, func, help: str, *, named: bool = True) -> argparse.ArgumentParser:
+        sp = tsub.add_parser(name, help=help, description=help)
+        _common(sp, write=True)
+        sp.set_defaults(func=func)
+        if named:
+            sp.add_argument("name", metavar="NAME")
+            sp.add_argument("--project", help="when two projects have a task of that name")
+        return sp
+
+    tadd("show", cmd_task_show, "one task: its hours and its spans")
+    tadd("log", cmd_task_log, "the task's log as a Markdown table")
+    tn = tadd("new", cmd_task_new, "a new task in a project", named=False)
+    tn.add_argument("name", metavar="NAME")
+    tn.add_argument("--project", required=True)
+    tn.add_argument("--source", help="when two sources have a project of that name")
+    th = tadd("here", cmd_task_here, "I am on this task from now (or --at); the other one stops")
+    th.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28")
+    tl = tadd("leave", cmd_task_leave, "I left the task I was on", named=False)
+    tl.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28")
+    tm = tadd("machine", cmd_task_machine, "the task's machine: start, seen, end", named=False)
+    tm.add_argument("what", choices=("start", "seen", "end"))
+    tm.add_argument("name", metavar="NAME")
+    tm.add_argument("--project", help="when two projects have a task of that name")
+    tm.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28")
+    tm.add_argument("--label", help="which machine, when several run (1A, 1B)")
+    tm.add_argument(
+        "--source",
+        choices=("typed", "file", "seen"),
+        default="typed",
+        help="(end) where the end comes from: typed, the last file written, the last time seen",
+    )
+    ts = tadd("submit", cmd_task_submit, "the task was submitted")
+    ts.add_argument("--on", metavar="DATE", help="default: today")
+    tv = tadd("verdict", cmd_task_verdict, "accepted, rejected or given up", named=False)
+    tv.add_argument("name", metavar="NAME")
+    tv.add_argument("verdict", choices=("accepted", "rejected", "given_up"))
+    tv.add_argument("--project", help="when two projects have a task of that name")
+    tv.add_argument("--on", metavar="DATE", help="default: today")
+    tadd("reopen", cmd_task_reopen, "one step back: off the verdict, or off the submission")
+
+    project = sub.add_parser(
+        "project", help="projects: list, new, rule", description="Projects and their rules."
+    )
+    _common(project, write=True)
+    project.set_defaults(func=cmd_project_list)
+    prsub = project.add_subparsers(dest="project_command", metavar="action")
+
+    def rule_args(sp: argparse.ArgumentParser, *, required_from: bool) -> None:
+        sp.add_argument("--from", dest="valid_from", metavar="DATE", required=required_from)
+        sp.add_argument(
+            "--machine",
+            action=argparse.BooleanOptionalAction,
+            default=False,
+            help="machine time counts for the task",
+        )
+        sp.add_argument(
+            "--min-hours", type=float, metavar="H", help="hours under which a task is unpaid"
+        )
+        sp.add_argument("--target-hours", type=float, metavar="H", help="hours a task aims for")
+
+    pn = prsub.add_parser("new", help="a new project under a source", description="A new project.")
+    _common(pn, write=True)
+    pn.set_defaults(func=cmd_project_new)
+    pn.add_argument("name", metavar="NAME")
+    pn.add_argument("--source", required=True)
+    rule_args(pn, required_from=False)
+    prule = prsub.add_parser(
+        "rule",
+        help="the rule from a date on (a new date adds one, the same date rewrites it)",
+        description="A project's rule.",
+    )
+    _common(prule, write=True)
+    prule.set_defaults(func=cmd_project_rule)
+    prule.add_argument("name", metavar="NAME")
+    prule.add_argument("--source", help="when two sources have a project of that name")
+    rule_args(prule, required_from=True)
 
     bk = add("backup", cmd_backup, "download a JSON snapshot", write=True)
     bk.add_argument("--out", help="file to write (default: ./kronos_backup_<target>_<date>.json)")

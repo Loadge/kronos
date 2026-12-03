@@ -23,8 +23,12 @@ from app.models import (
     Account,
     FreelanceBlock,
     FreelancePayout,
+    FreelanceProject,
+    FreelanceTask,
     FreelanceTaxYear,
+    FreelanceTimer,
     IncomeSource,
+    MachineSpan,
     PayoutLeg,
 )
 from app.schemas import (
@@ -178,6 +182,27 @@ def delete_source(source_id: int, session: Session = Depends(get_session)) -> Re
             status.HTTP_409_CONFLICT,
             "this source has blocks or payouts billed to it; archive it instead of deleting it",
         )
+    task_ids = list(
+        session.scalars(
+            select(FreelanceTask.id)
+            .join(FreelanceProject, FreelanceTask.project_id == FreelanceProject.id)
+            .where(FreelanceProject.source_id == src.id)
+        )
+    )
+    if task_ids:
+        has_spans = session.scalar(
+            select(func.count()).select_from(MachineSpan).where(MachineSpan.task_id.in_(task_ids))
+        )
+        if has_spans:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "this source has tasks with machine time; archive it instead of deleting it",
+            )
+        # My running time on one of its tasks goes with the task.
+        for timer in session.scalars(
+            select(FreelanceTimer).where(FreelanceTimer.task_id.in_(task_ids))
+        ):
+            session.delete(timer)
     session.delete(src)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -337,6 +362,9 @@ def block_out(b: FreelanceBlock, line: freelance.Line | None) -> FreelanceBlockO
         amount_eur=None if eur is None else money(eur),
         effective_eur=effective,
         payout_id=None if line is None else line.payout_id,
+        task_id=b.task_id,
+        task_name=None if b.task is None else b.task.name,
+        project_name=None if b.task is None else b.task.project.name,
     )
 
 
@@ -356,6 +384,21 @@ def _source_or_422(session: Session, source_id: int) -> IncomeSource:
     if src is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown income source")
     return src
+
+
+def _task_id_or_422(session: Session, task_id: int | None, src: IncomeSource) -> int | None:
+    """The task a block is saved with: none, or a task of a project of the block's source."""
+    if task_id is None:
+        return None
+    task = session.get(FreelanceTask, task_id)
+    if task is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown task")
+    if task.project.source_id != src.id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"task {task.name!r} belongs to another income source",
+        )
+    return task.id
 
 
 @router.get("/blocks", response_model=list[FreelanceBlockOut])
@@ -394,6 +437,7 @@ def create_block(
         rate=body.rate if body.rate is not None else src.hourly_rate,
         currency=src.currency,
         fx_rate=None,
+        task_id=_task_id_or_422(session, body.task_id, src),
     )
     if src.currency != "EUR":
         block.fx_rate = (
@@ -429,6 +473,16 @@ def update_block(
     block.start_time = body.start_time
     block.end_time = body.end_time
     block.notes = (body.notes or "").strip() or None
+    if "task_id" in body.model_fields_set:
+        block.task_id = _task_id_or_422(session, body.task_id, src)
+    elif block.task_id is not None and source_changed:
+        # A form that knows nothing of tasks moved the block to another source: its task
+        # cannot follow it there, and dropping it in silence would take hours off the task.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"this block belongs to task {block.task.name!r} of its current source; "
+            "take it off the task (task_id: null) to bill it to another source",
+        )
     if body.rate is not None:
         block.rate = body.rate
     elif source_changed:
@@ -1037,6 +1091,8 @@ CSV_COLUMNS = [
     "amount_eur",
     "notes",
     "account",
+    "project",
+    "task",
 ]
 
 
@@ -1066,6 +1122,8 @@ def export_csv(session: Session = Depends(get_session)) -> Response:
                 "" if eur is None else f"{money(eur):.2f}",
                 (b.notes or "").replace("\n", " "),
                 account_names.get(b.source.chain[-1].account_id, "") if b.source.chain else "",
+                "" if b.task is None else b.task.project.name,
+                "" if b.task is None else b.task.name,
             ]
         )
     return Response(

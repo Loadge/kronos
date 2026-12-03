@@ -384,10 +384,10 @@ class TestBackup:
         bad["income_sources"][0]["default_from_account_id"] = 4242
         assert client.post("/api/restore", json=bad).status_code == 422
 
-    def test_the_round_trip_is_identical_and_says_version_6(self, client, w45):
+    def test_the_round_trip_is_identical_and_says_its_version(self, client, w45):
         _payout(client, w45, (w45["stripe"], 999), (w45["bank"], 894.76))
         first = client.get("/api/backup").json()
-        assert first["version"] == 6
+        assert first["version"] == 7
         assert client.post("/api/restore", json=first).status_code == 200
         second = client.get("/api/backup").json()
         assert _stable(second) == _stable(first)
