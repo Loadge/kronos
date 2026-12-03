@@ -58,11 +58,123 @@ it for the history of a decision, not by default). This file keeps only open and
 
 ## Open phases
 
-Suggested order (2026-11-04; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 and 63 archived (57 superseded by 58); 59 is the next
-large one, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
+Suggested order (2026-12-03; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
+37 to 58 and 63 archived (57 superseded by 58); 65 to 68 (tasks and parallel time) come first, in that order;
+59 is the next large one after them, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
+
+### Tasks and parallel time: Phases 65 to 68 (planned 2026-12-03)
+
+**Why.** A client now pays per task, and counts a task's time in its own way: the hours I work on it plus the hours
+its machine works on it (a model writing an answer), even while I am on another task. Two or three tasks run at
+once, so the hours of the tasks add up to more than my clock. Kronos only knows closed blocks of hours at a rate,
+and the tasks were kept by hand, one file per task. The client's rules also change every few weeks. Phase 64 tried
+this with blocks of money and shortcuts. It was built and cancelled on 2026-12-03: too many buttons, and concepts
+that needed explaining.
+
+**The idea.** Kronos records what happened and works out the rest.
+- **Facts.** Who was on a task and when (me, or its machine), and what happened to the task (submitted, accepted,
+  rejected). No rule of a client changes a fact.
+- **How time counts**, per project: whether machine time counts, the hours under which a task is unpaid and the
+  hours it aims for.
+- **How it pays**, per project: an amount on submit, an amount on acceptance, and a rate per hour with the hours
+  it applies to.
+
+The two rules carry the date they start on, like the daily target. When the client changes them, a new rule is
+added in Options and nothing is typed again; a task keeps the rule in force on the day it was submitted. Pay by
+the hour, a fixed part plus capped hours, and a fixed amount per task are the same card with other numbers.
+Kronos is mirrored publicly, so a client's rules and names are data typed in Options, never code, seeds or tests.
+
+**Decisions (Miguel, three mockup rounds of 2026-12-03).**
+- Three levels: source (who pays), project (the rules) and task. A source without projects works as it does today.
+- My freelance hours of a day are my clock: my own blocks, as today, which is also what the client's timer shows.
+  Task hours are a second figure, shown per task.
+- A block of mine can belong to a task and can be running (a start and no end). "I'm here" on a task leaves the
+  task I was on. The blocks of one day never overlap, and a block that crosses midnight becomes two.
+- Machine time is a span of its own on a task. Its start and its end can be on different days, and it is never
+  my hours.
+- A machine span ends at the time of the last file its turn wrote, when the turn's download gives it. Without
+  it, the span ends at the last time I saw it running. What comes after is not counted: a pause is not work.
+- Task hours are my blocks and its machine spans joined, with every overlap counted once.
+- Money follows the task's state and is never typed: the "on submit" amount on the day it is submitted, the "on
+  acceptance" amount on the day of the verdict. A task under the minimum pays nothing; submitting it warns and
+  goes ahead.
+- A block of mine that has been running for more than 2 hours is asked about when I come back ("Still here?"),
+  and every stop takes a time.
+- Spans are written by the agent that runs the task's session, through the CLI, and by me with buttons. Every
+  span can be corrected afterwards, by dragging its ends or typing its times.
+- I type the client timer's total for a day, and Kronos shows the gap with my clock.
+- One Employee / Freelance switch for the whole app, with the bench as the first page of the freelance side.
+- These phases land before Phase 59, which adapts when it comes back.
+
+### Phase 65 — Tasks and their time
+
+Data, API and CLI, with no new screen. From this phase on the task's session writes to Kronos instead of a file.
+
+**What.**
+- Projects under a source, each with its dated rule of how time counts. Tasks under a project. A block gains its
+  task and can be running. Machine spans, with how their end is known (a file, seen, typed).
+- One function gives a task's figures: my hours, machine hours, task hours, and what is left to the minimum and
+  to the target.
+- The API for all of it, and `kronos.py task`: start and stop my time, start a machine span, mark it "still
+  running", end it with a time and where the time comes from, submit, set the verdict, and print the task's log
+  as a table.
+- The backup goes up one version and the older ones still restore. The freelance CSV gains project and task.
+
+**Checks.** A Kronos without projects answers every figure as before, to the cent, and so do the databases of
+`tests/fixtures/eras` after the migration. Two tasks in parallel with spans counted by hand give the task hours
+and the clock of the hand count, with overlaps and a midnight in them.
+
+**Not in this phase.** The money of a task (Phase 67): until then a block bills at its source's rate, with or
+without a task.
+
+### Phase 66 — The bench
+
+The page where the tasks are driven and corrected. It sits at the top of the Freelance page until Phase 68.
+
+**What.**
+- One lane per open task and one for me: my time solid, machine time pale, a pause as a gap. A gauge per task,
+  with a notch at the minimum and a flag at the target.
+- Three buttons per task: "I'm here", the machine's start and end, and "Submit". The words of the machine's
+  button are settled in the phase's own mockup.
+- A chip says when I am on no task and every machine is running, which is when the client's timer has to stop.
+- Correcting: drag the end of a span (5 minutes a step), click a span to type its times or delete it, with the
+  ribbon's Undo. The keyboard does the same on the handle (the rules of Phase 36).
+- "Still here?" on a block of mine left running, and the three ends a machine span can take.
+- The client timer's total of the day, typed, and the gap with my clock.
+- The task's log, copied as a table.
+- The page follows the server's clock, and works on a phone.
+
+**Checks.** The geometry audit measures the bench at 1280 and 375 px. Pointer tests drag a span and the keyboard
+test does the same. A planted bad style turns the audit red.
+
+**Not in this phase.** Money (Phase 67) and the switch (Phase 68).
+
+### Phase 67 — What a task pays
+
+**What.**
+- The pay rule on the project's card in Options: "By the hour" shows a rate and nothing else; "Per task" shows
+  the amount on submit and on acceptance, and `+ Add hourly part` opens the rate with the hours it applies to.
+  The rule has a start date and keeps its history.
+- A block with a task bills nothing by itself: the task bills through its rule. Weeks, Year, the Dashboard and
+  the projection read it, and each task and project shows its money per hour of mine.
+
+**To decide in the phase.** How a payout meets tasks: today it is one per source and week, and a payout can
+cover tasks of several weeks. It waits for the first payout under the new rule. How the projection counts a
+task that awaits its verdict. Where a one-off extra (a bonus) is typed.
+
+**Checks.** The three shapes of rule against figures worked out by hand, and a Kronos without tasks to the cent.
+
+### Phase 68 — Two sides, one switch
+
+**What.** The Employee / Freelance pill leaves the page heads and becomes one switch in the header. Each side has
+its own tabs, the bench is the first page of the freelance side, and Days keeps both lives on its ribbon.
+A mockup comes first. `UI_GUIDE.md` (rule 3 of the page head) and `test_ui_pagehead.py` change in the same commit.
+
+**Outside this repo.** The skill that runs a task's session stops writing the file and calls the CLI. It also
+reads the end of a turn from the turn's download. That reading was consistent on four past turns and is not
+proven: it needs one turn whose start is known.
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
