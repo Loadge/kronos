@@ -334,7 +334,9 @@ def test_a_day_ribbon_label_that_wraps_is_reported(page, base_url, width, height
     page.wait_for_selector(".dr-tick b", timeout=5000)
     settled(page)
     assert page.locator(".dr-tick b").evaluate_all("l => l.filter(e => e.offsetParent).length") >= 4
-    page.locator(".dr-grip--end").scroll_into_view_if_needed()
+    # To the middle of the screen: at its bottom edge the phone's tab bar covers the grip, which
+    # is where a six-row month leaves it.
+    page.locator(".dr-grip--end").evaluate("e => e.scrollIntoView({ block: 'center' })")
     box = page.locator(".dr-grip--end").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
