@@ -474,11 +474,11 @@ class TestARunCutShort:
     def test_the_next_one_finishes_the_job(self):
         """The columns are gone but the revision still says 0013 (a run cut short after the last
         step): the next run finds nothing to give, nothing to drop, and ends at 0014."""
-        engine = _no_legs_db("head")
+        engine = _no_legs_db("0014")
         legs = _legs(engine)
         with engine.begin() as conn:
             conn.execute(text("UPDATE alembic_version SET version_num = '0013'"))
-        _upgrade(engine)
+        _upgrade(engine, "0014")
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0014"
         assert _legs(engine) == legs

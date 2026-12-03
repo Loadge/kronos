@@ -13,7 +13,15 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.database import get_session
-from app.models import DayType, FreelanceBlock, FreelancePayout, PayoutLeg, Plan, WorkEntry
+from app.models import (
+    DayType,
+    FreelanceBlock,
+    FreelancePayout,
+    FreelanceTask,
+    PayoutLeg,
+    Plan,
+    WorkEntry,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -21,8 +29,8 @@ router = APIRouter(tags=["admin"])
 @router.delete("/api/data", status_code=200)
 def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     """Delete every work-entry row (breaks cascade), every planner draft and every
-    freelance block and payout. Settings — the income sources and the tax years among them — are
-    preserved.
+    freelance block, task and payout. Settings — the income sources, their projects and the
+    projects' shortcuts, and the tax years among them — are preserved.
 
     The frontend requires the user to type a confirmation phrase before
     calling this endpoint.  The endpoint itself has no soft-delete or
@@ -31,6 +39,7 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     result = session.execute(delete(WorkEntry))
     plans = session.execute(delete(Plan))
     blocks = session.execute(delete(FreelanceBlock))
+    session.execute(delete(FreelanceTask))  # after the blocks that point at them
     session.execute(delete(PayoutLeg))  # the legs first: never rely on the database's cascade
     session.execute(delete(FreelancePayout))
     session.commit()

@@ -166,6 +166,7 @@ class TestPayoutsCsv:
             "account_4",
             "amount_4",
             "currency_4",
+            "arrived_on",
         ]
         # $300.00 / 1.1172 = 268.53; its week held 2.5 h x $95 = $237.50 = 212.59 EUR
         assert rows[1] == [
@@ -191,6 +192,7 @@ class TestPayoutsCsv:
             "300.00",
             "USD",
             *[""] * 9,  # one account, so one leg
+            "",  # no arrival day
         ]
         assert len(rows) == 2
 

@@ -1,3 +1,44 @@
+{#- The project form of Options, in place under its source or its project: one form, one at a time. -#}
+{% macro prj_form() %}
+<form class="prj-form" @submit.prevent="prjSave()" aria-label="Project">
+  <div class="row">
+    <input type="text" x-model="prjForm.name" placeholder="Project name" maxlength="100" aria-label="Project name" required>
+    <div class="seg-toggle" role="radiogroup" aria-label="Paid">
+      <button type="button" role="radio" :aria-checked="prjForm.pay_mode === 'hourly' ? 'true' : 'false'" :class="prjForm.pay_mode === 'hourly' ? 'on' : ''" @click="prjForm.pay_mode = 'hourly'">By the hour</button>
+      <button type="button" role="radio" :aria-checked="prjForm.pay_mode === 'blocks' ? 'true' : 'false'" :class="prjForm.pay_mode === 'blocks' ? 'on' : ''" @click="prjForm.pay_mode = 'blocks'">By blocks</button>
+    </div>
+  </div>
+  <template x-if="prjForm.pay_mode === 'hourly'">
+    <div class="row">
+      <label class="prj-lbl">rate
+        <input type="number" class="w-s" x-model="prjForm.hourly_rate" min="0.01" step="0.01" aria-label="Project hourly rate">
+        <span class="muted metric" x-text="prjRateMark()"></span>
+      </label>
+    </div>
+  </template>
+  <template x-if="prjForm.pay_mode === 'blocks'">
+    <div class="prj-cuts">
+      <span class="fl-lbl">Money shortcuts</span>
+      <template x-for="(c, i) in prjForm.shortcuts" :key="i">
+        <div class="row prj-cut-row">
+          <input type="text" class="w-m" x-model="c.label" placeholder="Name" maxlength="40" aria-label="Shortcut name">
+          <input type="number" class="w-s" x-model="c.amount" placeholder="Amount" min="0.01" step="0.01" aria-label="Shortcut amount">
+          <button type="button" class="prj-x" aria-label="Remove shortcut" title="Remove" @click="prjDropShortcut(i)">×</button>
+        </div>
+      </template>
+      <button type="button" class="secondary outline compact" :disabled="prjForm.shortcuts.length >= 8" @click="prjAddShortcut()">+ Add shortcut</button>
+    </div>
+  </template>
+  <div class="row prj-foot">
+    <label class="prj-lbl">paid from <input type="number" class="w-s" x-model="prjForm.min_hours" min="0.25" step="0.25" aria-label="Paid from hours"></label>
+    <label class="prj-lbl">target <input type="number" class="w-s" x-model="prjForm.target_hours" min="0.25" step="0.25" aria-label="Target hours"></label>
+    <span class="prj-foot-btns">
+      <button type="submit" class="btn-action btn-action--outline compact" :disabled="!prjFormValid()" x-text="prjForm.id ? 'Save' : 'Add'"></button>
+      <button type="button" class="secondary outline compact" @click="prjCancel()">Cancel</button>
+    </span>
+  </div>
+</form>
+{% endmacro %}
 <!-- ========================= SETTINGS ========================= -->
 <template x-if="tab==='settings'">
 <section aria-label="Settings" class="settings-layout" x-init="$nextTick(() => initSettingsSpy($el))">
@@ -374,6 +415,72 @@
               <button type="button" class="contrast outline compact" @click="srcDelete(s)">Delete</button>
             </template>
           </div>
+          </div>
+          <!-- the projects of this source, and under each one its tasks -->
+          <div class="prj-list" :data-source="s.id">
+            <template x-for="p in projectsOf(s.id)" :key="p.id">
+              <div class="prj-block" :class="p.archived ? 'is-archived' : ''" :data-project="p.id">
+                <template x-if="!(prjForm && prjForm.id === p.id)">
+                  <div class="prj-item">
+                    <strong class="prj-name" x-text="p.name"></strong>
+                    <template x-if="p.archived"><span class="src-tag">archived</span></template>
+                    <span class="grow">
+                      <span class="pj-mode" x-text="p.pay_mode === 'blocks' ? 'paid by blocks' : 'by the hour'"></span>
+                      <template x-if="p.pay_mode === 'hourly'"><span class="metric prj-rate" x-text="fmtMoney(p.hourly_rate, p.currency) + '/h'"></span></template>
+                      <template x-for="c in p.shortcuts" :key="c.label">
+                        <span class="fl-cut fl-cut--show"><span class="fl-cut-l" x-text="c.label"></span> <b class="metric" x-text="fmtMoney(c.amount, p.currency)"></b></span>
+                      </template>
+                      <template x-if="prjHours(p)"><span class="metric prj-hours" x-text="prjHours(p)"></span></template>
+                    </span>
+                    <span class="src-actions">
+                      <button type="button" class="secondary outline compact" :aria-label="'Edit ' + p.name" @click="prjEdit(p)">Edit</button>
+                      <template x-if="p.blocks > 0">
+                        <button type="button" class="secondary outline compact" :aria-label="(p.archived ? 'Unarchive ' : 'Archive ') + p.name" @click="prjArchive(p, !p.archived)" x-text="p.archived ? 'Unarchive' : 'Archive'"></button>
+                      </template>
+                      <template x-if="p.blocks === 0">
+                        <button type="button" class="contrast outline compact" :aria-label="'Delete ' + p.name" @click="prjDelete(p)">Delete</button>
+                      </template>
+                    </span>
+                  </div>
+                </template>
+                <template x-if="prjForm && prjForm.id === p.id">{{ prj_form() }}</template>
+                <div class="task-list">
+                  <template x-for="t in p.tasks" :key="t.id">
+                    <div class="task-item" :class="t.is_open ? '' : 'is-closed'" :data-task="t.id">
+                      <span class="task-name" x-text="t.name"></span>
+                      <template x-if="!t.is_open"><span class="src-tag task-tag" x-text="taskTag(t)"></span></template>
+                      <span class="src-actions">
+                        <template x-if="t.is_open">
+                          <button type="button" class="secondary outline compact" :aria-label="'Close ' + t.name" @click="taskClose(t, true)">Close</button>
+                        </template>
+                        <template x-if="!t.is_open">
+                          <button type="button" class="secondary outline compact" :aria-label="'Reopen ' + t.name" @click="taskClose(t, false)">Reopen</button>
+                        </template>
+                        <template x-if="t.blocks === 0">
+                          <button type="button" class="contrast outline compact" :aria-label="'Delete ' + t.name" @click="taskDelete(t)">Delete</button>
+                        </template>
+                      </span>
+                    </div>
+                  </template>
+                  <template x-if="taskForm && taskForm.project_id === p.id">
+                    <form class="task-form" @submit.prevent="taskSave()" aria-label="Task">
+                      <input type="text" x-model="taskForm.name" placeholder="Task name" maxlength="100" aria-label="Task name" required>
+                      <button type="submit" class="btn-action btn-action--outline compact" :disabled="!taskForm.name.trim()">Add</button>
+                      <button type="button" class="secondary outline compact" @click="taskCancel()">Cancel</button>
+                    </form>
+                  </template>
+                  <template x-if="!(taskForm && taskForm.project_id === p.id)">
+                    <button type="button" class="secondary outline compact task-add" :aria-label="'Add task to ' + p.name" @click="taskNew(p)">+ Add task</button>
+                  </template>
+                </div>
+              </div>
+            </template>
+            <template x-if="prjForm && !prjForm.id && prjForm.source_id === s.id">{{ prj_form() }}</template>
+            <template x-if="!(prjForm && !prjForm.id && prjForm.source_id === s.id)">
+              <div class="prj-item prj-item--add">
+                <button type="button" class="secondary outline compact" :aria-label="'Add project to ' + s.name" @click="prjNew(s)">+ Add project</button>
+              </div>
+            </template>
           </div>
         </div>
       </template>

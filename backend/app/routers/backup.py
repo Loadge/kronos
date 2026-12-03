@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 6):
+The backup format is intentionally simple (version 7):
 {
-  "version": 6,
+  "version": 7,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -20,11 +20,29 @@ The backup format is intentionally simple (version 6):
   ],
   "accounts": [ { "id": 1, "name": "Deutsche Bank", "currency": "EUR", "kind": "bank", ... } ],
   "income_sources": [ { "id": 1, "name": "ACME", "hourly_rate": 90.0, "currency": "USD", ... } ],
+  "freelance_projects": [ { "id": 1, "source_id": 1, "name": "Atlas", "pay_mode": "blocks",
+                           "shortcuts": [ { "label": "Small", "amount": 100.0 } ], ... } ],
+  "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "First pass", "closed_on": null, ... } ],
   "freelance_blocks": [ { "date": "2026-03-02", "source_id": 1, "minutes": 120, ... } ],
   "freelance_tax_years": [ { "year": 2026, "salary_annual": 55000.0, ... } ],
   "freelance_payouts": [ { "source_id": 1, "week_start": "2026-03-02", "amount": 900.0, ... } ]
 }
 
+Version 7 adds the projects of a source (``freelance_projects``, each with its shortcuts in
+order) and their tasks (``freelance_tasks``), both with the ids the blocks reference; a block gains
+``project_id``, ``task_id``, ``kind`` ('time' or 'money'), ``fixed_amount`` and ``label``, and a
+payout its ``arrived_on``. A time block has minutes and no fixed amount (its rate may be 0: the
+snapshot of a project paid by blocks); a money block has 0 minutes and a fixed amount. A restore
+refuses, with a 422 naming the block's date or the project's or task's name, a block that names an
+unknown project or task, a task that is not of the block's project, a project that is not of the
+block's source, a task of an unknown project, a project of an unknown source, a verdict on an open
+task, and a name used twice (by a source's projects or a project's tasks). A file of an older
+version restores every block as a time block with no project, and every payout without an
+arrival day.
+The projects and tasks follow what a restore does with the sources: a file with freelance data
+replaces the projects (and their shortcuts) with its own, or with none when it is older than 7; a
+file without leaves sources and projects alone, and the tasks go with the blocks, which are always
+wiped.
 Version 6 drops what the chains replaced: no account ``role``, no source ``default_account_id`` /
 ``default_from_account_id``, no payout ``sent_amount`` / ``sent_currency`` / ``from_account_id``.
 A file of an older version still restores and may hold them: the role is read and ignored, a
@@ -75,10 +93,13 @@ from app.models import (  # Break imported for explicit pre-delete
     Break,
     FreelanceBlock,
     FreelancePayout,
+    FreelanceProject,
+    FreelanceTask,
     FreelanceTaxYear,
     IncomeSource,
     PayoutLeg,
     Plan,
+    ProjectShortcut,
     SourceAccount,
     WorkEntry,
 )
@@ -163,6 +184,36 @@ def _check_legs(
             f"freelance payout for week {week}: its last leg is in "
             f"{account_info[last.account_id][0]} but the payout is in {p.currency}"
         )
+
+
+def _check_projects(payload: RestoreIn, known_sources: set[int]) -> None:
+    """422, naming the project or task, unless the file's projects and tasks hold together: ids
+    once, a known source for every project, a known project for every task, a name once per source
+    (projects) or project (tasks), and no verdict on an open task."""
+    project_ids: set[int] = set()
+    names: set[tuple[int, str]] = set()
+    for pr in payload.freelance_projects:
+        if pr.id in project_ids:
+            raise _refuse(f"two projects in the file have the id {pr.id}")
+        project_ids.add(pr.id)
+        if pr.source_id not in known_sources:
+            raise _refuse(f"project {pr.name!r} references unknown source {pr.source_id}")
+        if (pr.source_id, pr.name) in names:
+            raise _refuse(f"source {pr.source_id} has two projects named {pr.name!r}")
+        names.add((pr.source_id, pr.name))
+    task_ids: set[int] = set()
+    task_names: set[tuple[int, str]] = set()
+    for t in payload.freelance_tasks:
+        if t.id in task_ids:
+            raise _refuse(f"two tasks in the file have the id {t.id}")
+        task_ids.add(t.id)
+        if t.project_id not in project_ids:
+            raise _refuse(f"task {t.name!r} references unknown project {t.project_id}")
+        if (t.project_id, t.name) in task_names:
+            raise _refuse(f"project {t.project_id} has two tasks named {t.name!r}")
+        task_names.add((t.project_id, t.name))
+        if t.verdict is not None and t.closed_on is None:
+            raise _refuse(f"task {t.name!r} has a verdict but is still open")
 
 
 @router.get("/backup")
@@ -252,10 +303,41 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             "rate": b.rate,
             "currency": b.currency,
             "fx_rate": b.fx_rate,
+            "project_id": b.project_id,
+            "task_id": b.task_id,
+            "kind": b.kind,
+            "fixed_amount": b.fixed_amount,
+            "label": b.label,
         }
         for b in session.scalars(
             select(FreelanceBlock).order_by(FreelanceBlock.date, FreelanceBlock.id)
         )
+    ]
+    freelance_projects = [
+        {
+            "id": pr.id,
+            "source_id": pr.source_id,
+            "name": pr.name,
+            "pay_mode": pr.pay_mode,
+            "hourly_rate": pr.hourly_rate,
+            "min_hours": pr.min_hours,
+            "target_hours": pr.target_hours,
+            "archived": bool(pr.archived),
+            "position": pr.position,
+            "shortcuts": [{"label": sc.label, "amount": sc.amount} for sc in pr.shortcuts],
+        }
+        for pr in session.scalars(select(FreelanceProject).order_by(FreelanceProject.id))
+    ]
+    freelance_tasks = [
+        {
+            "id": t.id,
+            "project_id": t.project_id,
+            "name": t.name,
+            "closed_on": None if t.closed_on is None else t.closed_on.isoformat(),
+            "verdict": t.verdict,
+            "position": t.position,
+        }
+        for t in session.scalars(select(FreelanceTask).order_by(FreelanceTask.id))
     ]
     freelance_payouts = [
         {
@@ -268,6 +350,7 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             "account_id": p.account_id,
             "rate_source": p.rate_source,
             "rate_date": None if p.rate_date is None else p.rate_date.isoformat(),
+            "arrived_on": None if p.arrived_on is None else p.arrived_on.isoformat(),
             "legs": [
                 {"account_id": leg.account_id, "amount": leg.amount, "fixed": bool(leg.fixed)}
                 for leg in p.legs
@@ -298,6 +381,8 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         "plans": plans,
         "accounts": accounts,
         "income_sources": income_sources,
+        "freelance_projects": freelance_projects,
+        "freelance_tasks": freelance_tasks,
         "freelance_blocks": freelance_blocks,
         "freelance_tax_years": freelance_tax_years,
         "freelance_payouts": freelance_payouts,
@@ -336,6 +421,8 @@ def restore_backup(
     session.execute(delete(WorkEntry))
     session.execute(delete(Plan))
     session.execute(delete(FreelanceBlock))
+    # Tasks go with the blocks, whatever the file brings: they are what blocks were logged to.
+    session.execute(delete(FreelanceTask))
     # The legs go before their payouts, for the same reason as the breaks above.
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
@@ -347,8 +434,13 @@ def restore_backup(
         or payload.freelance_blocks
         or payload.freelance_tax_years
         or payload.freelance_payouts
+        or payload.freelance_projects
+        or payload.freelance_tasks
     )
     if has_freelance:
+        # A source's projects (and their shortcuts) go with the sources, as the file's own or none.
+        session.execute(delete(ProjectShortcut))
+        session.execute(delete(FreelanceProject))
         session.execute(delete(FreelanceTaxYear))
         session.execute(delete(SourceAccount))
         session.execute(delete(IncomeSource))
@@ -415,11 +507,27 @@ def restore_backup(
                     f"source {s.name!r} references unknown account {account_id}",
                 )
         source_chains[s.id] = list(s.chain)
+    _check_projects(payload, known_sources)
+    project_source = {pr.id: pr.source_id for pr in payload.freelance_projects}
+    task_project = {t.id: t.project_id for t in payload.freelance_tasks}
     for b in payload.freelance_blocks:
         if b.source_id not in known_sources:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"freelance block on {b.date.isoformat()} references unknown source {b.source_id}",
+            )
+        day = b.date.isoformat()
+        if b.project_id is not None and b.project_id not in project_source:
+            raise _refuse(f"freelance block on {day} references unknown project {b.project_id}")
+        if b.task_id is not None and b.task_id not in task_project:
+            raise _refuse(f"freelance block on {day} references unknown task {b.task_id}")
+        if b.task_id is not None and task_project[b.task_id] != b.project_id:
+            raise _refuse(
+                f"freelance block on {day}: task {b.task_id} is not of the block's project"
+            )
+        if b.project_id is not None and project_source[b.project_id] != b.source_id:
+            raise _refuse(
+                f"freelance block on {day}: project {b.project_id} is not of the block's source"
             )
     for p in payload.freelance_payouts:
         if p.source_id not in known_sources:
@@ -478,6 +586,37 @@ def restore_backup(
             )
         )
     session.flush()
+    for pr in payload.freelance_projects:
+        session.add(
+            FreelanceProject(
+                id=pr.id,
+                source_id=pr.source_id,
+                name=pr.name,
+                pay_mode=pr.pay_mode,
+                hourly_rate=pr.hourly_rate,
+                min_hours=pr.min_hours,
+                target_hours=pr.target_hours,
+                archived=pr.archived,
+                position=pr.position,
+                shortcuts=[
+                    ProjectShortcut(position=i, label=sc.label, amount=sc.amount)
+                    for i, sc in enumerate(pr.shortcuts)
+                ],
+            )
+        )
+    session.flush()
+    for t in payload.freelance_tasks:
+        session.add(
+            FreelanceTask(
+                id=t.id,
+                project_id=t.project_id,
+                name=t.name,
+                closed_on=t.closed_on,
+                verdict=t.verdict,
+                position=t.position,
+            )
+        )
+    session.flush()
     for b in payload.freelance_blocks:
         session.add(
             FreelanceBlock(
@@ -490,6 +629,11 @@ def restore_backup(
                 rate=b.rate,
                 currency=b.currency,
                 fx_rate=b.fx_rate,
+                project_id=b.project_id,
+                task_id=b.task_id,
+                kind=b.kind,
+                fixed_amount=b.fixed_amount,
+                label=b.label,
             )
         )
     restored: list[tuple[FreelancePayout, FreelancePayoutBackup]] = []
@@ -504,6 +648,7 @@ def restore_backup(
             account_id=p.account_id,
             rate_source=p.rate_source,
             rate_date=p.rate_date,
+            arrived_on=p.arrived_on,
         )
         payout.legs.extend(
             PayoutLeg(position=i, account_id=leg.account_id, amount=leg.amount, fixed=leg.fixed)

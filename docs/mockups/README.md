@@ -15,6 +15,20 @@ Docker image under `/static/mockups/`; moved here so the public mirror and PROD 
 | 37 — Freelance payouts | `payouts-p1.html`, `payouts-p2.html` (+ `_ux_base.css`) | Open |
 | 44 — Folding the weeks | `days-fold.html` | The bezel |
 | 47 — The year dial | `year-dial.html` | A working prototype, built as designed |
+| 64 and 65 — Projects and tasks | `projects.html` | A everywhere, except M5 (shortcuts always in view in Days) and M9 (open tasks on the Dashboard card): B |
+
+## Phases 64 and 65 — `projects.html`
+
+One file with five screens behind a working nav: Projects (new), Days, Weeks, Options and Dashboard. Unlike
+the older mockups it loads the app's own `backend/static/styles.css`, so it looks like Kronos as it is today
+and only carries the CSS of the new pieces: the hours gauge of a task (a notch where pay starts, a flag at
+the target), the money shortcuts and the day a payout arrived. Every name and figure is invented.
+
+The dashed panel docked at the bottom is not part of the app. It holds the nine choices (M1 to M9), two
+options each with the recommended one preselected, and switching one redraws the screen. "Copiar mis
+elecciones" copies the picks as text. The clicks work: a shortcut writes a money block, "+ Add time" moves
+the gauge, "Close task" asks for a verdict. The interview and the specification behind it are in
+`.agents/changes/backlog/ingresos-semanales/`.
 
 ## Phase 31 — `redesign-r{1,2,3}.html`
 

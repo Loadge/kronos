@@ -93,6 +93,7 @@
            month, what to set aside, the last eight weeks as a sparkline. The employee hero
            above is untouched by any of it. -->
       <template x-if="flCard()">
+        <div class="fl-dash-wrap" :class="openTasks().count ? 'has-open' : ''">
         <button type="button" class="fl-dash" :class="flPaidOn() ? 'fl-dash--pay' : ''" @click="go('freelance')" data-testid="freelance-card"
                 title="Open the Freelance tab">
           <span class="fl-dash-label"><span class="fl-bolt" aria-hidden="true">⚡</span> Freelance</span>
@@ -146,6 +147,21 @@
             </template>
           </span>
         </button>
+        <template x-if="openTasks().count">
+          <div class="fl-open" data-testid="fl-open-tasks">
+            <span class="fl-open-lbl">Open tasks</span>
+            <template x-for="t in openTasks().shown" :key="t.id">
+              <button type="button" class="task-chip" data-testid="task-chip" :class="t.under ? 'is-under' : ''" :aria-label="'Log to ' + t.project + ', ' + t.name + ', ' + t.say"
+                      :title="'Open in Days for ' + t.project" @click="openTaskInDays(t.id)">
+                <span class="task-chip-n metric" x-text="t.name"></span>
+                <template x-if="t.pct !== null"><span class="task-bar" aria-hidden="true"><i :style="'width:' + t.pct + '%'"></i></span></template>
+                <span class="task-chip-h metric" x-text="t.say"></span>
+              </button>
+            </template>
+            <template x-if="openTasks().more"><span class="fl-open-more metric" x-text="'+' + openTasks().more"></span></template>
+          </div>
+        </template>
+        </div>
       </template>
 
       <!-- This week, day by day: the old Week tab, as a strip of tiny bar charts.

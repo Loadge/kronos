@@ -85,8 +85,8 @@
         <td class="c-day">{{ r.day }}</td>
         <td class="c-dow">{{ r.weekday }}</td>
         <td class="c-type">{{ r.source }}</td>
-        <td class="n">{{ r.start }}</td>
-        <td class="n">{{ r.end }}</td>
+        {% if r.money %}<td class="n" colspan="2">{{ r.label }}</td>{% else %}<td class="n">{{ r.start }}</td>
+        <td class="n">{{ r.end }}</td>{% endif %}
         <td class="n">{{ r.hours }}</td>
         <td class="n">{{ r.rate }}</td>
         <td class="n">{{ r.amount }}</td>

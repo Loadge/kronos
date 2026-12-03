@@ -532,6 +532,15 @@ def _payout_picture(session: Session, start: date, end: date) -> tuple[float, li
     return money(cost), out
 
 
+def _last_year_rate(session: Session, year: int) -> float | None:
+    """The euros per hour realised over the whole year before `year`; None when it had no hours
+    or no money."""
+    before = sum_lines(money_lines(session, date(year - 1, 1, 1), date(year - 1, 12, 31)))
+    if before.minutes and before.gross_eur > 0:
+        return before.eur_per_hour
+    return None
+
+
 def year_summary(
     session: Session,
     year: int,
@@ -560,13 +569,16 @@ def year_summary(
     source_names = {s.id: s.name for s in session.scalars(select(IncomeSource))}
     fx_cost, accounts = _payout_picture(session, jan1, dec31)
 
-    # Weeks of the year with blocks but no payout, already over: the payouts still to enter.
+    # Weeks of the year with no payout, already over, whose blocks hold money (an estimate above
+    # zero, or none known: a block without a rate): the payouts still to enter. A week of hours
+    # that bill nothing awaits nothing.
     awaiting = {
         (ln.source_id, monday_of(ln.date))
         for ln in lines
         if ln.block_id is not None
         and not ln.paid
         and monday_of(ln.date) + timedelta(days=6) < today
+        and (ln.est_eur is None or ln.est_eur > 0)
     }
 
     # This week / this month, for the dashboard card (only when `today` is in the year).
@@ -580,13 +592,16 @@ def year_summary(
     params = inputs.params()
 
     # The projection: planned hours at the rate realised so far (the mix of sources in
-    # euros), or the default source's rate before anything was billed this year.
+    # euros); before anything was billed this year, the rate realised over the whole year
+    # before; and when that year has none either, the default source's rate.
     src = default_source(session)
     rate_eur: float | None = None
     rate_basis = "none"
     if total.minutes and total.gross_eur > 0:
         rate_eur = total.eur_per_hour
         rate_basis = "realised"
+    elif (last_year := _last_year_rate(session, year)) is not None:
+        rate_eur, rate_basis = last_year, "last_year"
     elif src is not None:
         if src.currency == "EUR":
             rate_eur, rate_basis = src.hourly_rate, "default_source"

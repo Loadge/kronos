@@ -612,7 +612,8 @@ class TestWeekLine:
         assert first.locator(".wk-est").get_attribute("title") == "€120.00"
         # two collapsed weeks sit one under the other
         gap = second.bounding_box()["y"] - first.bounding_box()["y"]
-        assert 0 < gap < 60, gap
+        # one line of the cell and, under it, the chip of the day it arrived
+        assert 0 < gap < 100, gap
 
     def test_confirming_a_payout_in_a_collapsed_week_saves_it_and_keeps_it_collapsed(
         self, page, base_url

@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_session
@@ -23,9 +23,12 @@ from app.models import (
     Account,
     FreelanceBlock,
     FreelancePayout,
+    FreelanceProject,
+    FreelanceTask,
     FreelanceTaxYear,
     IncomeSource,
     PayoutLeg,
+    ProjectShortcut,
 )
 from app.schemas import (
     AccountIn,
@@ -39,6 +42,12 @@ from app.schemas import (
     FreelancePayoutOut,
     FreelancePayoutPreview,
     FreelancePayoutPreviewIn,
+    FreelanceProjectIn,
+    FreelanceProjectOut,
+    FreelanceProjectUpdate,
+    FreelanceTaskIn,
+    FreelanceTaskOut,
+    FreelanceTaskUpdate,
     FreelanceTaxYearIn,
     FreelanceTaxYearOut,
     IncomeSourceIn,
@@ -47,6 +56,7 @@ from app.schemas import (
     OrderIn,
     PayoutLegOut,
     PayoutLegPreview,
+    ShortcutOut,
     week_end_of,
 )
 from app.services import chains, currencies, freelance, fx, tax
@@ -337,6 +347,12 @@ def block_out(b: FreelanceBlock, line: freelance.Line | None) -> FreelanceBlockO
         amount_eur=None if eur is None else money(eur),
         effective_eur=effective,
         payout_id=None if line is None else line.payout_id,
+        project_id=b.project_id,
+        project_name=None if b.project is None else b.project.name,
+        task_id=b.task_id,
+        task_name=None if b.task is None else b.task.name,
+        kind=b.kind,
+        label=b.label,
     )
 
 
@@ -358,14 +374,57 @@ def _source_or_422(session: Session, source_id: int) -> IncomeSource:
     return src
 
 
+def _owner_or_422(
+    session: Session, src: IncomeSource, project_id: int | None, task_id: int | None
+) -> tuple[FreelanceProject | None, FreelanceTask | None]:
+    """The project and task a block bills to. A task alone says its project; a project and a task
+    that do not belong together, or a project of another source, are a 422."""
+
+    def refuse(message: str) -> HTTPException:
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+
+    task = None
+    project = None
+    if task_id is not None:
+        task = session.get(FreelanceTask, task_id)
+        if task is None:
+            raise refuse("unknown task")
+        if project_id is not None and project_id != task.project_id:
+            raise refuse("that task is not in that project")
+        project = task.project
+    elif project_id is not None:
+        project = session.get(FreelanceProject, project_id)
+        if project is None:
+            raise refuse("unknown project")
+    if project is not None and project.source_id != src.id:
+        raise refuse("that project belongs to another income source")
+    return project, task
+
+
+def _new_rate(src: IncomeSource, project: FreelanceProject | None, given: float | None) -> float:
+    """The rate a time block is stored with: the one given, else its project's when it is paid by
+    the hour, else 0.0 when its project is paid by blocks, else the source's."""
+    if given is not None:
+        return given
+    if project is None:
+        return src.hourly_rate
+    return project.hourly_rate if project.pay_mode == "hourly" else 0.0
+
+
 @router.get("/blocks", response_model=list[FreelanceBlockOut])
 def list_blocks(
     from_: date | None = Query(None, alias="from"),
     to: date | None = None,
     year: int | None = None,
+    project_id: int | None = None,
+    task_id: int | None = None,
     session: Session = Depends(get_session),
 ) -> list[FreelanceBlockOut]:
     stmt = select(FreelanceBlock).order_by(FreelanceBlock.date, FreelanceBlock.id)
+    if project_id is not None:
+        stmt = stmt.where(FreelanceBlock.project_id == project_id)
+    if task_id is not None:
+        stmt = stmt.where(FreelanceBlock.task_id == task_id)
     if year is not None:
         stmt = stmt.where(
             FreelanceBlock.date >= date(year, 1, 1), FreelanceBlock.date <= date(year, 12, 31)
@@ -384,14 +443,21 @@ def create_block(
     body: FreelanceBlockIn, session: Session = Depends(get_session)
 ) -> FreelanceBlockOut:
     src = _source_or_422(session, body.source_id)
+    project, task = _owner_or_422(session, src, body.project_id, body.task_id)
+    money_block = body.kind == "money"
     block = FreelanceBlock(
         date=body.date,
         source_id=src.id,
-        minutes=body.minutes,
-        start_time=body.start_time,
-        end_time=body.end_time,
+        project_id=None if project is None else project.id,
+        task_id=None if task is None else task.id,
+        kind=body.kind,
+        minutes=0 if money_block else body.minutes,
+        start_time=None if money_block else body.start_time,
+        end_time=None if money_block else body.end_time,
         notes=(body.notes or "").strip() or None,
-        rate=body.rate if body.rate is not None else src.hourly_rate,
+        label=(body.label or "").strip() or None,
+        rate=0.0 if money_block else _new_rate(src, project, body.rate),
+        fixed_amount=body.amount if money_block else None,
         currency=src.currency,
         fx_rate=None,
     )
@@ -421,18 +487,40 @@ def update_block(
     if not block:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
     src = _source_or_422(session, body.source_id)
+    money_block = body._kind() == "money"
+    if money_block != (block.kind == "money"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "the kind of a block cannot change"
+        )
+    sent = body.model_fields_set
+    task_id = body.task_id if "task_id" in sent else block.task_id
+    project_id = body.project_id if "project_id" in sent else block.project_id
+    moved = "project_id" in sent and "task_id" not in sent and block.task is not None
+    if moved and project_id != block.task.project_id:
+        task_id = None  # another project (or none): the old task is not part of it
+    project, task = _owner_or_422(session, src, project_id, task_id)
     source_changed = src.id != block.source_id
+    project_changed = (None if project is None else project.id) != block.project_id
     date_changed = body.date != block.date
     block.date = body.date
     block.source_id = src.id
-    block.minutes = body.minutes
-    block.start_time = body.start_time
-    block.end_time = body.end_time
+    block.project_id = None if project is None else project.id
+    block.task_id = None if task is None else task.id
+    if money_block:
+        block.fixed_amount = body.amount
+    else:
+        block.minutes = body.minutes
+        block.start_time = body.start_time
+        block.end_time = body.end_time
     block.notes = (body.notes or "").strip() or None
-    if body.rate is not None:
+    if "label" in sent:
+        block.label = (body.label or "").strip() or None
+    if money_block:
+        pass  # a money block has no rate: it stays 0.0
+    elif body.rate is not None:
         block.rate = body.rate
-    elif source_changed:
-        block.rate = src.hourly_rate
+    elif source_changed or project_changed:
+        block.rate = _new_rate(src, project, None)
     if source_changed:
         block.currency = src.currency
     if block.currency != "EUR":
@@ -453,6 +541,307 @@ def delete_block(block_id: int, session: Session = Depends(get_session)) -> Resp
     if not block:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
     session.delete(block)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- projects and tasks ----------------------------------------------------
+
+
+def _totals(blocks: list[FreelanceBlock], lines: dict[int, freelance.Line], currency: str) -> dict:
+    """What `blocks` add up to, read off their money lines: the same rule as every other sum, so
+    a paid week counts its share of the payout and a block without a rate counts as missing."""
+    own = [lines[b.id] for b in blocks if b.id in lines]
+    total = freelance.sum_lines(own)
+    amount, _ = freelance.week_amount(blocks, currency)
+    ests = [ln.est_eur for ln in own]
+    effective = None if total.missing else money(total.gross_eur)
+    hours = total.minutes / 60.0
+    return dict(
+        blocks=len(blocks),
+        minutes=total.minutes,
+        hours=total.hours,
+        amount=amount,
+        amount_eur=None if any(e is None for e in ests) else money(sum(ests)),
+        effective_eur=effective,
+        eur_per_hour=None if effective is None or not total.minutes else money(effective / hours),
+    )
+
+
+def _task_out(
+    t: FreelanceTask, blocks: list[FreelanceBlock], lines: dict[int, freelance.Line], cur: str
+) -> FreelanceTaskOut:
+    return FreelanceTaskOut(
+        id=t.id,
+        project_id=t.project_id,
+        name=t.name,
+        closed_on=t.closed_on,
+        verdict=t.verdict,
+        is_open=t.is_open,
+        position=t.position,
+        **_totals(blocks, lines, cur),
+    )
+
+
+def _project_outs(session: Session, projects: list[FreelanceProject]) -> list[FreelanceProjectOut]:
+    """Projects with their tasks and totals, the blocks of all of them read once."""
+    pids = [p.id for p in projects]
+    tids = [t.id for p in projects for t in p.tasks]
+    blocks = list(
+        session.scalars(
+            select(FreelanceBlock)
+            .where(or_(FreelanceBlock.project_id.in_(pids), FreelanceBlock.task_id.in_(tids)))
+            .order_by(FreelanceBlock.date, FreelanceBlock.id)
+        )
+    )
+    lines = _lines_of_blocks(session, blocks)
+    out = []
+    for p in projects:
+        cur = p.source.currency
+        task_ids = {t.id for t in p.tasks}
+        mine = [b for b in blocks if b.project_id == p.id or b.task_id in task_ids]
+        out.append(
+            FreelanceProjectOut(
+                id=p.id,
+                source_id=p.source_id,
+                source_name=p.source.name,
+                currency=cur,
+                name=p.name,
+                pay_mode=p.pay_mode,
+                hourly_rate=p.hourly_rate,
+                min_hours=p.min_hours,
+                target_hours=p.target_hours,
+                archived=bool(p.archived),
+                position=p.position,
+                shortcuts=[ShortcutOut(label=s.label, amount=s.amount) for s in p.shortcuts],
+                tasks=[
+                    _task_out(t, [b for b in mine if b.task_id == t.id], lines, cur)
+                    for t in sorted(p.tasks, key=lambda t: (t.position, t.id))
+                ],
+                **_totals(mine, lines, cur),
+            )
+        )
+    return out
+
+
+def _refuse_duplicate_project(
+    session: Session, source_id: int, name: str, own_id: int | None = None
+) -> None:
+    wanted = name.casefold()
+    for other in session.scalars(
+        select(FreelanceProject).where(FreelanceProject.source_id == source_id)
+    ):
+        if other.id != own_id and other.name.casefold() == wanted:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "this source already has a project with that name"
+            )
+
+
+def _refuse_duplicate_task(
+    session: Session, project_id: int, name: str, own_id: int | None = None
+) -> None:
+    wanted = name.casefold()
+    for other in session.scalars(
+        select(FreelanceTask).where(FreelanceTask.project_id == project_id)
+    ):
+        if other.id != own_id and other.name.casefold() == wanted:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "this project already has a task with that name"
+            )
+
+
+def _project_or_404(session: Session, project_id: int) -> FreelanceProject:
+    project = session.get(FreelanceProject, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    return project
+
+
+def _task_or_404(session: Session, task_id: int) -> FreelanceTask:
+    task = session.get(FreelanceTask, task_id)
+    if task is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    return task
+
+
+def _project_blocks(session: Session, project: FreelanceProject) -> int:
+    """How many blocks bill to the project or to one of its tasks."""
+    task_ids = [t.id for t in project.tasks]
+    return session.scalar(
+        select(func.count())
+        .select_from(FreelanceBlock)
+        .where(or_(FreelanceBlock.project_id == project.id, FreelanceBlock.task_id.in_(task_ids)))
+    )
+
+
+def _set_shortcuts(session: Session, project: FreelanceProject, shortcuts) -> None:
+    """Replace the shortcuts: the old rows are deleted and flushed first (UNIQUE on
+    (project, position)), then the new ones inserted."""
+    project.shortcuts.clear()
+    session.flush()
+    project.shortcuts.extend(
+        ProjectShortcut(position=i, label=s.label, amount=s.amount) for i, s in enumerate(shortcuts)
+    )
+
+
+def _refuse(message: str) -> HTTPException:
+    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+
+
+@router.get("/projects", response_model=list[FreelanceProjectOut])
+def list_projects(
+    source_id: int | None = None, session: Session = Depends(get_session)
+) -> list[FreelanceProjectOut]:
+    """Every project, archived ones included (flagged), by its source's position, then its own."""
+    stmt = (
+        select(FreelanceProject)
+        .join(IncomeSource, IncomeSource.id == FreelanceProject.source_id)
+        .order_by(IncomeSource.position, FreelanceProject.position, FreelanceProject.id)
+    )
+    if source_id is not None:
+        stmt = stmt.where(FreelanceProject.source_id == source_id)
+    return _project_outs(session, list(session.scalars(stmt)))
+
+
+@router.post("/projects", response_model=FreelanceProjectOut, status_code=status.HTTP_201_CREATED)
+def create_project(
+    body: FreelanceProjectIn, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    src = _source_or_422(session, body.source_id)
+    _refuse_duplicate_project(session, src.id, body.name)
+    top = session.scalar(
+        select(func.max(FreelanceProject.position)).where(FreelanceProject.source_id == src.id)
+    )
+    project = FreelanceProject(
+        source_id=src.id,
+        name=body.name,
+        pay_mode=body.pay_mode,
+        hourly_rate=body.hourly_rate,
+        min_hours=body.min_hours,
+        target_hours=body.target_hours,
+        archived=False,
+        position=0 if top is None else top + 1,
+    )
+    session.add(project)
+    session.flush()
+    _set_shortcuts(session, project, body.shortcuts)
+    session.commit()
+    session.refresh(project)
+    return _project_outs(session, [project])[0]
+
+
+@router.put("/projects/{project_id}", response_model=FreelanceProjectOut)
+def update_project(
+    project_id: int, body: FreelanceProjectUpdate, session: Session = Depends(get_session)
+) -> FreelanceProjectOut:
+    """Change a project. A block keeps the rate it was saved with, whatever happens here."""
+    project = _project_or_404(session, project_id)
+    sent = body.model_fields_set
+    mode = body.pay_mode or project.pay_mode
+    rate = body.hourly_rate if body.hourly_rate is not None else project.hourly_rate
+    if mode == "blocks":
+        if body.hourly_rate is not None:
+            raise _refuse("a project paid by blocks has no hourly_rate")
+        rate = None
+    elif rate is None:
+        raise _refuse("a project paid by the hour needs an hourly_rate")
+    min_hours = body.min_hours if "min_hours" in sent else project.min_hours
+    target_hours = body.target_hours if "target_hours" in sent else project.target_hours
+    if min_hours is not None and target_hours is not None and min_hours > target_hours:
+        raise _refuse("min_hours cannot be above target_hours")
+    if body.name is not None:
+        _refuse_duplicate_project(session, project.source_id, body.name, own_id=project.id)
+        project.name = body.name
+    project.pay_mode, project.hourly_rate = mode, rate
+    project.min_hours, project.target_hours = min_hours, target_hours
+    if body.archived is not None:
+        project.archived = body.archived
+    if body.shortcuts is not None:
+        _set_shortcuts(session, project, body.shortcuts)
+    session.commit()
+    session.refresh(project)
+    return _project_outs(session, [project])[0]
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, session: Session = Depends(get_session)) -> Response:
+    """Delete a project nothing bills to, with its tasks and shortcuts. One with blocks (its tasks'
+    included) is a 409: archive it."""
+    project = _project_or_404(session, project_id)
+    if _project_blocks(session, project):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "this project has blocks billed to it; archive it instead of deleting it",
+        )
+    session.delete(project)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _task_out_now(session: Session, task: FreelanceTask) -> FreelanceTaskOut:
+    project = task.project
+    for out in _project_outs(session, [project])[0].tasks:
+        if out.id == task.id:
+            return out
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+
+
+@router.post(
+    "/projects/{project_id}/tasks",
+    response_model=FreelanceTaskOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_task(
+    project_id: int, body: FreelanceTaskIn, session: Session = Depends(get_session)
+) -> FreelanceTaskOut:
+    project = _project_or_404(session, project_id)
+    _refuse_duplicate_task(session, project.id, body.name)
+    top = session.scalar(
+        select(func.max(FreelanceTask.position)).where(FreelanceTask.project_id == project.id)
+    )
+    task = FreelanceTask(
+        project_id=project.id, name=body.name, position=0 if top is None else top + 1
+    )
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    return _task_out_now(session, task)
+
+
+@router.put("/tasks/{task_id}", response_model=FreelanceTaskOut)
+def update_task(
+    task_id: int, body: FreelanceTaskUpdate, session: Session = Depends(get_session)
+) -> FreelanceTaskOut:
+    """Rename, close or reopen a task. A date in `closed_on` closes it; null reopens it and clears
+    its verdict. A verdict on a task that is open afterwards is a 422."""
+    task = _task_or_404(session, task_id)
+    sent = body.model_fields_set
+    closed_on = body.closed_on if "closed_on" in sent else task.closed_on
+    verdict = body.verdict if "verdict" in sent else task.verdict
+    if "closed_on" in sent and closed_on is None and "verdict" not in sent:
+        verdict = None  # reopened: the old verdict goes with it
+    if verdict is not None and closed_on is None:
+        raise _refuse("a task that is open has no verdict: close it first")
+    if body.name is not None:
+        _refuse_duplicate_task(session, task.project_id, body.name, own_id=task.id)
+        task.name = body.name
+    task.closed_on, task.verdict = closed_on, verdict
+    session.commit()
+    session.refresh(task)
+    return _task_out_now(session, task)
+
+
+@router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_task(task_id: int, session: Session = Depends(get_session)) -> Response:
+    task = _task_or_404(session, task_id)
+    has_blocks = session.scalar(
+        select(func.count()).select_from(FreelanceBlock).where(FreelanceBlock.task_id == task.id)
+    )
+    if has_blocks:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "this task has blocks billed to it; they would lose it"
+        )
+    session.delete(task)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -498,6 +887,7 @@ def _payout_fields(p: FreelancePayout, blocks: list[FreelanceBlock]) -> dict:
         account_name=None if p.account is None else p.account.name,
         rate_source=p.rate_source,
         rate_date=p.rate_date,
+        arrived_on=p.arrived_on,
         billed_amount=billed.amount,
         billed_currency=billed.currency,
         billed_eur=billed.eur,
@@ -561,6 +951,11 @@ def list_payouts(
     return _payout_outs(session, list(session.scalars(stmt)))
 
 
+def _arrived_on(payout: FreelancePayout, body: FreelancePayoutIn) -> date | None:
+    """The day the money arrived: the body's when it says (null clears it), else the stored one."""
+    return body.arrived_on if "arrived_on" in body.model_fields_set else payout.arrived_on
+
+
 def _settle_payout(
     session: Session,
     payout: FreelancePayout,
@@ -573,17 +968,20 @@ def _settle_payout(
     and `amount`) and the body.
 
     The currency is the account's. In a currency other than EUR the euro value comes from, in
-    order: `eur_amount` (typed by hand), the ECB's or CoinGecko's rate of `paid_on` (default: the
-    week's Sunday). A stored rate is kept on an update that changes nothing it depends on; with no
-    rate available the payout is saved with `fx_rate` None and counts as missing.
+    order: `eur_amount` (typed by hand), the ECB's or CoinGecko's rate of the day the money arrived
+    (`arrived_on`, else `paid_on`, else the week's Sunday). A stored rate is kept on an update that
+    changes nothing it depends on; with no rate available the payout is saved with `fx_rate` None
+    and counts as missing.
     """
     new = payout.id is None
     old_account, old_currency = payout.account_id, payout.currency
     currency = account.currency
-    paid_on = body.paid_on or week_end_of(body.week_start)
+    arrived_on = _arrived_on(payout, body)
+    paid_on = arrived_on or body.paid_on or week_end_of(body.week_start)
     unchanged = (
         not new
         and body.paid_on is None
+        and arrived_on == payout.arrived_on
         and body.week_start == payout.week_start
         and payout.source_id == src.id
         and account.id == old_account
@@ -591,6 +989,7 @@ def _settle_payout(
     )
     payout.account_id = account.id
     payout.currency = currency
+    payout.arrived_on = arrived_on
     if currency == "EUR":
         payout.fx_rate = None
         payout.rate_source = None
@@ -627,7 +1026,13 @@ def _settle_chain(
     then the payout is left as it was (it has no figures to take). A save is never lenient.
     """
     legs = chains.settle_legs(
-        session, payout, src, body.legs, body.paid_on, week_start=body.week_start, lenient=lenient
+        session,
+        payout,
+        src,
+        body.legs,
+        _arrived_on(payout, body) or body.paid_on,
+        week_start=body.week_start,
+        lenient=lenient,
     )
     if any(leg.amount is None for leg in legs):
         return legs
@@ -712,6 +1117,7 @@ PAYOUT_CSV_COLUMNS = [
     "billed_eur",
     "fx_cost_eur",
     *(f"{name}_{n}" for n in range(1, 5) for name in ("account", "amount", "currency")),
+    "arrived_on",  # after the legs, so a reader of the older columns still works
 ]
 
 
@@ -750,6 +1156,7 @@ def payouts_csv(session: Session = Depends(get_session)) -> Response:
                 "" if o.billed_eur is None else f"{o.billed_eur:.2f}",
                 "" if o.fx_cost_eur is None else f"{o.fx_cost_eur:.2f}",
                 *_leg_cells(o.legs),
+                "" if o.arrived_on is None else o.arrived_on.isoformat(),
             ]
         )
     return Response(
@@ -807,7 +1214,8 @@ def _preview(session: Session, body: FreelancePayoutPreviewIn) -> FreelancePayou
             amount=0.0,
             currency=last.currency,
             note=note,
-            rate_date=body.paid_on or end,
+            rate_date=_arrived_on(payout, body) or body.paid_on or end,
+            arrived_on=_arrived_on(payout, body),
         )
         first = legs[0]
         shown.legs = [
@@ -1037,6 +1445,12 @@ CSV_COLUMNS = [
     "amount_eur",
     "notes",
     "account",
+    # Added at the end, so a reader of the columns above still works. A money block's row has
+    # 0.00 hours, no times and rate 0.0: its money is in amount / amount_eur.
+    "project",
+    "task",
+    "kind",
+    "label",
 ]
 
 
@@ -1066,6 +1480,10 @@ def export_csv(session: Session = Depends(get_session)) -> Response:
                 "" if eur is None else f"{money(eur):.2f}",
                 (b.notes or "").replace("\n", " "),
                 account_names.get(b.source.chain[-1].account_id, "") if b.source.chain else "",
+                b.project.name if b.project else "",
+                b.task.name if b.task else "",
+                b.kind,
+                (b.label or "").replace("\n", " "),
             ]
         )
     return Response(

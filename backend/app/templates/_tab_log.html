@@ -404,12 +404,14 @@
           <template x-for="b in flDayBlocks()" :key="b.id">
             <li class="fl-block" :data-id="b.id" :class="flForm.id === b.id ? 'is-editing' : ''" :style="'--src:' + sourceColor(b.source_id)">
               <span class="fl-dot" aria-hidden="true"></span>
-              <span class="fl-src" x-text="b.source_name"></span>
+              <span class="fl-src"><span x-text="b.source_name"></span><template x-if="blockFor(b)"><span class="fl-for muted" x-text="' ' + blockFor(b)"></span></template></span>
               <span class="fl-dur metric">
-                <b x-text="fmtHours(b.hours)"></b>
+                <template x-if="b.kind === 'money'"><span class="fl-coin-kind" aria-hidden="true"></span></template>
+                <template x-if="b.kind === 'money'"><b class="fl-label" x-text="b.label || 'Money'"></b></template>
+                <template x-if="b.kind !== 'money'"><b x-text="fmtHours(b.hours)"></b></template>
                 <template x-if="b.start_time"><span class="muted" x-text="blockDuration(b)"></span></template>
               </span>
-              <span class="fl-amt metric" :class="b.amount_eur === null ? 'deficit' : (b.payout_id != null ? 'fl-est' : '')" :title="b.payout_id != null ? 'estimate; the week\'s payout counts' : null" x-text="blockAmountLabel(b)"></span>
+              <span class="fl-amt metric" :class="[b.amount_eur === null ? 'deficit' : (b.payout_id != null ? 'fl-est' : ''), blockAmountLabel(b) === 'no money' ? 'fl-none' : '']" :title="b.payout_id != null ? 'estimate; the week\'s payout counts' : null" x-text="blockAmountLabel(b)"></span>
               <span class="fl-note muted" x-text="b.notes || ''"></span>
               <span class="fl-actions">
                 <button type="button" class="fl-icon" @click="flEdit(b)" :aria-label="'Edit block ' + b.source_name" title="Edit">✎</button>
@@ -422,6 +424,7 @@
         <!-- the editor: add a block, or change the one picked above -->
         <form class="fl-editor" @submit.prevent="flSave()" aria-label="Freelance block">
           <div class="fl-editor-row">
+            <template x-if="!hasProjects()">
             <label class="fl-field fl-field--src">
               <span class="fl-lbl">Source</span>
               <select x-model.number="flForm.source_id" aria-label="Income source">
@@ -433,7 +436,36 @@
                 </template>
               </select>
             </label>
+            </template>
+            <template x-if="hasProjects()">
+            <label class="fl-field fl-field--src">
+              <span class="fl-lbl">For</span>
+              <select aria-label="Source, project and task" @change="flPickSet($event.target.value)">
+                <template x-for="g in flGroups()" :key="g.id">
+                  <optgroup :label="g.label">
+                    <template x-for="o in g.options" :key="o.key">
+                      <option :value="o.key" :selected="o.key === flPickKey()" x-text="o.label"></option>
+                    </template>
+                  </optgroup>
+                </template>
+              </select>
+            </label>
+            </template>
 
+            <template x-if="flForm.kind === 'money'">
+              <div class="fl-field fl-field--dur">
+                <span class="fl-lbl">Amount</span>
+                <input type="number" x-model.number="flForm.amount" min="0.01" step="0.01" class="fl-num" aria-label="Amount">
+              </div>
+            </template>
+            <template x-if="flForm.kind === 'money'">
+              <label class="fl-field fl-field--note">
+                <span class="fl-lbl">Label</span>
+                <input type="text" x-model="flForm.label" maxlength="40" placeholder="what it pays" aria-label="Money label">
+              </label>
+            </template>
+
+            <template x-if="flForm.kind !== 'money'">
             <div class="fl-field fl-field--dur">
               <span class="fl-lbl">
                 <button type="button" class="fl-by" :class="flForm.by === 'hours' ? 'on' : ''" @click="flForm.by = 'hours'">Hours</button>
@@ -456,6 +488,7 @@
                 </div>
               </template>
             </div>
+            </template>
 
             <label class="fl-field fl-field--note">
               <span class="fl-lbl">Note</span>
@@ -463,13 +496,36 @@
             </label>
           </div>
 
+          <!-- Money: one press of a shortcut writes a money block on this day for what the picker points at.
+               "Other amount" is there for every pick. Only once the page has a project. -->
+          <template x-if="hasProjects() && !flForm.id">
+            <div class="fl-money-row" data-testid="fl-money">
+              <span class="fl-lbl">Money</span>
+              <template x-for="c in flShortcuts()" :key="c.key">
+                <button type="button" class="fl-cut" :disabled="flCutBusy" :title="'Add ' + fmtMoney(c.amount, c.currency) + ' to this day'"
+                        @click="flShortcut(c, $event)"><span class="fl-cut-l" x-text="c.label"></span> <b class="metric" x-text="fmtMoney(c.amount, c.currency)"></b></button>
+              </template>
+              <button type="button" class="fl-cut fl-cut--plain" :aria-expanded="flMoneyOpen ? 'true' : 'false'" title="Add any amount to this day" @click="flMoneyToggle()">Other amount</button>
+              <template x-if="flMoneyOpen">
+                <div class="fl-money-in" @keydown.escape="flMoneyOpen = false">
+                  <span class="metric muted" x-text="curMark(flMoneyCurrency())"></span>
+                  <input type="number" x-model="flMoney.amount" min="0.01" step="0.01" class="fl-num" placeholder="Amount" aria-label="Money amount" @keydown.enter.prevent="flMoneyOther($event)">
+                  <input type="text" x-model="flMoney.label" maxlength="40" placeholder="Label" aria-label="Money amount label" @keydown.enter.prevent="flMoneyOther($event)">
+                  <button type="button" class="btn-action btn-action--outline compact" :disabled="flCutBusy || !flMoneyValid()" @click="flMoneyOther($event)">Add</button>
+                </div>
+              </template>
+            </div>
+          </template>
+
           <!-- editing an existing block: its own rate and, for USD, the exchange rate of its day -->
           <template x-if="flForm.id">
             <div class="fl-editor-row fl-editor-row--adv">
+              <template x-if="flForm.kind !== 'money' && flForm.rate && flOwnerSame()">
               <label class="fl-field">
                 <span class="fl-lbl">Rate <span class="muted" x-text="'(' + (blocks.find(b => b.id === flForm.id)?.currency || '') + '/h, as saved)'"></span></span>
                 <input type="number" x-model.number="flForm.rate" min="0.01" step="0.01" class="fl-num" aria-label="Rate">
               </label>
+              </template>
               <template x-if="(blocks.find(b => b.id === flForm.id)?.currency) === 'USD'">
                 <label class="fl-field">
                   <span class="fl-lbl">$ per € that day <span class="muted">(ECB, or yours)</span></span>
@@ -484,6 +540,9 @@
               ≈ <b x-text="flFormPreview() ? fmtMoney(flFormPreview().amount, flFormPreview().currency) : ''"></b>
               <span class="muted" x-text="flFormPreview() ? 'at ' + fmtMoney(flFormPreview().rate, flFormPreview().currency) + '/h' : ''"></span>
             </span>
+            <template x-if="flPreviewAlt()">
+              <span class="fl-preview metric"><span x-text="flPreviewAlt().pre"></span><b x-text="flPreviewAlt().bold"></b> <span class="muted" x-text="flPreviewAlt().rest"></span></span>
+            </template>
             <span class="fl-editor-btns">
               <template x-if="flForm.id">
                 <button type="button" class="secondary outline compact" @click="flCancelEdit()">Cancel</button>

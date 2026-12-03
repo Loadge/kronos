@@ -400,13 +400,11 @@ class TestSummary:
         assert p["projected_gross_eur"] == 14316.93
         assert p["projected_hours"] == 178.96
         assert p["figures"]["gross"] == 14316.93
-        # nothing planned: the default source's rate stands in before any block
+        # nothing billed yet in 2027: the rate realised over 2026 stands in (with an
+        # empty year before it, the default source's rate: tests/unit/test_money_blocks.py)
         client.put("/api/config", json={"freelance_hours_per_week": 0})
         s = client.get("/api/freelance/summary?year=2027&today=2027-01-01").json()
-        assert (
-            s["projection"]["rate_basis"] == "default_source"
-            and s["projection"]["rate_eur"] == 80.0
-        )
+        assert s["projection"]["rate_basis"] == "last_year" and s["projection"]["rate_eur"] == 80.0
         assert s["projection"]["planned_hours"] == 0
 
     def test_empty_year(self, client):
@@ -547,11 +545,12 @@ class TestExport:
         assert (
             lines[0]
             == "date,source,hours,start_time,end_time,rate,currency,fx_rate,amount,amount_eur,notes"
-            ",account"
+            ",account,project,task,kind,label"
         )
         # 2h x 95 = 190 USD / 1.1172 = 170.07
         assert (
-            lines[1] == "2026-03-06,Northwind,2.00,18:00,20:00,95.0,USD,1.1172,190.00,170.07,a b,"
+            lines[1]
+            == "2026-03-06,Northwind,2.00,18:00,20:00,95.0,USD,1.1172,190.00,170.07,a b,,,,time,"
         )
 
 
