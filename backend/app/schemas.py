@@ -1077,6 +1077,28 @@ class TaskLogRow(BaseModel):
     running: bool
 
 
+class SpanOut(BaseModel):
+    """One span of time as an agent reads it back: a block of mine (``id`` 'b12') or a machine
+    span ('m7'), with the task it belongs to, if any. ``start`` and ``end`` are null for a block
+    entered as hours; ``end`` is null while a machine runs."""
+
+    id: str
+    kind: Literal["me", "machine"]
+    date: date_  # the day it starts on
+    start: datetime_ | None
+    end: datetime_ | None
+    minutes: int
+    running: bool
+    source_id: int
+    source_name: str
+    project_name: str | None
+    task_id: int | None
+    task_name: str | None
+    label: str | None  # a machine span's label
+    end_source: EndSource | None
+    notes: str | None  # a block's note
+
+
 class ProjectRuleBackup(ProjectRuleIn):
     pass
 

@@ -1,0 +1,886 @@
+"""E2E: the commands of bin/kronos.py that rebuild freelance time of the past, on a real server.
+
+The CLI is a subprocess, as an agent runs it. Every moment is on fixed days of the week of
+Monday 2026-11-23, long past, so the figures do not depend on when the suite runs.
+"""
+
+from __future__ import annotations
+
+import datetime
+import importlib.util
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+pytestmark = pytest.mark.e2e
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CLI = [sys.executable, "bin/kronos.py"]
+TIMEOUT = 120
+SOURCE = "CLI Spans Co"
+OTHER = "CLI Spans Other"
+MON, TUE, WED, THU, FRI, SAT, SUN = (f"2026-11-{d}" for d in range(23, 30))
+YESTERDAY = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+
+
+def _wipe(base_url: str) -> None:
+    """Tasks, spans and blocks go with the data; the projects and sources are settings, so they
+    are deleted by name to leave the shared server as it was found."""
+    with httpx.Client(base_url=base_url) as c:
+        c.delete("/api/data")
+        c.delete("/api/freelance/client-timer")
+        for project in c.get("/api/freelance/projects").json():
+            if project["source_name"] in (SOURCE, OTHER):
+                c.delete(f"/api/freelance/projects/{project['id']}")
+        for source in c.get("/api/freelance/sources").json():
+            if source["name"] in (SOURCE, OTHER):
+                c.delete(f"/api/freelance/sources/{source['id']}")
+
+
+@pytest.fixture(autouse=True)
+def _clean(base_url):
+    _wipe(base_url)
+    r = httpx.post(
+        f"{base_url}/api/freelance/sources",
+        json={"name": SOURCE, "hourly_rate": 50, "currency": "EUR"},
+    )
+    assert r.status_code == 201, r.text
+    yield
+    _wipe(base_url)
+
+
+@pytest.fixture
+def run(base_url, tmp_path):
+    backups = tmp_path / "backups"
+
+    def _run(*argv: str, check: bool = True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KRONOS_")}
+        env.update(
+            {
+                "KRONOS_LOCAL_URL": base_url,
+                "KRONOS_INT_URL": base_url,
+                "KRONOS_PROD_URL": base_url,
+                "KRONOS_BACKUP_DIR": str(backups),
+                "PYTHONIOENCODING": "utf-8",
+            }
+        )
+        result = subprocess.run(
+            [*CLI, *argv],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=TIMEOUT,
+        )
+        if check:
+            assert result.returncode == 0, (
+                f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+            )
+        return result
+
+    _run.backups = backups  # type: ignore[attr-defined]
+    return _run
+
+
+@pytest.fixture
+def desk(run):
+    """A project that counts the machine (minimum 1 h, target 3 h) with two tasks."""
+    run(
+        "project",
+        "new",
+        "CLI Reviews",
+        "--source",
+        SOURCE,
+        "--machine",
+        "--min-hours",
+        "1",
+        "--target-hours",
+        "3",
+        "--from",
+        "2024-01-01",
+    )
+    run("task", "new", "cli task A", "--project", "CLI Reviews")
+    run("task", "new", "cli task B", "--project", "CLI Reviews")
+
+
+def _task(run, name: str) -> dict:
+    return json.loads(run("--json", "task", "show", name).stdout)["task"]
+
+
+def _week(run, day: str = THU) -> dict:
+    return json.loads(run("--json", "task", "week", day).stdout)
+
+
+def _add(run, *argv: str) -> list[str]:
+    """``task span add`` with --json: the ids it made (b12 for a block, m7 for a machine)."""
+    out = json.loads(run("--json", "task", "span", "add", *argv).stdout)
+    if "span" in out:
+        return [f"m{out['span']['id']}"]
+    return [f"b{b['id']}" for b in out["blocks"]]
+
+
+def _spans(base_url: str, first: str = MON, last: str = SUN) -> list[dict]:
+    r = httpx.get(f"{base_url}/api/freelance/spans", params={"from": first, "to": last})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _documents(text: str) -> list[dict]:
+    """Every JSON document of a stream, one after the other."""
+    decoder, docs, at = json.JSONDecoder(), [], 0
+    while at < len(text):
+        doc, at = decoder.raw_decode(text, at)
+        docs.append(doc)
+        while at < len(text) and text[at].isspace():
+            at += 1
+    return docs
+
+
+def _source_id(base_url: str, name: str = SOURCE) -> int:
+    sources = httpx.get(f"{base_url}/api/freelance/sources").json()
+    return next(s["id"] for s in sources if s["name"] == name)
+
+
+def _timed(base_url: str, day: str, start: str, end: str, **extra) -> int:
+    """A block made through the API, with no task unless ``task_id`` is given."""
+    r = httpx.post(
+        f"{base_url}/api/freelance/blocks",
+        json={
+            "date": day,
+            "source_id": _source_id(base_url),
+            "start_time": start,
+            "end_time": end,
+            **extra,
+        },
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+class TestAWeekRebuiltFromNothing:
+    def test_the_week_adds_up_to_a_hand_count(self, run, desk, base_url):
+        """Hand count, in minutes.
+
+        task A, mine: Mon 10:00-11:00 = 60; Mon 23:10 to Tue 00:40 is two blocks, 23:10-23:59 = 49
+        and 00:00-00:40 = 40 (the midnight minute is lost): 149 in all.
+        task A, machine: Mon 10:30-12:00 = 90, which overlaps 30 of my 60; Tue 20:00 to Wed 01:00
+        = 300: 390 in all. The task is 149 + 390 - 30 = 509.
+        task B, mine: Wed 09:00-09:30 = 30 and 2 h with no times on Thu = 120: 150. Machine: Thu
+        15:00-16:00 = 60. Nothing overlaps: 210.
+        My clock of the source: 149 + 150 = 299.
+        """
+        run("task", "span", "add", "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        run(
+            "task", "span", "add", "cli task A",
+            "--from", f"{MON}T23:10", "--to", f"{TUE}T00:40", "--note", "late",
+        )  # fmt: skip
+        run(
+            "task", "span", "add", "cli task A", "--machine",
+            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00", "--end-source", "file",
+        )  # fmt: skip
+        run(
+            "task", "span", "add", "cli task A", "--machine", "--label", "1A",
+            "--from", f"{TUE}T20:00", "--to", f"{WED}T01:00", "--end-source", "file",
+        )  # fmt: skip
+        run("task", "span", "add", "cli task B", "--from", f"{WED}T09:00", "--to", f"{WED}T09:30")
+        run("task", "span", "add", "cli task B", "--hours", "2", "--on", THU)
+        run(
+            "task", "span", "add", "cli task B", "--machine",
+            "--from", f"{THU}T15:00", "--to", f"{THU}T16:00",
+        )  # fmt: skip
+        run("task", "submit", "cli task A", "--on", FRI)
+        run("task", "verdict", "cli task A", "accepted", "--on", SAT)
+        run("task", "submit", "cli task B", "--on", FRI)
+        run("task", "verdict", "cli task B", "rejected", "--on", SUN)
+
+        week = _week(run)
+        assert (week["from"], week["to"]) == (MON, SUN)
+        assert len(week["spans"]) == 8  # 3 + 2 blocks, 3 machine spans
+        assert week["totals"] == {
+            "clock": {SOURCE: 299},
+            "tasks": {
+                "CLI Reviews / cli task A": {"mine": 149, "machine": 390},
+                "CLI Reviews / cli task B": {"mine": 150, "machine": 60},
+            },
+        }
+        assert week["client_timer"] == []
+        starts = [s["start"] and s["start"][:16] for s in week["spans"]]
+        assert starts == [
+            f"{MON}T10:00",
+            f"{MON}T10:30",
+            f"{MON}T23:10",
+            f"{TUE}T00:00",
+            f"{TUE}T20:00",
+            f"{WED}T09:00",
+            None,  # the two hours with no times sort at the start of Thursday
+            f"{THU}T15:00",
+        ]
+        assert [s["kind"] for s in week["spans"]] == [
+            "me", "machine", "me", "me", "machine", "me", "me", "machine"
+        ]  # fmt: skip
+
+        a = _task(run, "cli task A")
+        assert (a["my_minutes"], a["machine_minutes"], a["task_minutes"]) == (149, 390, 509)
+        assert (a["state"], a["submitted_on"], a["verdict_on"]) == ("accepted", FRI, SAT)
+        b = _task(run, "cli task B")
+        assert (b["my_minutes"], b["machine_minutes"], b["task_minutes"]) == (150, 60, 210)
+        assert (b["state"], b["submitted_on"], b["verdict_on"]) == ("rejected", FRI, SUN)
+
+        shown = run("task", "show", "cli task A").stdout
+        assert "task 8:29 (mine 2:29, machine 6:30)" in shown
+
+    def test_the_text_of_the_week_has_a_clock_per_day_and_the_totals(self, run, desk):
+        run("task", "span", "add", "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        run("task", "span", "add", "cli task A", "--from", f"{TUE}T09:00", "--to", f"{TUE}T09:40")
+        run(
+            "task", "span", "add", "cli task A", "--machine",
+            "--from", f"{TUE}T20:00", "--to", f"{WED}T01:00", "--label", "1A",
+        )  # fmt: skip
+        out = run("task", "week", WED).stdout  # any day of the week gives the same week
+        assert out == run("task", "week", MON).stdout == run("task", "week", SUN).stdout
+        assert f"{MON}  my clock 1:00" in out
+        assert f"{TUE}  my clock 0:40" in out
+        assert "my clock   CLI Spans Co  1:40" in out
+        assert "task       CLI Reviews / cli task A  mine 1:40, machine 5:00" in out
+        assert "20:00-2026-11-25 01:00 (typed)  machine" in out
+        day = run("task", "day", TUE).stdout
+        assert f"{TUE}  my clock 0:40" in day and f"{MON}  my clock" not in day
+        assert "machine   5:00" in day
+
+    def test_an_empty_week_says_so(self, run, desk):
+        out = run("task", "week", MON).stdout
+        assert f"no spans from {MON} to {SUN}" in out
+        assert _week(run, MON)["totals"] == {"clock": {}, "tasks": {}}
+
+
+class TestAWeekRebuiltOverBlocksThatExist:
+    def test_an_overlap_is_refused_then_adopted_then_taken_off(self, run, desk, base_url):
+        first = _timed(base_url, MON, "10:00", "11:00")
+        second = _timed(base_url, MON, "14:00", "15:00")
+        _timed(base_url, TUE, "09:00", "10:00")
+
+        refused = run(
+            "task", "span", "add", "cli task A", "--from", f"{MON}T10:30", "--to", f"{MON}T11:30",
+            check=False,
+        )  # fmt: skip
+        assert refused.returncode == 1
+        assert refused.stderr.strip() == (
+            f"kronos: nothing was written: {MON} 10:30-11:30 overlaps b{first}"
+            " (10:00-11:00, no task)"
+        )
+        assert len(_spans(base_url)) == 3  # nothing was added
+
+        out = run("task", "adopt", f"b{first}", "cli task A").stdout
+        assert f"adopted   b{first} · {MON} · cli task A" in out
+        a = _task(run, "cli task A")
+        assert (a["my_minutes"], [b["id"] for b in a["blocks"]]) == (60, [first])
+        by_id = {s["id"]: s for s in _spans(base_url)}
+        assert by_id[f"b{first}"]["task_name"] == "cli task A"
+        assert by_id[f"b{second}"]["task_name"] is None
+        assert len(by_id) == 3
+
+        # The block that was adopted is now refused with the task in the sentence.
+        again = run(
+            "task", "span", "add", "cli task B", "--from", f"{MON}T10:30", "--to", f"{MON}T11:30",
+            check=False,
+        )  # fmt: skip
+        assert again.returncode == 1
+        assert f"overlaps b{first} (10:00-11:00, cli task A)" in again.stderr
+
+        off = run("task", "adopt", f"b{first}", "--off").stdout
+        assert f"adopted   b{first} · {MON} · no task" in off
+        assert _task(run, "cli task A")["blocks"] == []
+        assert {s["id"]: s["task_name"] for s in _spans(base_url)}[f"b{first}"] is None
+        # Taking it off changed nothing else about the block.
+        block = httpx.get(f"{base_url}/api/freelance/blocks/{first}").json()
+        assert (block["start_time"], block["end_time"], block["minutes"]) == ("10:00", "11:00", 60)
+
+    def test_adopting_what_is_not_a_block_or_with_no_task_is_refused(self, run, desk, base_url):
+        block = _timed(base_url, MON, "10:00", "11:00")
+        (machine,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T12:00", "--to", f"{MON}T13:00"
+        )
+        on_machine = run("task", "adopt", machine, "cli task B", check=False)
+        assert on_machine.returncode == 2 and "only a block of mine is adopted" in on_machine.stderr
+        neither = run("task", "adopt", f"b{block}", check=False)
+        both = run("task", "adopt", f"b{block}", "cli task B", "--off", check=False)
+        assert (neither.returncode, both.returncode) == (2, 2)
+        missing = run("task", "adopt", "b99999", "cli task B", check=False)
+        assert missing.returncode == 1
+        assert _spans(base_url)[0]["task_name"] is None
+
+    def test_a_block_cannot_go_to_a_task_of_another_source(self, run, desk, base_url):
+        other = httpx.post(
+            f"{base_url}/api/freelance/sources",
+            json={"name": OTHER, "hourly_rate": 30, "currency": "EUR"},
+        ).json()["id"]
+        run("project", "new", "Other Reviews", "--source", OTHER, "--from", "2024-01-01")
+        run("task", "new", "other task", "--project", "Other Reviews")
+        assert other
+        block = _timed(base_url, MON, "10:00", "11:00")
+        r = run("task", "adopt", f"b{block}", "other task", check=False)
+        assert r.returncode == 1
+        assert "task 'other task' belongs to another income source" in r.stderr
+        assert _spans(base_url)[0]["task_name"] is None
+
+
+class TestRepeatingAWriteDoesNotDouble:
+    def test_a_timed_span_twice_is_kept_and_a_machine_span_twice_is_refused(
+        self, run, desk, base_url
+    ):
+        timed = (
+            "task",
+            "span",
+            "add",
+            "cli task A",
+            "--from",
+            f"{MON}T10:00",
+            "--to",
+            f"{MON}T11:00",
+        )
+        machine = (
+            "task", "span", "add", "cli task A", "--machine",
+            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00", "--end-source", "file",
+        )  # fmt: skip
+        run(*timed)
+        run(*machine)
+        before = _spans(base_url)
+        assert len(before) == 2
+
+        again = run(*timed)
+        assert f"· cli task A · {MON} 10:00-11:00 · already there" in again.stdout
+        assert again.stdout.startswith("kept      b") and "added" not in again.stdout
+        twice = run(*machine, check=False)
+        assert twice.returncode == 1
+        assert twice.stderr.strip() == (
+            f"kronos: 'cli task A' already has a machine span that starts at {MON} 10:30"
+        )
+        assert _spans(base_url) == before
+        a = _task(run, "cli task A")
+        assert (a["my_minutes"], a["machine_minutes"], a["task_minutes"]) == (60, 90, 120)
+
+    def test_a_block_given_as_hours_is_added_twice_as_the_guide_says(self, run, desk, base_url):
+        hours = ("task", "span", "add", "cli task B", "--hours", "1.5", "--on", MON)
+        run(*hours)
+        run(*hours)
+        assert [s["minutes"] for s in _spans(base_url)] == [90, 90]
+
+    def test_a_cut_across_midnight_repeated_keeps_both_blocks(self, run, desk, base_url):
+        cut = (
+            "task",
+            "span",
+            "add",
+            "cli task A",
+            "--from",
+            f"{MON}T23:10",
+            "--to",
+            f"{TUE}T00:40",
+        )
+        run(*cut)
+        again = run(*cut).stdout
+        assert again.count("already there") == 2 and "added" not in again
+        assert [s["minutes"] for s in _spans(base_url)] == [49, 40]
+
+    def test_a_cut_whose_second_day_is_taken_writes_nothing_and_can_be_finished(
+        self, run, desk, base_url
+    ):
+        """The first block must not be stored when the second would be refused: a half-written
+        span could not be completed by running the command again."""
+        in_the_way = _timed(base_url, TUE, "00:30", "01:00")
+        cut = (
+            "task", "span", "add", "cli task A",
+            "--from", f"{MON}T23:10", "--to", f"{TUE}T00:40",
+        )  # fmt: skip
+        refused = run(*cut, check=False)
+        assert refused.returncode == 1
+        assert refused.stderr.strip() == (
+            f"kronos: nothing was written: {TUE} 00:00-00:40 overlaps b{in_the_way}"
+            " (00:30-01:00, no task)"
+        )
+        assert [s["id"] for s in _spans(base_url)] == [f"b{in_the_way}"]
+        run("task", "span", "move", f"b{in_the_way}", "--from", "00:40")
+        assert run(*cut).stdout.count("added     b") == 2
+        assert sorted(s["minutes"] for s in _spans(base_url)) == [20, 40, 49]
+
+    def test_a_cut_refused_by_my_running_time_takes_its_first_block_back(self, run, desk, base_url):
+        """The look before writing sees stored blocks only. My running time is refused by the
+        server after the first block went in: that block must not stay."""
+        today = datetime.date.today()
+        yesterday = (today - datetime.timedelta(days=1)).isoformat()
+        run("task", "here", "cli task B", "--at", f"{today.isoformat()}T00:01")
+        cut = run(
+            "task", "span", "add", "cli task A",
+            "--from", f"{yesterday}T23:10", "--to", f"{today.isoformat()}T00:40", check=False,
+        )  # fmt: skip
+        assert cut.returncode == 1
+        assert cut.stderr.strip().startswith(
+            "kronos: nothing was written (1 block taken back): it overlaps my running time"
+        )
+        assert _spans(base_url, yesterday, today.isoformat()) == []
+        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_name"] == "cli task B"
+        run("task", "leave", "--at", f"{today.isoformat()}T00:01")
+
+    def test_two_machines_that_start_in_the_same_minute_differ_by_label(self, run, desk, base_url):
+        def machine(label: str, check: bool = True):
+            return run(
+                "task", "span", "add", "cli task A", "--machine", "--label", label,
+                "--from", f"{MON}T20:28", "--to", f"{MON}T21:00", check=check,
+            )  # fmt: skip
+
+        machine("1A")
+        machine("1B")
+        twice = machine("1B", check=False)
+        assert twice.returncode == 1
+        assert "already has a machine span labelled '1B' that starts at" in twice.stderr
+        assert sorted(s["label"] for s in _spans(base_url)) == ["1A", "1B"]
+
+
+class TestMovingAndRemoving:
+    def test_a_block_moves_one_end_both_ends_and_to_another_day(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        got = run("task", "span", "move", b, "--to", "11:30").stdout
+        assert got.strip() == f"moved     {b} · {MON} 10:00-11:30 · 1:30"
+        only_end = _spans(base_url)[0]
+        assert (only_end["start"][:16], only_end["end"][:16]) == (f"{MON}T10:00", f"{MON}T11:30")
+
+        run("task", "span", "move", b, "--from", "09:00", "--to", "10:15")
+        both = _spans(base_url)[0]
+        assert (both["start"][:16], both["end"][:16], both["minutes"]) == (
+            f"{MON}T09:00",
+            f"{MON}T10:15",
+            75,
+        )
+        run("task", "span", "move", b, "--from", f"{TUE}T09:00", "--to", f"{TUE}T10:00")
+        (day,) = _spans(base_url)
+        assert (day["date"], day["start"][:16], day["minutes"]) == (TUE, f"{TUE}T09:00", 60)
+        # The task, the source and the note stay with the block.
+        assert (day["task_name"], day["source_name"]) == ("cli task A", SOURCE)
+
+    def test_a_move_keeps_the_note_and_the_task(self, run, desk, base_url):
+        (b,) = _add(
+            run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00", "--note", "keep me"
+        )
+        run("task", "span", "move", b, "--to", "11:10")
+        (kept,) = _spans(base_url)
+        assert (kept["notes"], kept["task_name"], kept["minutes"]) == ("keep me", "cli task A", 70)
+
+    def test_a_block_cannot_move_onto_another_or_over_a_midnight_or_without_times(
+        self, run, desk, base_url
+    ):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        _add(run, "cli task A", "--from", f"{MON}T12:00", "--to", f"{MON}T13:00")
+        (hours,) = _add(run, "cli task A", "--hours", "1", "--on", MON)
+        clash = run("task", "span", "move", b, "--to", "12:30", check=False)
+        assert clash.returncode == 1 and "it overlaps the block of 12:00-13:00" in clash.stderr
+        over = run(
+            "task", "span", "move", b, "--from", f"{MON}T22:00", "--to", f"{TUE}T01:00", check=False
+        )
+        assert over.returncode == 2 and "a block stays within one day" in over.stderr
+        no_times = run("task", "span", "move", hours, "--to", "10:00", check=False)
+        assert no_times.returncode == 1
+        assert f"{hours} was entered as hours and has no times to move" in no_times.stderr
+        nothing = run("task", "span", "move", b, check=False)
+        assert nothing.returncode == 2
+        first = next(s for s in _spans(base_url) if s["id"] == b)
+        assert (first["start"][:16], first["end"][:16]) == (f"{MON}T10:00", f"{MON}T11:00")
+
+    def test_a_machine_span_moves_its_end_and_the_source_of_it(self, run, desk, base_url):
+        (m,) = _add(
+            run, "cli task A", "--machine", "--label", "1A",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T12:00", "--end-source", "seen",
+        )  # fmt: skip
+        out = run("task", "span", "move", m, "--to", f"{TUE}T01:00", "--end-source", "file").stdout
+        assert out.strip() == f"moved     {m} · from {MON} 10:00 to {TUE} 01:00 (file)"
+        (moved,) = _spans(base_url)
+        assert (moved["start"][:16], moved["end"][:16]) == (f"{MON}T10:00", f"{TUE}T01:00")
+        assert (moved["end_source"], moved["label"], moved["minutes"]) == ("file", "1A", 900)
+
+        run("task", "span", "move", m, "--from", "09:30")  # the day of its start
+        (earlier,) = _spans(base_url)
+        assert earlier["start"][:16] == f"{MON}T09:30"
+        assert (earlier["end"][:16], earlier["label"]) == (f"{TUE}T01:00", "1A")
+        assert earlier["minutes"] == 930
+
+        before = run("task", "span", "move", m, "--to", f"{MON}T09:00", check=False)
+        assert before.returncode == 1  # an end before the start
+        assert _spans(base_url)[0]["end"][:16] == f"{TUE}T01:00"
+
+    def test_rm_takes_a_block_and_a_machine_span_and_only_that(self, run, desk, base_url):
+        (keep,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        (gone_b,) = _add(run, "cli task A", "--from", f"{MON}T12:00", "--to", f"{MON}T13:00")
+        (gone_m,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T14:00", "--to", f"{MON}T15:00"
+        )
+        assert run("task", "span", "rm", gone_b).stdout.strip() == f"removed   {gone_b}"
+        assert run("task", "span", "rm", gone_m).stdout.strip() == f"removed   {gone_m}"
+        assert [s["id"] for s in _spans(base_url)] == [keep]
+        as_json = json.loads(run("--json", "task", "span", "rm", keep).stdout)
+        assert as_json == {"action": "task span rm", "id": keep}
+        assert _spans(base_url) == []
+
+    @pytest.mark.parametrize("ident", ["b99999", "m99999"])
+    def test_rm_of_an_unknown_id_exits_1_and_takes_no_backup(self, run, desk, base_url, ident):
+        (keep,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        bad = run("--target", "prod", "task", "span", "rm", ident, check=False)
+        assert bad.returncode == 1 and bad.stderr.startswith("kronos: ")
+        assert not (run.backups / "prod").exists()
+        assert [s["id"] for s in _spans(base_url)] == [keep]
+        malformed = run("--target", "prod", "task", "span", "rm", "12", check=False)
+        assert malformed.returncode == 2
+        assert not (run.backups / "prod").exists()
+
+
+class TestNoneOfItStopsTheTimer:
+    def test_a_past_day_is_rebuilt_while_a_timer_runs(self, run, desk, base_url):
+        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
+        before = httpx.get(f"{base_url}/api/freelance/timer").json()
+        assert before["task_id"] is not None
+
+        (b,) = _add(run, "cli task B", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        run("task", "span", "move", b, "--to", "11:20")
+        (hours,) = _add(run, "cli task B", "--hours", "1", "--on", MON)
+        run("task", "adopt", hours, "--off")
+        (m,) = _add(
+            run, "cli task B", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T12:00"
+        )
+        run("task", "span", "move", m, "--to", f"{MON}T12:30")
+        run("task", "client", MON, "1:00")
+        run("task", "span", "rm", hours)
+        run("task", "day", MON)
+        run("task", "submit", "cli task B", "--on", TUE)
+        run("task", "verdict", "cli task B", "accepted", "--on", WED)
+
+        after = httpx.get(f"{base_url}/api/freelance/timer").json()
+        assert after is not None
+        assert after["task_id"] == before["task_id"]
+        assert after["started_at"] == before["started_at"]
+        assert after["started_at"].startswith(f"{YESTERDAY}T10:00")
+        assert _task(run, "cli task A")["running_since"].startswith(f"{YESTERDAY}T10:00")
+
+    def test_a_block_that_would_run_into_the_timer_is_refused(self, run, desk, base_url):
+        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
+        r = run(
+            "task", "span", "add", "cli task B", "--from", f"{YESTERDAY}T09:00",
+            "--to", f"{YESTERDAY}T10:30", check=False,
+        )  # fmt: skip
+        assert r.returncode == 1
+        assert f"it overlaps my running time on 'cli task A', since {YESTERDAY} 10:00" in r.stderr
+        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_id"] is not None
+
+
+class TestTheClientTimer:
+    def test_it_is_set_shows_the_gap_and_is_cleared(self, run, desk, base_url):
+        run("task", "span", "add", "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        out = run("task", "client", MON, "1:38").stdout
+        assert out.strip() == f"client    {MON} {SOURCE} · typed 1:38, mine 1:00, gap +38 min"
+        day = run("task", "day", MON).stdout
+        assert f"client timer  {MON}  {SOURCE}  typed 1:38, mine 1:00, gap +38 min" in day
+        assert _week(run, MON)["client_timer"][0]["gap"] == 38
+
+        run("task", "client", MON, "0:45")
+        assert "gap -15 min" in run("task", "day", MON).stdout
+
+        cleared = run("task", "client", MON, "none").stdout
+        assert cleared.strip() == f"client    {MON} {SOURCE} · typed -, mine 1:00"
+        assert _week(run, MON)["client_timer"] == []
+        assert "client timer" not in run("task", "day", MON).stdout
+
+    def test_with_two_sources_with_projects_it_needs_a_source(self, run, desk, base_url):
+        httpx.post(
+            f"{base_url}/api/freelance/sources",
+            json={"name": OTHER, "hourly_rate": 30, "currency": "EUR"},
+        )
+        run("project", "new", "Other Reviews", "--source", OTHER, "--from", "2024-01-01")
+        bad = run("task", "client", MON, "1:00", check=False)
+        assert bad.returncode == 2 and "add --source" in bad.stderr
+        assert httpx.get(f"{base_url}/api/freelance/client-timer").json() == []
+        ok = run("task", "client", MON, "1:00", "--source", OTHER.lower()).stdout
+        assert f"client    {MON} {OTHER} · typed 1:00" in ok
+        unknown = run("task", "client", MON, "1:00", "--source", "Nobody", check=False)
+        assert unknown.returncode == 1 and "no income source named 'Nobody'" in unknown.stderr
+
+    def test_a_total_that_is_not_h_mm_exits_2(self, run, desk):
+        bad = run("task", "client", MON, "98", check=False)
+        assert bad.returncode == 2 and "as h:mm or none" in bad.stderr
+
+
+class TestDryRun:
+    def test_no_write_sends_anything(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        (m,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T12:00", "--to", f"{MON}T13:00"
+        )
+        run("task", "client", MON, "2:00")
+        before = (
+            _spans(base_url),
+            httpx.get(f"{base_url}/api/freelance/client-timer").json(),
+            httpx.get(f"{base_url}/api/freelance/tasks?state=all").json(),
+        )
+        writes = [
+            ("task", "span", "add", "cli task B", "--from", f"{TUE}T09:00", "--to", f"{TUE}T10:00"),
+            ("task", "span", "add", "cli task B", "--from", f"{TUE}T23:00", "--to", f"{WED}T00:30"),
+            ("task", "span", "add", "cli task B", "--hours", "2", "--on", TUE),
+            ("task", "span", "add", "cli task B", "--machine", "--from", f"{TUE}T09:00"),
+            ("task", "span", "move", b, "--to", "11:30"),
+            ("task", "span", "move", m, "--to", f"{MON}T14:00", "--end-source", "file"),
+            ("task", "span", "rm", b),
+            ("task", "span", "rm", m),
+            ("task", "adopt", b, "cli task B"),
+            ("task", "adopt", b, "--off"),
+            ("task", "client", MON, "none"),
+            ("task", "client", TUE, "1:00"),
+        ]
+        for argv in writes:
+            out = run("--dry-run", *argv).stdout
+            assert "dry-run  " in out, argv
+            assert re.search(r"dry-run  (POST|PUT|DELETE) /api/freelance/", out), argv
+            for doc in _documents(run("--json", "--dry-run", *argv).stdout):
+                assert doc["dry_run"] is True, argv
+                for request in doc.get("requests") or [doc["request"]]:
+                    assert request["method"] in ("POST", "PUT", "DELETE"), argv
+        after = (
+            _spans(base_url),
+            httpx.get(f"{base_url}/api/freelance/client-timer").json(),
+            httpx.get(f"{base_url}/api/freelance/tasks?state=all").json(),
+        )
+        assert after == before
+
+    def test_json_dry_run_of_a_cut_across_midnight_is_one_document(self, run, desk):
+        out = run(
+            "--json", "--dry-run", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T23:10", "--to", f"{TUE}T00:40",
+        ).stdout  # fmt: skip
+        doc = json.loads(out)
+        assert doc["dry_run"] is True
+        assert [
+            (r["body"]["date"], r["body"]["start_time"], r["body"]["end_time"])
+            for r in doc["requests"]
+        ] == [
+            (MON, "23:10", "23:59"),
+            (TUE, "00:00", "00:40"),
+        ]
+
+    def test_a_cut_across_midnight_prints_one_request_per_block(self, run, desk):
+        out = run(
+            "--dry-run", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T23:10", "--to", f"{TUE}T00:40",
+        ).stdout  # fmt: skip
+        assert out.count("dry-run  POST /api/freelance/blocks") == 2
+        assert '"start_time": "23:10"' in out and '"end_time": "23:59"' in out
+        assert '"start_time": "00:00"' in out and '"end_time": "00:40"' in out
+
+    def test_a_dry_run_on_prod_takes_no_backup(self, run, desk):
+        run(
+            "--target", "prod", "--dry-run", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
+        )  # fmt: skip
+        run("--target", "prod", "--dry-run", "task", "span", "rm", "b99999", check=False)
+        assert not (run.backups / "prod").exists()
+
+
+class TestTheSafetyBackupOnProd:
+    def test_an_addition_reuses_a_fresh_backup_and_a_change_takes_its_own(
+        self, run, desk, base_url
+    ):
+        prod = run.backups / "prod"
+        assert not prod.exists()
+        first = run(
+            "--target", "prod", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
+        )  # fmt: skip
+        (snapshot,) = prod.glob("kronos_backup_*.json")
+        assert f"backup  {snapshot}" in first.stdout and "less than" not in first.stdout
+        before = json.loads(snapshot.read_text("utf-8"))
+        assert before["freelance_timer"] is None  # taken before the write
+        assert all(not b.get("task_id") for b in before.get("freelance_blocks", []))
+        taken = snapshot.stat().st_mtime_ns
+
+        second = run(
+            "--target", "prod", "task", "span", "add", "cli task A", "--machine",
+            "--from", f"{MON}T12:00", "--to", f"{MON}T13:00",
+        )  # fmt: skip
+        assert f"backup  {snapshot} (taken less than 10 min ago)" in second.stdout
+        assert list(prod.glob("kronos_backup_*.json")) == [snapshot]  # still one file
+        # A POST that closes or changes something is not an addition: it takes its own.
+        run("--target", "prod", "task", "submit", "cli task B", "--on", MON)
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 2
+        run("--target", "prod", "task", "reopen", "cli task B")
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 3
+        # A write that changes what is stored must find it in a snapshot of its own.
+        moved = run(
+            "--target", "prod", "task", "span", "move",
+            "b" + _spans(base_url)[0]["id"][1:], "--to", "10:30",
+        )  # fmt: skip
+        assert "less than" not in moved.stdout
+        files = sorted(prod.glob("kronos_backup_*.json"))
+        assert len(files) == 4
+        newest = json.loads(max(files, key=lambda p: p.stat().st_mtime_ns).read_text("utf-8"))
+        assert len(newest["freelance_machine_spans"]) == 1  # it holds the span added before it
+        removed = run("--target", "prod", "task", "span", "rm", _spans(base_url)[0]["id"])
+        assert "less than" not in removed.stdout
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 5
+        assert snapshot.stat().st_mtime_ns == taken
+        assert len(_spans(base_url)) == 1  # the writes were made: two added, one removed
+
+    def test_a_json_run_names_the_reused_backup(self, run, desk):
+        prod = run.backups / "prod"
+        run(
+            "--target", "prod", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
+        )  # fmt: skip
+        (snapshot,) = prod.glob("kronos_backup_*.json")
+        out = json.loads(
+            run(
+                "--target", "prod", "--json", "task", "span", "add", "cli task A", "--machine",
+                "--from", f"{MON}T12:00", "--to", f"{MON}T13:00",
+            ).stdout
+        )  # fmt: skip
+        assert out["backup"] == str(snapshot)
+
+    def test_an_old_backup_is_not_reused(self, run, desk):
+        prod = run.backups / "prod"
+        prod.mkdir(parents=True)
+        old = prod / "kronos_backup_2026-11-01T10-00-00Z.json"
+        old.write_text("{}")
+        run(
+            "--target", "prod", "task", "span", "add", "cli task A",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
+        )  # fmt: skip
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 2
+
+    def test_int_and_local_take_none(self, run, desk):
+        run("--target", "int", "task", "span", "add", "cli task A", "--hours", "1", "--on", MON)
+        run("task", "span", "add", "cli task A", "--hours", "1", "--on", TUE)
+        assert not run.backups.exists() or not list(run.backups.rglob("*.json"))
+
+
+class TestWhatTheGuideSaysIsTrue:
+    def test_the_refusals_of_its_table(self, run, desk, base_url):
+        # it overlaps the block of ...: covered above. A running time and a moment to come:
+        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
+        running = run(
+            "task", "span", "add", "cli task B", "--from", f"{YESTERDAY}T11:00",
+            "--to", f"{YESTERDAY}T12:00", check=False,
+        )  # fmt: skip
+        assert running.returncode == 1 and "it overlaps my running time on" in running.stderr
+        tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        future = run(
+            "task", "span", "add", "cli task B", "--machine", "--from", f"{tomorrow}T10:00",
+            check=False,
+        )  # fmt: skip
+        assert future.returncode == 1 and "has not happened yet" in future.stderr
+        run("task", "leave", "--at", f"{YESTERDAY}T10:30")
+
+    def test_a_block_of_mine_dated_ahead_is_stored_as_typed(self, run, desk):
+        """The guide says so: only machine spans and my running time are held to the clock."""
+        tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        r = run(
+            "task", "span", "add", "cli task B", "--from", f"{tomorrow}T10:00",
+            "--to", f"{tomorrow}T11:00",
+        )  # fmt: skip
+        assert f"cli task B · {tomorrow} 10:00-11:00 · 1:00" in r.stdout
+
+    def test_a_span_with_no_minute_to_keep_is_a_usage_error(self, run, desk):
+        r = run(
+            "task", "span", "add", "cli task B", "--from", f"{MON}T23:59",
+            "--to", f"{TUE}T00:00", check=False,
+        )  # fmt: skip
+        assert r.returncode == 2 and "leaves no minute to keep" in r.stderr
+
+    def test_moving_a_machine_end_keeps_how_it_was_known(self, run, desk):
+        run(
+            "task", "span", "add", "cli task B", "--machine", "--from", f"{MON}T10:00",
+            "--to", f"{MON}T12:00", "--end-source", "file",
+        )  # fmt: skip
+        spans = json.loads(run("--json", "task", "day", MON).stdout)["spans"]
+        ident = next(s["id"] for s in spans if s["kind"] == "machine")
+        kept = run("task", "span", "move", ident, "--to", f"{MON}T11:30").stdout
+        assert f"to {MON} 11:30 (file)" in kept
+        told = run("task", "span", "move", ident, "--to", f"{MON}T11:00", "--end-source", "typed")
+        assert f"to {MON} 11:00 (typed)" in told.stdout
+
+    def test_a_timer_cannot_stop_over_a_block(self, run, desk, base_url):
+        _timed(base_url, YESTERDAY, "17:00", "18:00")
+        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T16:30")
+        stop = run("task", "leave", check=False)
+        assert stop.returncode == 1
+        assert (
+            f"the time on 'cli task A' cannot stop there: it overlaps the block of 17:00-18:00 "
+            f"on {YESTERDAY}" in stop.stderr
+        )
+        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_id"] is not None
+        run("task", "leave", "--at", f"{YESTERDAY}T17:00")
+        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
+
+    def test_a_task_with_time_is_not_deleted(self, run, desk, base_url):
+        run("task", "span", "add", "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        tid = _task(run, "cli task A")["id"]
+        r = httpx.delete(f"{base_url}/api/freelance/tasks/{tid}")
+        assert r.status_code == 409
+        assert r.json()["detail"] == "this task has time logged to it; it cannot be deleted"
+
+    def test_guide_prints_the_file(self, run):
+        out = run("guide").stdout
+        assert out.strip() == (REPO_ROOT / "docs" / "AGENT_GUIDE.md").read_text("utf-8").strip()
+        assert out.startswith("# Kronos for agents")
+        assert run("--json", "guide").stdout.startswith("# Kronos for agents")
+
+    def test_every_command_line_in_the_guide_parses(self):
+        spec = importlib.util.spec_from_file_location(
+            "kronos_cli_guide", REPO_ROOT / "bin" / "kronos.py"
+        )
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        text = (REPO_ROOT / "docs" / "AGENT_GUIDE.md").read_text("utf-8")
+        blocks = re.findall(r"```[a-z]*\n(.*?)```", text, flags=re.S)
+        lines = [
+            line.strip()
+            for block in blocks
+            for line in block.splitlines()
+            if line.strip().startswith("python bin/kronos.py")
+        ]
+        # The synopsis line is a template, not a command.
+        commands = [x for x in lines if "<command>" not in x]
+        assert len(lines) - len(commands) == 1
+        assert len(commands) == 26  # counted by hand: a guide that lost a block fails here
+        funcs = set()
+        for line in commands:
+            argv = shlex.split(line, comments=True)[2:]
+            args = cli.build_parser().parse_args(argv)  # a flag that does not exist exits 2
+            assert callable(args.func), line
+            funcs.add(args.func)
+        assert {
+            cli.cmd_task_list,
+            cli.cmd_project_list,
+            cli.cmd_task_span,
+            cli.cmd_task_adopt,
+            cli.cmd_task_day,
+            cli.cmd_task_week,
+            cli.cmd_task_client,
+        } <= funcs
+        spans = [
+            x
+            for x in commands
+            if shlex.split(x, comments=True)[3:5] in (["span", "add"], ["span", "move"])
+            or shlex.split(x, comments=True)[3:5] in (["span", "rm"], ["adopt", "b5"])
+        ]
+        assert len(spans) == 9  # four add, two move, one rm, two adopt
+
+    def test_the_guide_check_can_fail(self):
+        spec = importlib.util.spec_from_file_location(
+            "kronos_cli_guide2", REPO_ROOT / "bin" / "kronos.py"
+        )
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        bad = shlex.split("python bin/kronos.py task span add 'task A' --from 10:00 --until 11:00")
+        with pytest.raises(SystemExit) as exc:
+            cli.build_parser().parse_args(bad[2:])
+        assert exc.value.code == 2

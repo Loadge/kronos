@@ -1,4 +1,8 @@
 fastapi>=0.115
+# FastAPI's telemetry calls opentelemetry's get_logger with positional arguments, and
+# opentelemetry-api 1.46.0 (2026-12-04) made them keyword-only: every request is a 500.
+# Lift this once a FastAPI release works with it.
+opentelemetry-api<1.46
 uvicorn[standard]>=0.30
 sqlalchemy>=2.0.30
 alembic>=1.13

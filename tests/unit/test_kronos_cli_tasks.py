@@ -121,7 +121,10 @@ class TestFormatting:
         )
         done = {**task, "left_to_min": 0, "running_since": None, "machine_running": False}
         assert k.task_line(done).endswith("· 3:54 to the target")
-        assert k.task_line({**done, "left_to_target": 0}).endswith("machine 1:37)")
+        assert k.task_line({**done, "left_to_target": 0}).endswith("· target reached")
+        no_target = {**done, "left_to_target": None}
+        assert k.task_line(no_target).endswith("· minimum reached")
+        assert k.task_line({**no_target, "left_to_min": None}).endswith("machine 1:37)")
 
     def test_the_line_of_a_rule(self):
         rule = {

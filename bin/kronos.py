@@ -87,6 +87,7 @@ DEFAULT_BACKUP_DIR = REPO / "backups"
 TARGETS = ("local", "int", "prod")
 DEFAULT_LOCAL_URL = "http://localhost:8765"
 BACKUP_KEEP = 50
+BACKUP_REUSE_SECONDS = 600  # a PROD write reuses a safety backup younger than this
 TIMEOUT = 30.0  # seconds per request
 
 LEAVE_TYPES = ("vacation", "sick", "holiday", "flex")
@@ -391,6 +392,26 @@ def prune_backups(folder: Path, keep: int = BACKUP_KEEP) -> list[Path]:
     return removed
 
 
+def recent_backup(folder: Path, now: datetime | None = None) -> Path | None:
+    """The newest automatic backup of ``folder`` when it is younger than BACKUP_REUSE_SECONDS."""
+    if not folder.is_dir():
+        return None
+    now = now or datetime.now(UTC)
+    best: tuple[datetime, Path] | None = None
+    for p in folder.iterdir():
+        m = re.match(
+            r"^kronos_backup_(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})Z(?:-\d+)?\.json$", p.name
+        )
+        if not (m and p.is_file()):
+            continue
+        stamp = datetime.strptime(m.group(1), "%Y-%m-%dT%H-%M-%S").replace(tzinfo=UTC)
+        if best is None or stamp > best[0]:
+            best = (stamp, p)
+    if best is None or not (0 <= (now - best[0]).total_seconds() < BACKUP_REUSE_SECONDS):
+        return None
+    return best[1]
+
+
 def take_backup(api: Api, folder: Path) -> Path:
     """Download the snapshot into ``folder`` (created on demand). Fails closed."""
     try:
@@ -448,8 +469,11 @@ class Ctx:
         if not self.json:
             print(line)
 
-    def guard_write(self, *, always: bool = False) -> Path | None:
+    def guard_write(self, *, always: bool = False, reuse: bool = False) -> Path | None:
         """The safety backup before a write: on PROD always, elsewhere when asked.
+
+        ``reuse`` lets a write that only adds lean on a backup taken minutes ago. A write that
+        changes or deletes always takes its own: what it destroys must be in a snapshot.
 
         Once per run — a command that makes several writes (a range, a replace that
         falls back to a create) still snapshots the state before the first.
@@ -459,6 +483,13 @@ class Ctx:
         if self.target != "prod" and not always:
             return None
         folder = backup_root() / self.target
+        recent = recent_backup(folder) if reuse and not always else None
+        if recent is not None:
+            # A run of many small additions (an agent rebuilding a week) would otherwise fill
+            # the folder with its own snapshots and push the older ones out.
+            self.backup_path = recent
+            self.say(f"backup  {recent} (taken less than {BACKUP_REUSE_SECONDS // 60} min ago)")
+            return recent
         self.backup_path = take_backup(self.api, folder)
         self.say(f"backup  {self.backup_path}")
         return self.backup_path
@@ -1256,6 +1287,10 @@ def task_line(t: dict) -> str:
         left = f" · {fmt_minutes(t['left_to_min'])} to the minimum"
     elif t["left_to_target"]:
         left = f" · {fmt_minutes(t['left_to_target'])} to the target"
+    elif t["left_to_target"] == 0:
+        left = " · target reached"
+    elif t["left_to_min"] == 0:
+        left = " · minimum reached"
     doing = []
     if t["running_since"]:
         doing.append("I am here")
@@ -1320,8 +1355,12 @@ def cmd_task_log(ctx: Ctx, args) -> int:
     return EXIT_OK
 
 
-def _write(ctx: Ctx, method: str, path: str, body: dict | None, action: str) -> object | None:
-    """One write of the task commands: printed and not sent under --dry-run."""
+def _write(
+    ctx: Ctx, method: str, path: str, body: dict | None, action: str, *, adds: bool = False
+) -> object | None:
+    """One write of the task commands: printed and not sent under --dry-run. ``adds`` says the
+    write only creates something new, so on PROD it may lean on a backup taken minutes ago; a
+    write that changes, closes or deletes what is stored takes its own."""
     if ctx.dry_run:
         show_request(ctx, method, path, body)
         ctx.emit(
@@ -1332,7 +1371,7 @@ def _write(ctx: Ctx, method: str, path: str, body: dict | None, action: str) -> 
             }
         )
         return None
-    ctx.guard_write()
+    ctx.guard_write(reuse=adds)
     return ctx.api.call(method, path, body if body is not None else {})
 
 
@@ -1343,7 +1382,7 @@ def _moment_body(args) -> dict:
 def cmd_task_new(ctx: Ctx, args) -> int:
     project = find_project(ctx, args.project, args.source)
     body = {"project_id": project["id"], "name": args.name}
-    t = _write(ctx, "POST", "/api/freelance/tasks", body, "task new")
+    t = _write(ctx, "POST", "/api/freelance/tasks", body, "task new", adds=True)
     if t is not None:
         ctx.emit({"action": "task new", "task": t})
         ctx.say(f"new task  {project['name']} / {t['name']}")
@@ -1433,6 +1472,414 @@ def cmd_task_reopen(ctx: Ctx, args) -> int:
     return EXIT_OK
 
 
+# ---------- spans of the past: write, correct, read back ----------------------------------
+
+
+def split_days(start: str, end: str) -> list[tuple[str, str, str]]:
+    """``2026-12-02T23:10`` to ``2026-12-03T00:40`` as the blocks a day can hold:
+    ``[("2026-12-02", "23:10", "23:59"), ("2026-12-03", "00:00", "00:40")]``. A block ends at
+    23:59 at the latest, so the minute of midnight is lost, as when my running time stops."""
+    a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    if b <= a:
+        raise Fail(f"--to ({end}) must be after --from ({start})", EXIT_USAGE)
+    out = []
+    day = a.date()
+    while day <= b.date():
+        lo = a.strftime("%H:%M") if day == a.date() else "00:00"
+        hi = b.strftime("%H:%M") if day == b.date() else "23:59"
+        if lo < hi:
+            out.append((day.isoformat(), lo, hi))
+        day += timedelta(days=1)
+    if not out:
+        raise Fail(f"{start} to {end} leaves no minute to keep (a block ends at 23:59)", EXIT_USAGE)
+    return out
+
+
+def span_ref(raw: str) -> tuple[str, int]:
+    """``b12`` (a block of mine) or ``m7`` (a machine span), as ``task day`` prints them."""
+    m = re.fullmatch(r"([bm])(\d+)", raw.strip().lower())
+    if not m:
+        raise Fail(f"expected a span id like b12 or m7, got {raw!r}", EXIT_USAGE)
+    return m.group(1), int(m.group(2))
+
+
+def _block_body(b: dict) -> dict:
+    """The body that writes a block back as it is (PUT wants the whole block)."""
+    body = {"date": b["date"], "source_id": b["source_id"], "notes": b["notes"]}
+    if b["start_time"] and b["end_time"]:
+        body.update(start_time=b["start_time"], end_time=b["end_time"])
+    else:
+        body["hours"] = b["minutes"] / 60
+    return body
+
+
+def _machine_span(ctx: Ctx, span_id: int) -> tuple[dict, dict]:
+    for t in ctx.api.get("/api/freelance/tasks?state=all"):
+        for m in t["machine_spans"]:
+            if m["id"] == span_id:
+                return t, m
+    raise Fail(f"no machine span m{span_id}")
+
+
+def _span_body(m: dict) -> dict:
+    return {
+        "started_at": m["started_at"][:16],
+        "ended_at": m["ended_at"][:16] if m["ended_at"] else None,
+        "end_source": m["end_source"],
+        "last_seen_at": m["last_seen_at"][:16] if m["last_seen_at"] else None,
+        "noticed_at": m["noticed_at"][:16] if m["noticed_at"] else None,
+        "label": m["label"],
+    }
+
+
+def _when(moment: str) -> str:
+    return moment[:16].replace("T", " ")
+
+
+def span_line(sp: dict) -> str:
+    """One span as ``task day`` lists it."""
+    start = sp["start"][11:16] if sp["start"] else "     "
+    end = "running" if sp["running"] else (sp["end"][11:16] if sp["end"] else "     ")
+    if sp["end"] and sp["start"] and sp["end"][:10] != sp["start"][:10]:
+        end = f"{sp['end'][:10]} {end}"
+    if sp["start"] and sp["start"][:10] != sp["date"]:
+        start = f"{sp['start'][:10]} {start}"
+    who = "machine" if sp["kind"] == "machine" else "me"
+    task = sp["task_name"] or "(no task)"
+    note = sp["label"] or sp["notes"] or ""
+    src = f" ({sp['end_source']})" if sp["end_source"] else ""
+    return (
+        f"{sp['id']:>5}  {start}-{end}{src}  {who:<7}  {fmt_minutes(sp['minutes']):>5}  "
+        f"{sp['source_name']} / {task}" + (f"  · {note}" if note else "")
+    )
+
+
+def span_totals(spans: list[dict]) -> dict:
+    """What a list of spans adds up to: my clock per source, and per task my minutes and its
+    machine's. A machine span counts whole, even the part outside the days asked for."""
+    clock: dict[str, int] = {}
+    tasks: dict[str, dict] = {}
+    for sp in spans:
+        if sp["kind"] == "me":
+            clock[sp["source_name"]] = clock.get(sp["source_name"], 0) + sp["minutes"]
+        if sp["task_name"] is None:
+            continue
+        key = f"{sp['project_name']} / {sp['task_name']}"
+        t = tasks.setdefault(key, {"mine": 0, "machine": 0})
+        t["mine" if sp["kind"] == "me" else "machine"] += sp["minutes"]
+    return {"clock": clock, "tasks": tasks}
+
+
+def _show_spans(ctx: Ctx, first: date, last: date) -> int:
+    q = urllib.parse.urlencode({"from": first.isoformat(), "to": last.isoformat()})
+    spans = ctx.api.get(f"/api/freelance/spans?{q}")
+    typed = ctx.api.get(f"/api/freelance/client-timer?{q}")
+    totals = span_totals(spans)
+    ctx.emit(
+        {
+            "from": first.isoformat(),
+            "to": last.isoformat(),
+            "spans": spans,
+            "totals": totals,
+            "client_timer": typed,
+        }
+    )
+    if not spans:
+        ctx.say(f"no spans from {first.isoformat()} to {last.isoformat()}")
+    day = None
+    for sp in spans:
+        if sp["date"] != day:
+            day = sp["date"]
+            mine = sum(x["minutes"] for x in spans if x["date"] == day and x["kind"] == "me")
+            per_task = span_totals([x for x in spans if x["date"] == day])["tasks"]
+            split = "".join(
+                f" · {name.split(' / ', 1)[1]} mine {fmt_minutes(t['mine'])}"
+                f" machine {fmt_minutes(t['machine'])}"
+                for name, t in per_task.items()
+            )
+            ctx.say(f"{day}  my clock {fmt_minutes(mine)}{split}")
+        ctx.say(f"  {span_line(sp)}")
+    for source, minutes in totals["clock"].items():
+        ctx.say(f"my clock   {source}  {fmt_minutes(minutes)}")
+    for name, t in totals["tasks"].items():
+        ctx.say(
+            f"task       {name}  mine {fmt_minutes(t['mine'])}, machine {fmt_minutes(t['machine'])}"
+        )
+    for c in typed:
+        ctx.say(
+            f"client timer  {c['date']}  {c['source_name']}  typed {fmt_minutes(c['minutes'])}, "
+            f"mine {fmt_minutes(c['my_minutes'])}, gap {c['gap']:+d} min"
+        )
+    return EXIT_OK
+
+
+def cmd_task_day(ctx: Ctx, args) -> int:
+    day = parse_date(args.date) if args.date else date.today()
+    return _show_spans(ctx, day, day)
+
+
+def cmd_task_week(ctx: Ctx, args) -> int:
+    day = parse_date(args.date) if args.date else date.today()
+    monday = day - timedelta(days=day.weekday())
+    return _show_spans(ctx, monday, monday + timedelta(days=6))
+
+
+def cmd_task_span(ctx: Ctx, args) -> int:
+    return {"add": _span_add, "move": _span_move, "rm": _span_rm}[args.what](ctx, args)
+
+
+def _span_add(ctx: Ctx, args) -> int:
+    t = find_task(ctx, args.ref, args.project)
+    if args.machine:
+        if not args.start:
+            raise Fail("a machine span needs --from", EXIT_USAGE)
+        if args.hours is not None or args.note:
+            raise Fail("--hours and --note are for a span of mine", EXIT_USAGE)
+        body = {"started_at": parse_moment(args.start), "label": args.label}
+        if args.end:
+            body.update(ended_at=parse_moment(args.end), end_source=args.end_source or "typed")
+        out = _write(
+            ctx,
+            "POST",
+            f"/api/freelance/tasks/{t['id']}/machine-spans",
+            body,
+            "task span add",
+            adds=True,
+        )
+        if out is not None:
+            ctx.emit({"action": "task span add", "span": out})
+            upto = "running" if out["running"] else f"to {_when(out['ended_at'])}"
+            ctx.say(
+                f"added     m{out['id']} · {t['name']} · machine"
+                f" from {_when(out['started_at'])} {upto}"
+            )
+        return EXIT_OK
+    if args.label:
+        raise Fail("--label is for a machine span (--machine)", EXIT_USAGE)
+    if args.hours is not None:
+        if args.start or args.end or not args.on:
+            raise Fail("--hours goes with --on DATE and without --from / --to", EXIT_USAGE)
+        bodies = [{"date": parse_date(args.on).isoformat(), "hours": args.hours}]
+    else:
+        if not (args.start and args.end):
+            raise Fail("give --from and --to, or --hours with --on", EXIT_USAGE)
+        bodies = [
+            {"date": d, "start_time": lo, "end_time": hi}
+            for d, lo, hi in split_days(parse_moment(args.start), parse_moment(args.end))
+        ]
+    made = []
+    for body in bodies:
+        body.update(source_id=t["source_id"], task_id=t["id"], notes=args.note)
+    if ctx.dry_run:
+        for body in bodies:
+            show_request(ctx, "POST", "/api/freelance/blocks", body)
+        ctx.emit(
+            {
+                "dry_run": True,
+                "action": "task span add",
+                "requests": [
+                    {"method": "POST", "path": "/api/freelance/blocks", "body": b} for b in bodies
+                ],
+            }
+        )
+        return EXIT_OK
+    # Look before writing any piece: a span cut at midnight is several blocks, and one refused
+    # after another was stored would leave half of it behind.
+    days = sorted({b["date"] for b in bodies})
+    q = urllib.parse.urlencode({"from": days[0], "to": days[-1]})
+    there = [s for s in ctx.api.get(f"/api/freelance/spans?{q}") if s["kind"] == "me"]
+    todo = []
+    for body in bodies:
+        if "hours" in body:
+            todo.append(body)
+            continue
+        lo, hi = body["start_time"], body["end_time"]
+        same = clash = None
+        for s in there:
+            if s["date"] != body["date"] or not s["start"]:
+                continue
+            s_lo, s_hi = s["start"][11:16], s["end"][11:16]
+            if (s_lo, s_hi, s["task_id"]) == (lo, hi, t["id"]):
+                same = s
+            elif lo < s_hi and s_lo < hi:
+                clash = s
+        if clash is not None:
+            raise Fail(
+                f"nothing was written: {body['date']} {lo}-{hi} overlaps {clash['id']}"
+                f" ({clash['start'][11:16]}-{clash['end'][11:16]},"
+                f" {clash['task_name'] or 'no task'})"
+            )
+        if same is not None:
+            ctx.say(
+                f"kept      {same['id']} · {t['name']} · {body['date']} {lo}-{hi} · already there"
+            )
+        else:
+            todo.append(body)
+    for body in todo:
+        try:
+            out = _write(ctx, "POST", "/api/freelance/blocks", body, "task span add", adds=True)
+        except ApiError as exc:
+            # The look above cannot see everything Kronos refuses (my running time, a rule of
+            # the server). Whatever this run stored goes again, so a span is whole or absent.
+            left = []
+            for b in made:
+                try:
+                    ctx.api.call("DELETE", f"/api/freelance/blocks/{b['id']}")
+                except (ApiError, Fail):
+                    left.append(f"b{b['id']}")
+            if left:
+                raise Fail(
+                    f"{exc.detail}; and {', '.join(left)} of this span could not be taken back:"
+                    " remove them with `task span rm`"
+                ) from exc
+            undone = (
+                f" ({len(made)} block{'s' if len(made) != 1 else ''} taken back)" if made else ""
+            )
+            raise Fail(f"nothing was written{undone}: {exc.detail}") from exc
+        if out is not None:
+            made.append(out)
+            times = f"{out['start_time']}-{out['end_time']}" if out["start_time"] else "no times"
+            ctx.say(
+                f"added     b{out['id']} · {t['name']} · {out['date']} {times}"
+                f" · {fmt_minutes(out['minutes'])}"
+            )
+    ctx.emit({"action": "task span add", "blocks": made})
+    return EXIT_OK
+
+
+def _span_move(ctx: Ctx, args) -> int:
+    kind, ident = span_ref(args.ref)
+    if not (args.start or args.end):
+        raise Fail("give --from, --to or both", EXIT_USAGE)
+    if kind == "b":
+        b = ctx.api.get(f"/api/freelance/blocks/{ident}")
+        if not (b["start_time"] and b["end_time"]):
+            raise Fail(f"b{ident} was entered as hours and has no times to move")
+        start = parse_moment(args.start, date.fromisoformat(b["date"])) if args.start else None
+        end = parse_moment(args.end, date.fromisoformat(b["date"])) if args.end else None
+        day = (start or end)[:10]
+        if start and end and start[:10] != end[:10]:
+            raise Fail("a block stays within one day; add a second span for the next", EXIT_USAGE)
+        body = _block_body(b)
+        body.update(
+            date=day,
+            start_time=start[11:] if start else b["start_time"],
+            end_time=end[11:] if end else b["end_time"],
+        )
+        out = _write(ctx, "PUT", f"/api/freelance/blocks/{ident}", body, "task span move")
+        if out is not None:
+            ctx.emit({"action": "task span move", "block": out})
+            ctx.say(
+                f"moved     b{ident} · {out['date']} {out['start_time']}-{out['end_time']}"
+                f" · {fmt_minutes(out['minutes'])}"
+            )
+        return EXIT_OK
+    _task, m = _machine_span(ctx, ident)
+    body = _span_body(m)
+    if args.start:
+        body["started_at"] = parse_moment(args.start, date.fromisoformat(m["started_at"][:10]))
+    if args.end:
+        anchor = (m["ended_at"] or m["started_at"])[:10]
+        body["ended_at"] = parse_moment(args.end, date.fromisoformat(anchor))
+        # The end keeps how it was known unless told otherwise; "seen" cannot stay, since the
+        # new end is no longer the last time it was seen running.
+        kept = m["end_source"] if m["end_source"] in ("file", "typed") else "typed"
+        body["end_source"] = args.end_source or kept
+    out = _write(ctx, "PUT", f"/api/freelance/machine-spans/{ident}", body, "task span move")
+    if out is not None:
+        ctx.emit({"action": "task span move", "span": out})
+        upto = "running" if out["running"] else f"to {_when(out['ended_at'])} ({out['end_source']})"
+        ctx.say(f"moved     m{ident} · from {_when(out['started_at'])} {upto}")
+    return EXIT_OK
+
+
+def _span_rm(ctx: Ctx, args) -> int:
+    kind, ident = span_ref(args.ref)
+    path = f"/api/freelance/{'blocks' if kind == 'b' else 'machine-spans'}/{ident}"
+    if kind == "b":
+        ctx.api.get(path)  # a 404 before the backup, not after
+    else:
+        _machine_span(ctx, ident)
+    if ctx.dry_run:
+        _write(ctx, "DELETE", path, None, "task span rm")
+        return EXIT_OK
+    ctx.guard_write()
+    ctx.api.call("DELETE", path)
+    ctx.emit({"action": "task span rm", "id": f"{kind}{ident}"})
+    ctx.say(f"removed   {kind}{ident}")
+    return EXIT_OK
+
+
+def cmd_task_adopt(ctx: Ctx, args) -> int:
+    kind, ident = span_ref(args.id)
+    if kind != "b":
+        raise Fail(
+            "only a block of mine is adopted; a machine span always has its task", EXIT_USAGE
+        )
+    if bool(args.name) == bool(args.off):
+        raise Fail(
+            "give the task that takes the block, or --off to take it off its task", EXIT_USAGE
+        )
+    b = ctx.api.get(f"/api/freelance/blocks/{ident}")
+    body = _block_body(b)
+    body["task_id"] = None if args.off else find_task(ctx, args.name, args.project)["id"]
+    out = _write(ctx, "PUT", f"/api/freelance/blocks/{ident}", body, "task adopt")
+    if out is not None:
+        ctx.emit({"action": "task adopt", "block": out})
+        ctx.say(f"adopted   b{ident} · {out['date']} · {out['task_name'] or 'no task'}")
+    return EXIT_OK
+
+
+def cmd_task_client(ctx: Ctx, args) -> int:
+    raw = args.total.strip().lower()
+    if raw in ("none", "-"):
+        minutes = None
+    else:
+        m = re.fullmatch(r"(\d{1,2}):([0-5]\d)", raw)
+        if not m:
+            raise Fail(
+                f"expected the client timer's total as h:mm or none, got {args.total!r}", EXIT_USAGE
+            )
+        minutes = int(m.group(1)) * 60 + int(m.group(2))
+    sources = ctx.api.get("/api/freelance/sources")
+    if args.source:
+        sources = [x for x in sources if x["name"].casefold() == args.source.strip().casefold()]
+        if not sources:
+            raise Fail(f"no income source named {args.source!r}")
+    else:
+        with_projects = {p["source_id"] for p in ctx.api.get("/api/freelance/projects")}
+        sources = [x for x in sources if x["id"] in with_projects]
+        if len(sources) != 1:
+            raise Fail(
+                "several income sources have projects (or none has); add --source", EXIT_USAGE
+            )
+    body = {
+        "source_id": sources[0]["id"],
+        "date": parse_date(args.date).isoformat(),
+        "minutes": minutes,
+    }
+    out = _write(ctx, "PUT", "/api/freelance/client-timer", body, "task client")
+    if out is not None:
+        ctx.emit({"action": "task client", "client_timer": out})
+        gap = "" if out["gap"] is None else f", gap {out['gap']:+d} min"
+        ctx.say(
+            f"client    {out['date']} {out['source_name']} · typed {fmt_minutes(out['minutes'])}"
+            f", mine {fmt_minutes(out['my_minutes'])}{gap}"
+        )
+    return EXIT_OK
+
+
+def cmd_guide(ctx: Ctx, args) -> int:
+    """Print the guide for agents (docs/AGENT_GUIDE.md): the model, the rules, the recipes."""
+    path = Path(__file__).resolve().parent.parent / "docs" / "AGENT_GUIDE.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Fail(f"the guide is not where it should be ({path}): {exc}") from exc
+    print(text)
+    return EXIT_OK
+
+
 def _rule_body(args, valid_from: date) -> dict:
     body: dict = {"valid_from": valid_from.isoformat(), "counts_machine": bool(args.machine)}
     if args.min_hours is not None:
@@ -1472,7 +1919,7 @@ def cmd_project_new(ctx: Ctx, args) -> int:
         raise Fail(f"no income source named {args.source!r}")
     start = parse_date(args.valid_from) if args.valid_from else date.today()
     body = {"source_id": sources[0]["id"], "name": args.name, "rule": _rule_body(args, start)}
-    p = _write(ctx, "POST", "/api/freelance/projects", body, "project new")
+    p = _write(ctx, "POST", "/api/freelance/projects", body, "project new", adds=True)
     if p is not None:
         ctx.emit({"action": "project new", "project": p})
         ctx.say(f"new project  {p['source_name']} / {p['name']} · {rule_line(p['rules'][0])}")
@@ -1512,7 +1959,7 @@ def _common(parser: argparse.ArgumentParser, *, write: bool, top: bool = False) 
             "--dry-run",
             action="store_true",
             default=default(False),
-            help="print the request and the resulting day; write nothing",
+            help="print the request a write would send (for a day, also the result); write nothing",
         )
 
 
@@ -1631,7 +2078,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     task = sub.add_parser(
         "task",
-        help="tasks: list, show, log, here, leave, machine, submit, verdict",
+        help="tasks: list, show, here, leave, machine, submit, verdict, span, adopt, day, week",
         description="Tasks.",
     )
     _common(task, write=True)
@@ -1678,6 +2125,46 @@ def build_parser() -> argparse.ArgumentParser:
     tv.add_argument("--project", help="when two projects have a task of that name")
     tv.add_argument("--on", metavar="DATE", help="default: today")
     tadd("reopen", cmd_task_reopen, "one step back: off the verdict, or off the submission")
+    tsp = tadd(
+        "span",
+        cmd_task_span,
+        "time of the past: add, move or rm a span of mine or a machine's",
+        named=False,
+    )
+    tsp.add_argument("what", choices=("add", "move", "rm"))
+    tsp.add_argument("ref", metavar="NAME|ID", help="add: the task; move, rm: b12 or m7")
+    tsp.add_argument("--project", help="(add) when two projects have a task of that name")
+    tsp.add_argument("--from", dest="start", metavar="T", help="20:28 or 2026-12-02T20:28")
+    tsp.add_argument("--to", dest="end", metavar="T", help="left out on a machine span: it runs")
+    tsp.add_argument("--machine", action="store_true", help="(add) a machine span, not mine")
+    tsp.add_argument("--label", help="(add --machine) which machine: 1A, 1B")
+    tsp.add_argument(
+        "--end-source",
+        choices=("typed", "file", "seen"),
+        help="where a machine span's end comes from (add: typed; move: as it was)",
+    )
+    tsp.add_argument("--hours", type=float, metavar="H", help="(add) time of mine with no times")
+    tsp.add_argument("--on", metavar="DATE", help="(add --hours) its day")
+    tsp.add_argument("--note", help="(add) a note on the block")
+    tad = tadd(
+        "adopt", cmd_task_adopt, "give a block that exists to a task (or --off)", named=False
+    )
+    tad.add_argument("id", metavar="ID", help="the block, as `task day` prints it: b12")
+    tad.add_argument("name", metavar="NAME", nargs="?")
+    tad.add_argument("--project", help="when two projects have a task of that name")
+    tad.add_argument("--off", action="store_true", help="take the block off its task")
+    tdy = tadd(
+        "day", cmd_task_day, "every span of a day, with ids, and what it adds up to", named=False
+    )
+    tdy.add_argument("date", metavar="DATE", nargs="?", help="default: today")
+    twk = tadd(
+        "week", cmd_task_week, "the same for the week (Monday to Sunday) of a day", named=False
+    )
+    twk.add_argument("date", metavar="DATE", nargs="?", help="default: today")
+    tcl = tadd("client", cmd_task_client, "the client timer's total of a day, typed", named=False)
+    tcl.add_argument("date", metavar="DATE")
+    tcl.add_argument("total", metavar="H:MM|none")
+    tcl.add_argument("--source", help="when several income sources have projects")
 
     project = sub.add_parser(
         "project", help="projects: list, new, rule", description="Projects and their rules."
@@ -1716,6 +2203,7 @@ def build_parser() -> argparse.ArgumentParser:
     prule.add_argument("--source", help="when two sources have a project of that name")
     rule_args(prule, required_from=True)
 
+    add("guide", cmd_guide, "how Kronos works, for an agent: the model, the rules, the recipes")
     bk = add("backup", cmd_backup, "download a JSON snapshot", write=True)
     bk.add_argument("--out", help="file to write (default: ./kronos_backup_<target>_<date>.json)")
     rs = add(

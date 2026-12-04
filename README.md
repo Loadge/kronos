@@ -375,7 +375,20 @@ python bin/kronos.py task                                   # the open tasks, wi
 python bin/kronos.py task log "task A"                      # its log as a Markdown table
 python bin/kronos.py task submit "task A"
 python bin/kronos.py task verdict "task A" accepted
+
+python bin/kronos.py guide                                  # how Kronos works, for an agent
+python bin/kronos.py task span add "task A" --from 2026-11-24T19:07 --to 2026-11-24T19:16
+python bin/kronos.py task span add "task A" --machine --from 2026-11-24T20:28 --to 2026-11-25T01:12
+python bin/kronos.py task week 2026-11-24                   # every span of that week, with ids
+python bin/kronos.py task span move b1 --to 19:20           # correct one end of a span
+python bin/kronos.py task adopt b5 "task B"                 # a block that exists goes to a task
+python bin/kronos.py task client 2026-11-24 1:38            # what the client's timer showed
 ```
+
+An agent that has to rebuild time from another record (a Markdown log, notes, a spreadsheet)
+starts with `kronos.py guide`, which prints [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md): the
+model, what Kronos refuses and the recipe. Kronos does not import files; the agent reads the
+record and writes the spans.
 
 - **Targets.** `--target local|int|prod` (default `local`). URLs come from `KRONOS_LOCAL_URL`,
   `KRONOS_INT_URL`, `KRONOS_PROD_URL` — in the environment or in a git-ignored `kronos.env`
@@ -386,8 +399,10 @@ python bin/kronos.py task verdict "task A" accepted
   look like (`POST /api/entries/preview`, `dry_run` on the clock endpoints, the holiday
   preview) — nothing is written.
 - **A write to `prod` takes a backup first** — `GET /api/backup` into `backups/prod/` (or
-  `KRONOS_BACKUP_DIR`), the newest 50 kept — and refuses to go on if that fails. `restore`
-  wipes before loading, so it takes that backup on every target and needs `--yes`.
+  `KRONOS_BACKUP_DIR`), the newest 50 kept — and refuses to go on if that fails. A backup taken
+  less than ten minutes ago is reused, so an agent that makes many small writes does not fill
+  the folder with its own snapshots. `restore` wipes before loading, so it always takes a fresh
+  backup, on every target, and needs `--yes`.
 - `log` on a date that is already logged fails unless `--replace`; a range of dates takes one
   leave type and never overwrites. Dates are `2026-10-27`, `today`, `yesterday` or `A..B`.
 - **Tasks.** A task is named, any case; `--project` tells two of the same name apart. A
@@ -459,6 +474,8 @@ batch.
 | `PUT · DELETE /api/freelance/machine-spans/{id}` | Correct or delete a machine span afterwards |
 | `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |
 | `GET /api/freelance/tasks/{id}/log` | Every span of the task, oldest first |
+| `POST /api/freelance/tasks/{id}/machine-spans` | A machine span written as it was, in one call, for time that is rebuilt afterwards (the same start twice is a 409) |
+| `GET /api/freelance/spans?from&to` | Every span that touches those days, oldest first: my blocks with or without a task and the machine spans of every task, each with its id (`b12`, `m7`) |
 | `GET · PUT /api/freelance/client-timer` | What the client's own timer showed for a day of a source, typed (`minutes` null takes it away), with my clock of that day and the gap |
 | `GET /api/freelance/bench?day` | Everything the bench draws for a day, in one call: the server's now, my running time, the open and submitted tasks, my blocks, the projects and the client timer |
 | `GET /api/freelance/tax-years` · `GET · PUT · DELETE /api/freelance/tax-years/{year}` | The tax inputs in force for a year (own, inherited, or the defaults) |

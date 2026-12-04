@@ -11,6 +11,8 @@ span are counted up to now.
     /api/freelance/timer               my running time; POST /timer/stop turns it into blocks
     /api/freelance/tasks/{id}/machine/ start, seen, end: the task's machine
     /api/freelance/machine-spans/{id}  correct or delete a span afterwards
+    /api/freelance/tasks/{id}/machine-spans   write a span of the past as it was, in one call
+    /api/freelance/spans               every span between two days, mine and the machines'
     /api/freelance/tasks/{id}/submit   and /verdict, /reopen: what happened to the task
     /api/freelance/tasks/{id}/log      every span of the task, in order
     /api/freelance/client-timer        the client timer's total of a day, typed, and the gap
@@ -58,6 +60,7 @@ from app.schemas import (
     MachineStartIn,
     ProjectRuleIn,
     ProjectRuleOut,
+    SpanOut,
     SubmitIn,
     TaskBlockOut,
     TaskLogRow,
@@ -657,6 +660,111 @@ def machine_end(
     session.commit()
     session.refresh(span)
     return _span_out(span, now)
+
+
+@router.post(
+    "/tasks/{task_id}/machine-spans",
+    response_model=MachineSpanOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_span(
+    task_id: int, body: MachineSpanUpdate, session: Session = Depends(get_session)
+) -> MachineSpanOut:
+    """Write a machine span as it was, finished or still running: for time that is rebuilt
+    afterwards, where ``machine/start`` and ``machine/end`` would be two calls and a running
+    span in between. A span of the same task with the same start and the same label is a 409, so a
+    write that is repeated does not double the time, and two machines that started in the same
+    minute are told apart by their labels."""
+    task = _task_or_404(session, task_id)
+    now = _now()
+    for moment in (body.started_at, body.ended_at, body.last_seen_at, body.noticed_at):
+        _moment(moment, now)
+    label = (body.label or "").strip() or None
+    if any(m.started_at == body.started_at and m.label == label for m in task.machine_spans):
+        which = f" labelled {label!r}" if label else ""
+        raise _conflict(
+            f"{task.name!r} already has a machine span{which} that starts at "
+            f"{body.started_at.isoformat(sep=' ', timespec='minutes')}"
+        )
+    span = MachineSpan(
+        task_id=task.id,
+        started_at=body.started_at,
+        ended_at=body.ended_at,
+        end_source=body.end_source,
+        last_seen_at=body.last_seen_at,
+        noticed_at=body.noticed_at,
+        label=(body.label or "").strip() or None,
+    )
+    session.add(span)
+    session.commit()
+    session.refresh(span)
+    return _span_out(span, now)
+
+
+@router.get("/spans", response_model=list[SpanOut])
+def list_spans(
+    from_: date = Query(..., alias="from"),
+    to: date | None = None,
+    session: Session = Depends(get_session),
+) -> list[SpanOut]:
+    """Every span that touches the days ``from`` to ``to`` (one day when ``to`` is left out),
+    oldest first: my blocks, with or without a task, and the machine spans of every task,
+    whatever its state. What an agent reads to check the time it wrote."""
+    to = to or from_
+    if to < from_:
+        raise _refuse("to must not be before from")
+    now = _now()
+    lo = datetime(from_.year, from_.month, from_.day)
+    hi = datetime(to.year, to.month, to.day) + timedelta(days=1)
+    out: list[SpanOut] = []
+    for b in session.scalars(
+        select(FreelanceBlock).where(FreelanceBlock.date >= from_, FreelanceBlock.date <= to)
+    ):
+        timed = bool(b.start_time and b.end_time)
+        out.append(
+            SpanOut(
+                id=f"b{b.id}",
+                kind="me",
+                date=b.date,
+                start=_at(b.date, b.start_time) if timed else None,
+                end=_at(b.date, b.end_time) if timed else None,
+                minutes=b.minutes,
+                running=False,
+                source_id=b.source_id,
+                source_name=b.source.name,
+                project_name=None if b.task is None else b.task.project.name,
+                task_id=b.task_id,
+                task_name=None if b.task is None else b.task.name,
+                label=None,
+                end_source=None,
+                notes=b.notes,
+            )
+        )
+    for m in session.scalars(select(MachineSpan).where(MachineSpan.started_at < hi)):
+        if (m.ended_at or now) < lo:
+            continue
+        project = m.task.project
+        out.append(
+            SpanOut(
+                id=f"m{m.id}",
+                kind="machine",
+                date=m.started_at.date(),
+                start=m.started_at,
+                end=m.ended_at,
+                minutes=_span_out(m, now).minutes,
+                running=m.is_running,
+                source_id=project.source_id,
+                source_name=project.source.name,
+                project_name=project.name,
+                task_id=m.task_id,
+                task_name=m.task.name,
+                label=m.label,
+                end_source=m.end_source,
+                notes=None,
+            )
+        )
+    out.sort(key=lambda s: (s.start or datetime(s.date.year, s.date.month, s.date.day), s.id))
+    return out
 
 
 @router.put("/machine-spans/{span_id}", response_model=MachineSpanOut)

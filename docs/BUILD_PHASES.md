@@ -59,12 +59,12 @@ it for the history of a decision, not by default). This file keeps only open and
 ## Open phases
 
 Suggested order (2026-12-03; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 and 63 archived (57 superseded by 58); 65 to 68 (tasks and parallel time) come first, in that order;
+37 to 58 and 63 archived (57 superseded by 58); 65 to 69 (tasks and parallel time) come first, in that order;
 59 is the next large one after them, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
 
-### Tasks and parallel time: Phases 65 to 68 (planned 2026-12-03)
+### Tasks and parallel time: Phases 65 to 69 (planned 2026-12-03)
 
 **Why.** A client now pays per task, and counts a task's time in its own way: the hours I work on it plus the hours
 its machine works on it (a model writing an answer), even while I am on another task. Two or three tasks run at
@@ -128,16 +128,17 @@ Data, API and CLI, with no new screen. From this phase on the task's session wri
 `tests/fixtures/eras` after the migration. Two tasks in parallel with spans counted by hand give the task hours
 and the clock of the hand count, with overlaps and a midnight in them.
 
-**Not in this phase.** The money of a task (Phase 67): until then a block bills at its source's rate, with or
+**Not in this phase.** The money of a task (Phase 68): until then a block bills at its source's rate, with or
 without a task. Refusing two blocks that overlap comes with the bench (Phase 66), where blocks are corrected:
 here the buttons cannot make an overlap, and a block typed by hand is stored as typed.
 
-**Known limits.** A write to PROD from the CLI takes a backup first, and the newest 50 are kept: a day of task
+**Known limits.** (Solved in Phase 67: a backup younger than ten minutes is reused.) A write to PROD from the
+CLI takes a backup first, and the newest 50 are kept: a day of task
 commands can fill that folder by itself. Whether those writes keep the rule is Miguel's call.
 
 ### Phase 66 — The bench
 
-The page where the tasks are driven and corrected. It sits at the top of the Freelance page until Phase 68.
+The page where the tasks are driven and corrected. It sits at the top of the Freelance page until Phase 69.
 
 **What.**
 - One lane per open task and one for me: my time solid, machine time pale, a pause as a gap. A gauge per task,
@@ -160,9 +161,37 @@ The page where the tasks are driven and corrected. It sits at the top of the Fre
 **Checks.** The geometry audit measures the bench at 1280 and 375 px. Pointer tests drag a span and the keyboard
 test does the same. A planted bad style turns the audit red.
 
-**Not in this phase.** Money (Phase 67) and the switch (Phase 68).
+**Not in this phase.** Money (Phase 68) and the switch (Phase 69).
 
-### Phase 67 — What a task pays
+### Phase 67 — Kronos for agents
+
+Kronos is driven by an agent first and by a person second (Miguel, 2026-12-04). An agent with the CLI has to be
+able to read any record of the past (a Markdown log, notes, a spreadsheet) and write it into Kronos, however many
+calls it takes. Kronos does not import files: the formats never repeat, and an agent reads them better than a
+parser would.
+
+**What.**
+- `kronos.py guide` prints `docs/AGENT_GUIDE.md`: the model, what Kronos refuses and what to do about it, and
+  the recipe to rebuild a week from another record.
+- Time of the past, written without touching my running time: `task span add` (mine, with times or as hours,
+  split at midnight; or a machine's, in one call), `task span move`, `task span rm`.
+- `task adopt` gives a block that already exists to a task, since a block over another is refused.
+- `task day` and `task week` read every span back with its id, and add up my clock per source and the minutes
+  per task, so the agent can compare with its record. `task client` types the client timer's total of a day.
+- A machine span written twice is refused, like a block over another, so a run that is repeated doubles nothing.
+- A write to PROD reuses a safety backup younger than ten minutes. An agent that makes a hundred writes used to
+  leave a hundred snapshots and push the older ones out of the 50 that are kept.
+
+**Checks.** A week rebuilt from nothing and another rebuilt over blocks that already exist, with the totals of
+a hand count. Every command line of the guide parses. An agent that has only the guide rebuilds a real day on a
+local copy.
+
+**Not in this phase.** Money (Phase 68). A screen to do the same by hand: the bench corrects one span at a time,
+and that is enough for a person.
+
+### Phase 68 — What a task pays
+
+The rule and its figures come first through the API and the CLI; the card in Options comes with them.
 
 **What.**
 - The pay rule on the project's card in Options: "By the hour" shows a rate and nothing else; "Per task" shows
@@ -177,7 +206,7 @@ task that awaits its verdict. Where a one-off extra (a bonus) is typed.
 
 **Checks.** The three shapes of rule against figures worked out by hand, and a Kronos without tasks to the cent.
 
-### Phase 68 — Two sides, one switch
+### Phase 69 — Two sides, one switch
 
 **What.** The Employee / Freelance pill leaves the page heads and becomes one switch in the header. Each side has
 its own tabs, the bench is the first page of the freelance side, and Days keeps both lives on its ribbon.
