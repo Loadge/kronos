@@ -850,7 +850,7 @@ class TestWhatTheGuideSaysIsTrue:
         # The synopsis line is a template, not a command.
         commands = [x for x in lines if "<command>" not in x]
         assert len(lines) - len(commands) == 1
-        assert len(commands) == 26  # counted by hand: a guide that lost a block fails here
+        assert len(commands) == 29  # counted by hand: a guide that lost a block fails here
         funcs = set()
         for line in commands:
             argv = shlex.split(line, comments=True)[2:]

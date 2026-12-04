@@ -194,17 +194,34 @@ and that is enough for a person.
 The rule and its figures come first through the API and the CLI; the card in Options comes with them.
 
 **What.**
-- The pay rule on the project's card in Options: "By the hour" shows a rate and nothing else; "Per task" shows
-  the amount on submit and on acceptance, and `+ Add hourly part` opens the rate with the hours it applies to.
-  The rule has a start date and keeps its history.
-- A block with a task bills nothing by itself: the task bills through its rule. Weeks, Year, the Dashboard and
-  the projection read it, and each task and project shows its money per hour of mine.
+- The project's dated rule also says how it pays. "By the hour" is today's: the blocks bill at the source's
+  rate. "Pays per task" has an amount on submit, an amount on acceptance and, behind `+ Add hourly part`, a
+  rate with the hours it applies to (from an hour, up to an hour). One rule, one date: when the client changes
+  how it counts or how it pays, a new rule is added and the tasks already submitted keep theirs.
+- The money of a task follows its state and is never typed. Submitted: the amount on submit and the hourly
+  part, on the day it was submitted. Accepted: the amount on acceptance, on the day of the verdict. Rejected:
+  it keeps what the submit paid. Given up, or submitted under the minimum: nothing.
+- A block of a task that is paid per task bills nothing by itself; its minutes are still my hours. Every sum
+  reads the task's money as lines of their own, on the server and in the page (Weeks, Year, the Dashboard).
+- Each task answers what it earned, what acceptance would add and its money per hour of mine, through the API
+  and `kronos.py task`. The bench shows it on the folded line of a submitted task, and the rule card and the
+  new-project form have the fields.
+- The backup goes up to version 9 to carry the rule's new fields.
 
-**To decide in the phase.** How a payout meets tasks: today it is one per source and week, and a payout can
-cover tasks of several weeks. It waits for the first payout under the new rule. How the projection counts a
-task that awaits its verdict. Where a one-off extra (a bonus) is typed.
+**Decided in the phase (Miguel said to decide, 2026-12-04).**
+- A payout still wins its week: a source and week with a payout counts the payout and nothing else, so the
+  events of tasks dated in that week are not added. A payout that covers tasks of several weeks is typed on
+  the week it arrived, and the other weeks keep their events as estimates until someone types theirs. If the
+  first real payout shows this is wrong, the rule changes here and in `money_lines`.
+- What acceptance would add is shown on the task as its own figure and is not in the year's projection.
+- A one-off extra has no field. It is typed as a payout of its week.
 
 **Checks.** The three shapes of rule against figures worked out by hand, and a Kronos without tasks to the cent.
+
+**Known limits.** The printed freelance timesheet lists blocks, so a task paid per task shows there with its
+hours and no money. An open task's blocks bill 0 or the rate depending on the rule in force today, so a rule
+added later with an earlier date changes what an open task shows. The API accepts a verdict dated before the
+submission.
 
 ### Phase 69 — Two sides, one switch
 

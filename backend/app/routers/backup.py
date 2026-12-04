@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 7):
+The backup format is intentionally simple (version 9):
 {
-  "version": 7,
+  "version": 9,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -29,6 +29,11 @@ The backup format is intentionally simple (version 7):
   "freelance_timer": { "task_id": 1, "started_at": "2026-03-02T21:00:00" },
   "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
 }
+
+Version 9 adds to every rule of ``freelance_projects`` what a task pays: ``pay_per_task`` and, when
+it is on, ``on_submit``, ``on_accept``, ``hourly_rate``, ``hourly_from`` and ``hourly_cap``. A rule
+that says an amount without ``pay_per_task``, or an hourly limit without ``hourly_rate``, is a 422.
+A file of versions 1 to 8 has none of them: its rules are by the hour, as they always were.
 
 Version 8 adds ``freelance_client_timer``: what the client's own timer showed for a day of a
 source, typed by hand. It is data, so every restore wipes it; a row of an unknown source is a
@@ -294,6 +299,12 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
                     "counts_machine": bool(r.counts_machine),
                     "min_hours": r.min_hours,
                     "target_hours": r.target_hours,
+                    "pay_per_task": bool(r.pay_per_task),
+                    "on_submit": r.on_submit,
+                    "on_accept": r.on_accept,
+                    "hourly_rate": r.hourly_rate,
+                    "hourly_from": r.hourly_from,
+                    "hourly_cap": r.hourly_cap,
                 }
                 for r in pr.rules
             ],
@@ -638,6 +649,12 @@ def restore_backup(
                         counts_machine=r.counts_machine,
                         min_hours=r.min_hours,
                         target_hours=r.target_hours,
+                        pay_per_task=r.pay_per_task,
+                        on_submit=r.on_submit,
+                        on_accept=r.on_accept,
+                        hourly_rate=r.hourly_rate,
+                        hourly_from=r.hourly_from,
+                        hourly_cap=r.hourly_cap,
                     )
                     for r in pr.rules
                 ],

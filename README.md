@@ -316,7 +316,9 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 8**. Version 8 brought the client timer's totals of a day, typed by
+Backups are **version 9**. Version 9 brought what a task pays: every project rule carries
+`pay_per_task` and, when it is on, `on_submit`, `on_accept`, `hourly_rate`, `hourly_from` and
+`hourly_cap`; a file of an older version has none, and its rules are by the hour. Version 8 brought the client timer's totals of a day, typed by
 hand (`freelance_client_timer`); they are data, so a restore wipes them. Version 7 brought the tasks: the projects of the sources with their
 dated rules, the tasks, the task of a block, the machine spans and my running time. Tasks,
 spans and the running time are data, so a restore wipes them; projects go with the sources.
@@ -475,6 +477,7 @@ batch.
 | `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |
 | `GET /api/freelance/tasks/{id}/log` | Every span of the task, oldest first |
 | `POST /api/freelance/tasks/{id}/machine-spans` | A machine span written as it was, in one call, for time that is rebuilt afterwards (the same start twice is a 409) |
+| `GET /api/freelance/task-money` | What the tasks paid per task earned, one row per event that counts (an event in a week its source has a payout for is left out): the lines the page adds to its sums next to the blocks |
 | `GET /api/freelance/spans?from&to` | Every span that touches those days, oldest first: my blocks with or without a task and the machine spans of every task, each with its id (`b12`, `m7`) |
 | `GET · PUT /api/freelance/client-timer` | What the client's own timer showed for a day of a source, typed (`minutes` null takes it away), with my clock of that day and the gap |
 | `GET /api/freelance/bench?day` | Everything the bench draws for a day, in one call: the server's now, my running time, the open and submitted tasks, my blocks, the projects and the client timer |

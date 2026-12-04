@@ -376,6 +376,7 @@ function app() {
     sources: [],          // income sources (archived included; pickers filter)
     blocks: [],           // every freelance block, loaded with the entries
     payouts: [],          // every weekly payout, loaded next to the blocks
+    taskMoney: [],        // what the tasks paid per task earned, one row per event, loaded with them
     daysWeekOpen: {},     // Days > Freelance: week key (its Monday) -> days shown by hand; unset = only the current week shows its days
     daysWeekOpenQ: {},    // the same while the notes search has text (unset = open, so a hit is never hidden); emptied when the search clears
     daysWave: {},         // week key -> ms of delay, for the wave after the bezel's + or -: its ticks light and its rows fade in; emptied after
@@ -3235,6 +3236,7 @@ function app() {
           this.api('GET', '/api/entries'), this.api('GET', '/api/plans'),
           this.api('GET', '/api/freelance/blocks').catch(() => this.blocks),
           this.api('GET', '/api/freelance/payouts').catch(() => { payoutsRead = false; return this.payouts; }),
+          this.loadTaskMoney(),
         ]);
         this.entries = entries;
         this.plans = plans;
@@ -3975,7 +3977,7 @@ function app() {
     },
     async reloadFlData() {
       try {
-        const [blocks, payouts] = await Promise.all([this.api('GET', '/api/freelance/blocks'), this.api('GET', '/api/freelance/payouts')]);
+        const [blocks, payouts] = await Promise.all([this.api('GET', '/api/freelance/blocks'), this.api('GET', '/api/freelance/payouts'), this.loadTaskMoney()]);
         this.blocks = blocks;
         this.payouts = payouts;
       } catch (e) { this.error = e.message; }
@@ -5436,6 +5438,7 @@ function app() {
       this.entries = [];
       this.blocks = [];
       this.payouts = [];
+      this.taskMoney = [];
       this.anSeries = null;
       this._flStale = true;
     },
@@ -5531,7 +5534,19 @@ function app() {
         if (opts.to && p.week_end > opts.to) continue;
         lines.push({ date: p.week_end, source_id: p.source_id, minutes: 0, eur: p.amount_eur, paid: true, block: null });
       }
+      // What a task paid per task earned is a line of its own on the day it earned it; the server
+      // already left out the ones a payout of that week replaces.
+      for (const e of this.taskMoney) {
+        if (opts.sources && !opts.sources.has(e.source_id)) continue;
+        if (opts.from && e.date < opts.from) continue;
+        if (opts.to && e.date > opts.to) continue;
+        lines.push({ date: e.date, source_id: e.source_id, minutes: 0, eur: e.amount_eur, paid: false, block: null, task: e.task_id });
+      }
       return lines;
+    },
+    // Kept as it was when it cannot be read: a sum that loses its task money in silence is worse than a stale one
+    async loadTaskMoney() {
+      try { this.taskMoney = await this.api('GET', '/api/freelance/task-money'); } catch { /* keep the last answer */ }
     },
     // A missing rate is null: it adds nothing and is counted, never read as zero euros silently.
     lineEur(lines) { return Math.round(lines.reduce((s, l) => s + (l.eur || 0), 0) * 100) / 100; },

@@ -64,11 +64,13 @@ from app.schemas import (
     SubmitIn,
     TaskBlockOut,
     TaskLogRow,
+    TaskPayEventOut,
+    TaskPayOut,
     TimerOut,
     TimerStopOut,
     VerdictIn,
 )
-from app.services import currencies
+from app.services import currencies, freelance
 from app.services import tasks as task_figures
 from app.services.clock import local_now
 
@@ -156,6 +158,12 @@ def _project_out(p: FreelanceProject) -> FreelanceProjectOut:
                 counts_machine=bool(r.counts_machine),
                 min_hours=r.min_hours,
                 target_hours=r.target_hours,
+                pay_per_task=bool(r.pay_per_task),
+                on_submit=r.on_submit,
+                on_accept=r.on_accept,
+                hourly_rate=r.hourly_rate,
+                hourly_from=r.hourly_from,
+                hourly_cap=r.hourly_cap,
             )
             for r in p.rules
         ],
@@ -214,6 +222,12 @@ def create_project(
                 counts_machine=rule.counts_machine,
                 min_hours=rule.min_hours,
                 target_hours=rule.target_hours,
+                pay_per_task=rule.pay_per_task,
+                on_submit=rule.on_submit,
+                on_accept=rule.on_accept,
+                hourly_rate=rule.hourly_rate,
+                hourly_from=rule.hourly_from,
+                hourly_cap=rule.hourly_cap,
             )
         ],
     )
@@ -270,6 +284,12 @@ def set_rule(
     rule.counts_machine = body.counts_machine
     rule.min_hours = body.min_hours
     rule.target_hours = body.target_hours
+    rule.pay_per_task = body.pay_per_task
+    rule.on_submit = body.on_submit
+    rule.on_accept = body.on_accept
+    rule.hourly_rate = body.hourly_rate
+    rule.hourly_from = body.hourly_from
+    rule.hourly_cap = body.hourly_cap
     session.commit()
     session.refresh(project)
     return _project_out(project)
@@ -333,28 +353,13 @@ def task_out(
     timer = _timer(session)
     mine = timer is not None and timer.task_id == task.id
     blocks = sorted(task.blocks, key=lambda b: (b.date, b.start_time or "", b.id))
-    my_spans = [
-        (_at(b.date, b.start_time), _at(b.date, b.end_time))
-        for b in blocks
-        if b.start_time and b.end_time
-    ]
-    untimed = sum(b.minutes for b in blocks if not (b.start_time and b.end_time))
-    if mine:
-        my_spans.append((timer.started_at, now))
-    machine = [(m.started_at, m.ended_at or now) for m in task.machine_spans]
     project = task.project
     rule = project.rule_on(task.submitted_on or now.date())
     counts_machine = bool(rule.counts_machine) if rule else False
     min_hours = rule.min_hours if rule else None
     target_hours = rule.target_hours if rule else None
-    f = task_figures.task_figures(
-        my_spans=my_spans,
-        untimed_minutes=untimed,
-        machine_spans=machine,
-        counts_machine=counts_machine,
-        min_hours=min_hours,
-        target_hours=target_hours,
-    )
+    f = freelance.task_time(task, rule, now, timer.started_at if mine else None)
+    pay = _pay_out(task, rule, f)
     return FreelanceTaskOut(
         id=task.id,
         project_id=project.id,
@@ -380,6 +385,43 @@ def task_out(
         machine_running=any(m.is_running for m in task.machine_spans),
         blocks=[_block_row(b) for b in blocks],
         machine_spans=[_span_out(m, now) for m in task.machine_spans],
+        pay=pay,
+    )
+
+
+def _pay_out(task: FreelanceTask, rule, f: task_figures.Figures) -> TaskPayOut:
+    """What the task pays: the events of its per-task rule, or what its blocks bill by the
+    hour."""
+    currency = task.project.source.currency
+    p = freelance.task_pay_of(task, rule, f)
+    if rule is not None and rule.pay_per_task:
+        return TaskPayOut(
+            per_task=True,
+            currency=currency,
+            earned=p.earned,
+            pending=p.pending,
+            unpaid_reason=p.unpaid_reason,
+            per_hour_of_mine=p.per_hour_of_mine,
+            events=[
+                TaskPayEventOut(
+                    date=e.date,
+                    kind=e.kind,
+                    amount=e.amount,
+                    amount_eur=freelance.amount_eur_on(e.amount, currency, e.date),
+                )
+                for e in p.events
+            ],
+        )
+    earned = currencies.quantize(sum(b.amount for b in task.blocks), currency)
+    per_hour = round(earned / (f.my_minutes / 60.0), 2) if earned and f.my_minutes else None
+    return TaskPayOut(
+        per_task=False,
+        currency=currency,
+        earned=earned,
+        pending=0.0,
+        unpaid_reason=None,
+        per_hour_of_mine=per_hour,
+        events=[],
     )
 
 

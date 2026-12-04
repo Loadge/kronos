@@ -1,5 +1,36 @@
 <!-- The bench: the tasks that run in parallel, seen and driven from one screen (bench.js).
      It sits under the Freelance page head and shows whether or not an income source has blocks. -->
+{# What a task pays: the fields of a rule (the rule card and the new project), `m` being the Alpine object they edit. #}
+{% macro pay_fields(m) %}
+            <label class="bn-check bn-paychk"><input type="checkbox" x-model="{{ m }}.pay"> Pays per task</label>
+            <template x-if="{{ m }}.pay">
+              <div class="bn-sub">
+                <label>On submit
+                  <input type="text" inputmode="decimal" x-model="{{ m }}.onSubmit" autocomplete="off">
+                </label>
+                <label>On acceptance
+                  <input type="text" inputmode="decimal" x-model="{{ m }}.onAccept" autocomplete="off">
+                </label>
+              </div>
+            </template>
+            <template x-if="{{ m }}.pay && !{{ m }}.hourly">
+              <button type="button" class="bn-btn bn-btn--sm bn-addpart" @click="{{ m }}.hourly = true">+ Add hourly part</button>
+            </template>
+            <template x-if="{{ m }}.pay && {{ m }}.hourly">
+              <div class="bn-sub">
+                <label>Rate per hour
+                  <input type="text" inputmode="decimal" x-model="{{ m }}.rate" autocomplete="off">
+                </label>
+                <label>From hour
+                  <input type="text" inputmode="decimal" x-model="{{ m }}.hfrom" autocomplete="off">
+                </label>
+                <label>Up to hour
+                  <input type="text" inputmode="decimal" x-model="{{ m }}.cap" autocomplete="off">
+                </label>
+                <button type="button" class="bn-btn bn-btn--sm bn-addpart" @click="benchHourlyOff({{ m }})">Remove hourly part</button>
+              </div>
+            </template>
+{% endmacro %}
 <template x-if="benchV">
 <section class="bn" aria-label="Bench" data-testid="bench" :data-pending="(benchOv || benchTyping) ? '1' : null" @keydown.escape="benchEsc($event)">
 
@@ -55,6 +86,7 @@
           <label>Target hours
             <input type="text" inputmode="decimal" x-model="benchNew.target" autocomplete="off">
           </label>
+          {{ pay_fields('benchNew') }}
         </div>
       </template>
       <button type="submit" class="btn-action btn-action--outline">Create task</button>
@@ -99,6 +131,7 @@
             <label>Target hours
               <input type="text" inputmode="decimal" x-model="benchRule.target" autocomplete="off">
             </label>
+            {{ pay_fields('benchRule') }}
           </div>
           <button type="submit" class="btn-action btn-action--outline">Save</button>
         </form>

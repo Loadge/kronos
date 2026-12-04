@@ -453,6 +453,29 @@ def _refuse_overlap(
         )
 
 
+@router.get("/task-money")
+def task_money(session: Session = Depends(get_session)) -> list[dict]:
+    """The money of the tasks that are paid per task, one row per event that counts (what a
+    task pays when it is submitted and when it is accepted), oldest first. An event dated in a
+    week its source has a payout for is not here: the payout is what was paid that week. The
+    page adds these rows to its sums next to the blocks; they are the same lines the server's
+    own totals count."""
+    paid_weeks = {(p.source_id, p.week_start) for p in session.scalars(select(FreelancePayout))}
+    lines = freelance.task_lines(session, date.min, date.max, paid_weeks)
+    lines.sort(key=lambda ln: (ln.date, ln.task_id))
+    return [
+        {
+            "date": ln.date.isoformat(),
+            "source_id": ln.source_id,
+            "task_id": ln.task_id,
+            "amount": ln.amount,
+            "currency": ln.currency,
+            "amount_eur": ln.eur,
+        }
+        for ln in lines
+    ]
+
+
 @router.get("/blocks", response_model=list[FreelanceBlockOut])
 def list_blocks(
     from_: date | None = Query(None, alias="from"),

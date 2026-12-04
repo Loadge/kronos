@@ -187,7 +187,7 @@ class TestDryRunAndSafety:
         run("--target", "prod", "task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
         (snapshot,) = prod.glob("kronos_backup_*.json")
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["version"] == 8 and before["freelance_timer"] is None  # taken before
+        assert before["version"] == 9 and before["freelance_timer"] is None  # taken before
         run("--target", "int", "task", "leave", "--at", f"{YESTERDAY}T10:05")
         assert not (run.backups / "int").exists()
 
@@ -214,3 +214,111 @@ class TestErrors:
         bad = run("task", "here", "cli task A", "--at", "half past ten", check=False)
         assert bad.returncode == 2
         assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
+
+
+DAY2 = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+DAY3 = (datetime.date.today() - datetime.timedelta(days=3)).isoformat()
+
+
+class TestMoney:
+    """A project that pays per task: the rule, the line of a task and the money of a week."""
+
+    def _project(self, run, name, *flags):
+        return run("project", "new", name, "--source", SOURCE, "--from", "2024-01-01", *flags)
+
+    def test_the_rule_is_said_in_the_words_of_the_page(self, run):
+        out = self._project(
+            run, "CLI Pay", "--per-task", "--on-submit", "100", "--on-accept", "400"
+        ).stdout
+        assert "from 2024-01-01: my time only · pays 100 on submit, 400 on acceptance" in out
+        again = run(
+            "project", "rule", "CLI Pay", "--from", "2025-01-01", "--per-task", "--on-submit",
+            "200", "--hourly-rate", "50", "--hourly-from", "6", "--hourly-cap", "8",
+        ).stdout  # fmt: skip
+        assert "from 2025-01-01: my time only · pays 200 on submit, 50/h from 6 h to 8 h" in again
+        assert "from 2024-01-01: my time only · pays 100 on submit, 400 on acceptance" in again
+        last = run("project", "rule", "CLI Pay", "--from", "2026-01-01").stdout.splitlines()[-1]
+        assert last == "  from 2026-01-01: my time only"
+
+    def test_a_task_shows_what_it_has_earned_as_it_goes(self, run):
+        self._project(run, "CLI Pay", "--per-task", "--on-submit", "100", "--on-accept", "400")
+        run("task", "new", "pay A", "--project", "CLI Pay")
+        run(
+            "task",
+            "span",
+            "add",
+            "pay A",
+            "--from",
+            f"{YESTERDAY}T10:00",
+            "--to",
+            f"{YESTERDAY}T11:00",
+        )
+        assert "earned" not in run("task", "show", "pay A").stdout.splitlines()[0]  # not submitted
+        out = run("task", "submit", "pay A", "--on", YESTERDAY).stdout
+        assert "[submitted]" in out and out.strip().endswith(
+            "· earned 100.00 EUR, 400.00 on acceptance"
+        )
+        out = run("task", "verdict", "pay A", "accepted", "--on", YESTERDAY).stdout
+        assert out.strip().endswith("· earned 500.00 EUR")
+        # The week reads back the money of the events dated in it, per task, in text and JSON.
+        week = run("task", "week", YESTERDAY).stdout
+        assert "task       CLI Pay / pay A  mine 1:00, machine 0:00, earned 500.00 EUR" in week
+        totals = json.loads(run("--json", "task", "week", YESTERDAY).stdout)["totals"]["tasks"]
+        assert totals["CLI Pay / pay A"] == {
+            "mine": 60,
+            "machine": 0,
+            "earned": 500.0,
+            "currency": "EUR",
+        }
+
+    def test_the_hourly_part_pays_the_hours_between_from_and_cap(self, run):
+        self._project(
+            run, "CLI Hourly", "--per-task", "--on-submit", "200", "--hourly-rate", "50",
+            "--hourly-from", "6", "--hourly-cap", "8",
+        )  # fmt: skip
+        run("task", "new", "hour A", "--project", "CLI Hourly")
+        run("task", "span", "add", "hour A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T15:00")
+        out = run("task", "submit", "hour A", "--on", DAY3).stdout
+        # 7 h: 200 on submit + 50 * (7 - 6) = 250
+        assert out.strip().endswith("· earned 250.00 EUR")
+
+    def test_a_task_under_the_minimum_is_unpaid(self, run):
+        self._project(run, "CLI Min", "--per-task", "--on-submit", "100", "--min-hours", "4")
+        run("task", "new", "short A", "--project", "CLI Min")
+        run("task", "span", "add", "short A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T11:00")
+        out = run("task", "submit", "short A", "--on", DAY3).stdout
+        assert out.splitlines()[0].endswith("· 1:00 to the minimum · unpaid: under the minimum")
+        assert "warning   under the minimum of 4 h" in out
+
+    def test_a_task_of_a_rule_by_the_hour_says_nothing_of_money(self, run):
+        self._project(run, "CLI Hour")
+        run("task", "new", "hr A", "--project", "CLI Hour")
+        run("task", "span", "add", "hr A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T09:00")
+        out = run("task", "submit", "hr A", "--on", DAY3).stdout
+        assert "earned" not in out and "unpaid" not in out
+        totals = json.loads(run("--json", "task", "week", DAY3).stdout)["totals"]["tasks"]
+        assert totals["CLI Hour / hr A"] == {"mine": 60, "machine": 0}
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            ["--on-submit", "100"],
+            ["--hourly-rate", "50"],
+            ["--per-task", "--hourly-cap", "8"],
+        ],
+    )
+    def test_flags_that_make_no_sense_exit_2_before_anything_is_written(self, run, flags, base_url):
+        r = run("project", "new", "CLI Bad", "--source", SOURCE, *flags, check=False)
+        assert r.returncode == 2 and ("need" in r.stderr or "only with" in r.stderr)
+        assert "CLI Bad" not in run("project").stdout
+
+    def test_dry_run_shows_the_money_and_writes_nothing(self, run):
+        out = json.loads(
+            run(
+                "--json", "project", "new", "CLI Dry", "--source", SOURCE, "--per-task",
+                "--on-accept", "400", "--dry-run",
+            ).stdout
+        )  # fmt: skip
+        body = out["request"]["body"]["rule"]
+        assert body["pay_per_task"] is True and body["on_accept"] == 400.0
+        assert "CLI Dry" not in run("project").stdout

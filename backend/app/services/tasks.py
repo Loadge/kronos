@@ -11,6 +11,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from app.services import currencies
+
 Span = tuple[datetime, datetime]
 
 LAST_MINUTE = 23 * 60 + 59
@@ -110,3 +112,102 @@ def split_at_midnight(start: datetime, end: datetime) -> list[tuple[date, str, s
 
 def _hhmm(minute: int) -> str:
     return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+@dataclass(frozen=True)
+class PayEvent:
+    date: date
+    kind: str  # "submit" | "hourly" | "accept"
+    amount: float  # in the source's currency, rounded to its decimals
+
+
+@dataclass(frozen=True)
+class TaskPay:
+    events: list[PayEvent]
+    pending: float  # what acceptance would add: on_accept while submitted with no verdict
+    earned: float  # the events added up
+    unpaid_reason: str | None
+    per_hour_of_mine: float | None  # earned / my hours; None when either is zero
+
+
+NO_PAY = TaskPay(events=[], pending=0.0, earned=0.0, unpaid_reason=None, per_hour_of_mine=None)
+
+
+def task_pay(
+    *,
+    pay_per_task: bool,
+    on_submit: float | None,
+    on_accept: float | None,
+    hourly_rate: float | None,
+    hourly_from: float | None,
+    hourly_cap: float | None,
+    submitted_on: date | None,
+    verdict: str | None,
+    verdict_on: date | None,
+    task_minutes: int,
+    my_minutes: int,
+    min_hours: float | None,
+    currency: str = "EUR",
+) -> TaskPay:
+    """What a task pays under a per-task rule, from its state alone.
+
+    Pure: no session, no clock. Every amount is in the source's currency, rounded to its
+    decimals by ``currencies.quantize``. A task with a rule by the hour has no events here: its
+    blocks bill by the hour.
+
+    Worked by hand (a currency with 2 decimals):
+
+    * By the hour (``pay_per_task`` false): events [], pending 0, earned 0.
+    * Not submitted: events [], pending 0.
+    * 100 on submit + 400 on acceptance, no hourly part. Submitted on 2026-03-02: events
+      [(03-02, submit, 100)], earned 100, pending 400. Accepted on 03-09: events
+      [(03-02, submit, 100), (03-09, accept, 400)], earned 500, pending 0. Rejected on 03-09:
+      the submit event stays, earned 100, pending 0. Given up: no events, earned 0.
+    * Fixed 200 on submit + 50 an hour from 6 h to 8 h: a task of 5 h pays 200 (hours above 6:
+      clamp(5, 6, 8) - 6 = 0), of 7 h pays 200 + 50 * 1 = 250, of 10 h pays 200 + 50 * 2 = 300
+      (the cap stops it at 8). Without ``hourly_from`` the hourly part counts from hour 0, so
+      50 an hour on 2.5 h is 125.
+    * Under the minimum (min 4 h, a task of 3 h 59 min): no events, pending 0, unpaid_reason
+      "under the minimum", whatever the verdict is. At exactly 4 h it pays.
+    * Rounding: 33.33 an hour on 1 h 40 min (5/3 h) is 55.55, and 10.005 on submit rounds half
+      away from zero to 10.01.
+    * An event of 0 is left out.
+    """
+    if not pay_per_task or submitted_on is None:
+        return NO_PAY
+    if min_hours is not None and task_minutes < round(min_hours * 60):
+        return TaskPay(
+            events=[],
+            pending=0.0,
+            earned=0.0,
+            unpaid_reason="under the minimum",
+            per_hour_of_mine=None,
+        )
+    if verdict == "given_up":
+        return NO_PAY
+    events: list[PayEvent] = []
+
+    def add(day: date, kind: str, amount: float) -> None:
+        amount = currencies.quantize(amount, currency)
+        if amount:
+            events.append(PayEvent(day, kind, amount))
+
+    if on_submit:
+        add(submitted_on, "submit", on_submit)
+    if hourly_rate:
+        start = hourly_from or 0.0
+        hours = task_minutes / 60.0
+        if hourly_cap is not None:
+            hours = min(hours, hourly_cap)
+        add(submitted_on, "hourly", hourly_rate * max(0.0, hours - start))
+    pending = 0.0
+    if on_accept:
+        if verdict == "accepted" and verdict_on is not None:
+            add(verdict_on, "accept", on_accept)
+        elif verdict is None:
+            pending = currencies.quantize(on_accept, currency)
+    earned = currencies.quantize(sum(e.amount for e in events), currency)
+    per_hour = round(earned / (my_minutes / 60.0), 2) if earned and my_minutes else None
+    return TaskPay(
+        events=events, pending=pending, earned=earned, unpaid_reason=None, per_hour_of_mine=per_hour
+    )

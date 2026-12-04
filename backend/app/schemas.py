@@ -363,13 +363,14 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
-# 8: the client timer's totals; 7: projects, tasks, machine spans and my running time;
+# 9: what a task pays (six fields on a rule); 8: the client timer's totals;
+# 7: projects, tasks, machine spans and my running time;
 # 6: no account role, no default accounts of a source, no sent side of a payout: the chains say it;
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 8
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
+BACKUP_VERSION = 9
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 
 
 class PlanIn(BaseModel):
@@ -827,6 +828,14 @@ class ProjectRuleIn(BaseModel):
     counts_machine: bool = False
     min_hours: float | None = Field(default=None, gt=0, le=1000)
     target_hours: float | None = Field(default=None, gt=0, le=1000)
+    # What a task pays (amounts in the source's currency). Off: the hours bill at the source's
+    # rate and the five fields below must be null.
+    pay_per_task: bool = False
+    on_submit: float | None = Field(default=None, ge=0, le=1e9)
+    on_accept: float | None = Field(default=None, ge=0, le=1e9)
+    hourly_rate: float | None = Field(default=None, gt=0, le=1e9)
+    hourly_from: float | None = Field(default=None, ge=0, le=1000)
+    hourly_cap: float | None = Field(default=None, gt=0, le=1000)
 
     @model_validator(mode="after")
     def _min_under_target(self):
@@ -836,6 +845,25 @@ class ProjectRuleIn(BaseModel):
             and self.min_hours > self.target_hours
         ):
             raise ValueError("min_hours cannot be above target_hours")
+        return self
+
+    @model_validator(mode="after")
+    def _pay_shape(self):
+        parts = (
+            self.on_submit,
+            self.on_accept,
+            self.hourly_rate,
+            self.hourly_from,
+            self.hourly_cap,
+        )
+        if not self.pay_per_task and any(x is not None for x in parts):
+            raise ValueError("amounts and an hourly part need pay_per_task to be on")
+        if self.hourly_rate is None and (
+            self.hourly_from is not None or self.hourly_cap is not None
+        ):
+            raise ValueError("hourly_from and hourly_cap need an hourly_rate")
+        if self.hourly_cap is not None and self.hourly_cap <= (self.hourly_from or 0):
+            raise ValueError("hourly_cap must be above hourly_from")
         return self
 
 
@@ -902,6 +930,27 @@ class MachineSpanOut(BaseModel):
     minutes: int
 
 
+class TaskPayEventOut(BaseModel):
+    date: date_
+    kind: Literal["submit", "hourly", "accept"]
+    amount: float  # in the source's currency
+    amount_eur: float | None  # at the rate of the event's date; null without one
+
+
+class TaskPayOut(BaseModel):
+    """What the task pays. For a rule by the hour: ``per_task`` false, ``earned`` what its blocks
+    bill, no events and nothing pending. For a rule per task: the events its state has produced
+    and what acceptance would still add."""
+
+    per_task: bool
+    currency: str
+    earned: float
+    pending: float
+    unpaid_reason: str | None
+    per_hour_of_mine: float | None  # earned / my hours; null when either is zero
+    events: list[TaskPayEventOut]
+
+
 class FreelanceTaskOut(BaseModel):
     """A task with its figures, which are live: my running time and a running machine span are
     counted up to now."""
@@ -930,6 +979,7 @@ class FreelanceTaskOut(BaseModel):
     machine_running: bool
     blocks: list[TaskBlockOut]
     machine_spans: list[MachineSpanOut]
+    pay: TaskPayOut
 
 
 class AtIn(BaseModel):

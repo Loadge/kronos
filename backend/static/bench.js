@@ -25,6 +25,7 @@ const BENCH_MIN_WINDOW = 360;     // every lane is at least this wide, in minute
 const BENCH_STEP = 5;             // a span moves in steps of this many minutes
 const BENCH_KEY_MS = 450;         // held keys on a handle make one request, this long after the last
 const BENCH_TYPE_MS = 450;        // so does a time typed in segments
+const BENCH_NO_PAY = { pay: false, onSubmit: '', onAccept: '', hourly: false, rate: '', hfrom: '', cap: '' };   // what a task pays, as typed
 const BENCH_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const benchPad = n => String(n).padStart(2, '0');
@@ -87,9 +88,9 @@ function kronosBench() {
     benchHooked: false,
     benchBusy: false,
     benchNewOpen: false,
-    benchNew: { name: '', project: '', pname: '', source: '', counts: false, min: '', target: '' },
+    benchNew: { name: '', project: '', pname: '', source: '', counts: false, min: '', target: '', ...BENCH_NO_PAY },
     benchRuleFor: null,    // the project whose rule card is open
-    benchRule: { from: '', counts: false, min: '', target: '' },
+    benchRule: { from: '', counts: false, min: '', target: '', ...BENCH_NO_PAY },
     benchEndFor: null,     // the task whose "Done" row is open
     benchEndAt: '',
     benchSubFor: null,     // the task whose "Submit anyway?" row is open
@@ -163,6 +164,31 @@ function kronosBench() {
       const parts = [rule.counts_machine ? 'machine counts' : 'my time only'];
       if (rule.min_hours) parts.push(`minimum ${this.fmtPlain(rule.min_hours)} h`);
       if (rule.target_hours) parts.push(`target ${this.fmtPlain(rule.target_hours)} h`);
+      const pays = this._benchPaysText(rule);
+      if (pays) parts.push(pays);
+      return parts.join(' · ');
+    },
+    // what a per-task rule pays, in the words the CLI uses: "pays 100 on submit, 400 on acceptance, 50/h from 6 h to 8 h"
+    _benchPaysText(rule) {
+      if (!rule.pay_per_task) return '';
+      const n = v => this.fmtPlain(v), parts = [];
+      if (rule.on_submit != null) parts.push(`${n(rule.on_submit)} on submit`);
+      if (rule.on_accept != null) parts.push(`${n(rule.on_accept)} on acceptance`);
+      if (rule.hourly_rate != null) {
+        let h = `${n(rule.hourly_rate)}/h`;
+        if (rule.hourly_from != null) h += ` from ${n(rule.hourly_from)} h`;
+        if (rule.hourly_cap != null) h += ` ${rule.hourly_from != null ? 'to' : 'up to'} ${n(rule.hourly_cap)} h`;
+        parts.push(h);
+      }
+      return 'pays ' + (parts.join(', ') || 'per task');
+    },
+    // what a task has earned, as one short text; nothing for a rule by the hour or a task with nothing to say yet
+    _benchPayLine(pay) {
+      if (!pay || !pay.per_task) return '';
+      if (pay.unpaid_reason) return `Unpaid: ${pay.unpaid_reason}`;
+      const parts = [];
+      if (pay.earned || pay.pending) parts.push(`${this.fmtMoney(pay.earned, pay.currency)} earned`);
+      if (pay.pending) parts.push(`${this.fmtMoney(pay.pending, pay.currency)} on acceptance`);
       return parts.join(' · ');
     },
     _benchBuild() {
@@ -338,7 +364,8 @@ function kronosBench() {
 
       const submitted = d.tasks.filter(t => t.state === 'submitted').map(t => {
         const on = t.submitted_on;
-        return { id: t.id, name: t.name, text: `${t.name} · ${benchHM(t.task_minutes)}` + (on ? ` · submitted ${+on.slice(8, 10)} ${BENCH_MONTHS[+on.slice(5, 7) - 1]}` : '') };
+        const pay = this._benchPayLine(t.pay);
+        return { id: t.id, name: t.name, text: `${t.name} · ${benchHM(t.task_minutes)}` + (pay ? ` · ${pay}` : '') + (on ? ` · submitted ${+on.slice(8, 10)} ${BENCH_MONTHS[+on.slice(5, 7) - 1]}` : '') };
       });
 
       let chip = { text: 'On no task', cls: '' };
@@ -381,6 +408,7 @@ function kronosBench() {
       if (!this.hasFreelance()) return;
       this.loadFlSummary();
       this.api('GET', '/api/freelance/blocks').then(b => { this.blocks = b; }).catch(() => {});
+      this.loadTaskMoney();
     },
     benchStep(n) {
       const to = benchIso(benchMin(this.benchData.day) + n * 1440).slice(0, 10);
@@ -651,6 +679,35 @@ function kronosBench() {
       if (!(n > 0)) throw new Error(`${what} must be a number above 0`);
       return n;
     },
+    // an amount or hours typed in a field: null when empty, an error with the field's name when it is not a number
+    _benchNumber(text, what, zeroOk) {
+      if (String(text ?? '').trim() === '') return null;
+      const n = this.num(text);
+      if (!(zeroOk ? n >= 0 : n > 0)) throw new Error(`${what} must be a number ${zeroOk ? 'from 0 up' : 'above 0'}`);
+      return n;
+    },
+    // the six fields of what a task pays, from a card's inputs
+    _benchPayBody(r) {
+      if (!r.pay) return { pay_per_task: false };
+      return {
+        pay_per_task: true,
+        on_submit: this._benchNumber(r.onSubmit, 'On submit', true),
+        on_accept: this._benchNumber(r.onAccept, 'On acceptance', true),
+        hourly_rate: r.hourly ? this._benchNumber(r.rate, 'Rate per hour', false) : null,
+        hourly_from: r.hourly ? this._benchNumber(r.hfrom, 'From hour', true) : null,
+        hourly_cap: r.hourly ? this._benchNumber(r.cap, 'Up to hour', false) : null,
+      };
+    },
+    _benchPayFields(r) {
+      const f = v => (v == null ? '' : this.fmtPlain(v));
+      return {
+        pay: !!(r && r.pay_per_task), onSubmit: r ? f(r.on_submit) : '', onAccept: r ? f(r.on_accept) : '',
+        hourly: !!(r && r.hourly_rate != null), rate: r ? f(r.hourly_rate) : '', hfrom: r ? f(r.hourly_from) : '', cap: r ? f(r.hourly_cap) : '',
+      };
+    },
+    benchHourlyOff(m) {
+      Object.assign(m, { hourly: false, rate: '', hfrom: '', cap: '' });
+    },
     benchRuleOpen(g) {
       if (this.benchRuleFor === g.id) { this.benchRuleFor = null; return; }
       const r = g.ruleOf;
@@ -659,6 +716,7 @@ function kronosBench() {
         counts: !!(r && r.counts_machine),
         min: r && r.min_hours ? this.fmtPlain(r.min_hours) : '',
         target: r && r.target_hours ? this.fmtPlain(r.target_hours) : '',
+        ...this._benchPayFields(r),
       };
       this.benchRuleFor = g.id;
     },
@@ -670,6 +728,7 @@ function kronosBench() {
           counts_machine: r.counts,
           min_hours: this._benchHours(r.min, 'Minimum hours'),
           target_hours: this._benchHours(r.target, 'Target hours'),
+          ...this._benchPayBody(r),
         });
         this.benchRuleFor = null;
       });
@@ -680,7 +739,7 @@ function kronosBench() {
       const src = this.defaultSource();
       this.benchNew = {
         name: '', project: first ? first.id : 'new', pname: '',
-        source: src ? String(src.id) : '', counts: false, min: '', target: '',
+        source: src ? String(src.id) : '', counts: false, min: '', target: '', ...BENCH_NO_PAY,
       };
       this.benchNewOpen = true;
       this.$nextTick(() => { if (this.$refs.benchNewName) this.$refs.benchNewName.focus(); });
@@ -704,6 +763,7 @@ function kronosBench() {
               valid_from: this.benchV.today, counts_machine: n.counts,
               min_hours: this._benchHours(n.min, 'Minimum hours'),
               target_hours: this._benchHours(n.target, 'Target hours'),
+              ...this._benchPayBody(n),
             },
           });
           projectId = made.id;

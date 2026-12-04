@@ -184,3 +184,193 @@ class TestParser:
         assert (args.what, args.name, args.source, args.at) == ("end", "task A", "file", "1:12")
         with pytest.raises(SystemExit):
             k.build_parser().parse_args(["task", "machine", "pause", "task A"])
+
+
+def _per_task(*argv: str):
+    return k.build_parser().parse_args(
+        ["project", "rule", "Reviews", "--from", "2026-12-10", *argv]
+    )
+
+
+class TestMoney:
+    """What a rule pays and what a task has earned, as the CLI says it."""
+
+    BASE = {"valid_from": "2026-12-01", "counts_machine": False, "min_hours": None}
+
+    def test_the_line_of_a_rule_that_pays_per_task(self):
+        rule = {
+            **self.BASE,
+            "target_hours": None,
+            "pay_per_task": True,
+            "on_submit": 100.0,
+            "on_accept": 400.0,
+            "hourly_rate": 50.0,
+            "hourly_from": 6.0,
+            "hourly_cap": 8.0,
+        }
+        assert k.rule_line(rule) == (
+            "from 2026-12-01: my time only"
+            " · pays 100 on submit, 400 on acceptance, 50/h from 6 h to 8 h"
+        )
+
+    @pytest.mark.parametrize(
+        ("fields", "says"),
+        [
+            ({"on_submit": 100.0}, " · pays 100 on submit"),
+            ({"on_accept": 12.5}, " · pays 12.5 on acceptance"),
+            ({"hourly_rate": 33.33}, " · pays 33.33/h"),
+            ({"hourly_rate": 50.0, "hourly_from": 6.0}, " · pays 50/h from 6 h"),
+            ({"hourly_rate": 50.0, "hourly_cap": 8.0}, " · pays 50/h up to 8 h"),
+            ({}, " · pays per task"),
+        ],
+    )
+    def test_the_pieces_of_a_per_task_rule(self, fields, says):
+        rule = {**self.BASE, "target_hours": None, "pay_per_task": True, **fields}
+        assert k.rule_line(rule) == "from 2026-12-01: my time only" + says
+
+    def test_a_rule_by_the_hour_says_nothing_about_pay(self):
+        rule = {**self.BASE, "target_hours": 6.0, "pay_per_task": False}
+        assert k.rule_line(rule) == "from 2026-12-01: my time only, target 6 h"
+
+    def test_the_flags_become_the_body_of_the_rule(self):
+        args = _per_task(
+            "--per-task",
+            "--on-submit",
+            "100",
+            "--on-accept",
+            "400",
+            "--hourly-rate",
+            "50",
+            "--hourly-from",
+            "6",
+            "--hourly-cap",
+            "8",
+        )
+        assert k._rule_body(args, date(2026, 12, 10)) == {
+            "valid_from": "2026-12-10",
+            "counts_machine": False,
+            "pay_per_task": True,
+            "on_submit": 100.0,
+            "on_accept": 400.0,
+            "hourly_rate": 50.0,
+            "hourly_from": 6.0,
+            "hourly_cap": 8.0,
+        }
+
+    def test_per_task_alone_sends_only_the_switch(self):
+        body = k._rule_body(_per_task("--per-task"), date(2026, 12, 10))
+        assert body == {"valid_from": "2026-12-10", "counts_machine": False, "pay_per_task": True}
+
+    @pytest.mark.parametrize(
+        ("argv", "says"),
+        [
+            (["--on-submit", "5"], "--on-submit"),
+            (["--on-accept", "5", "--hourly-cap", "3"], "--on-accept, --hourly-cap"),
+            (["--hourly-rate", "5"], "--hourly-rate"),
+            (["--per-task", "--hourly-from", "2"], "--hourly-rate"),
+            (["--per-task", "--hourly-cap", "2"], "--hourly-rate"),
+        ],
+    )
+    def test_the_money_flags_that_make_no_sense_are_a_usage_error(self, argv, says):
+        with pytest.raises(k.Fail) as exc:
+            k._rule_body(_per_task(*argv), date(2026, 12, 10))
+        assert exc.value.code == k.EXIT_USAGE and says in str(exc.value)
+
+    def test_the_parser_takes_the_flags_on_both_commands(self):
+        new = k.build_parser().parse_args(
+            ["project", "new", "Reviews", "--source", "S", "--per-task", "--on-submit", "1.5"]
+        )
+        assert (new.per_task, new.on_submit, new.hourly_rate) == (True, 1.5, None)
+
+    PAY = {
+        "per_task": True,
+        "currency": "USD",
+        "earned": 100.0,
+        "pending": 400.0,
+        "unpaid_reason": None,
+        "per_hour_of_mine": 50.0,
+        "events": [],
+    }
+    TASK = {
+        "name": "task A",
+        "state": "submitted",
+        "task_minutes": 120,
+        "my_minutes": 120,
+        "machine_minutes": 0,
+        "left_to_min": None,
+        "left_to_target": None,
+        "running_since": None,
+        "machine_running": False,
+    }
+
+    def line(self, **pay):
+        return k.task_line({**self.TASK, "pay": {**self.PAY, **pay}})
+
+    def test_a_task_line_ends_with_what_it_has_earned(self):
+        assert self.line().endswith(
+            "(mine 2:00, machine 0:00) · earned 100.00 USD, 400.00 on acceptance"
+        )
+        assert self.line(pending=0.0).endswith(" · earned 100.00 USD")
+        assert self.line(earned=500.0, pending=0.0).endswith(" · earned 500.00 USD")
+
+    def test_a_task_under_the_minimum_says_unpaid(self):
+        shown = self.line(earned=0.0, pending=0.0, unpaid_reason="under the minimum")
+        assert shown.endswith(" · unpaid: under the minimum")
+
+    def test_a_task_with_nothing_earned_or_awaited_says_nothing(self):
+        plain = k.task_line(self.TASK)
+        assert self.line(earned=0.0, pending=0.0) == plain
+        assert self.line(per_task=False) == plain
+        assert not plain.endswith("USD")
+
+    def test_amounts_keep_two_decimals_and_a_coin_its_own(self):
+        assert [k.fmt_amount(x) for x in (100.0, 0.5, 33.333, 1234.0)] == [
+            "100.00",
+            "0.50",
+            "33.333",
+            "1234.00",
+        ]
+        assert k.fmt_amount(0.00000016) == "0.00000016"
+
+
+class TestMoneyOfARange:
+    def tasks(self):
+        pay = {
+            "per_task": True,
+            "currency": "USD",
+            "events": [
+                {"date": "2026-12-01", "kind": "submit", "amount": 100.0, "amount_eur": 90.0},
+                {"date": "2026-12-08", "kind": "accept", "amount": 400.0, "amount_eur": 360.0},
+            ],
+        }
+        return [
+            {"project_name": "Reviews", "name": "task A", "pay": pay},
+            {"project_name": "Reviews", "name": "task B", "pay": {**pay, "per_task": False}},
+        ]
+
+    def test_only_the_events_dated_in_the_range_count(self):
+        week1 = k.events_earned(self.tasks(), date(2026, 11, 30), date(2026, 12, 6))
+        assert week1 == {"Reviews / task A": {"earned": 100.0, "currency": "USD"}}
+        week2 = k.events_earned(self.tasks(), date(2026, 12, 7), date(2026, 12, 13))
+        assert week2 == {"Reviews / task A": {"earned": 400.0, "currency": "USD"}}
+        assert k.events_earned(self.tasks(), date(2026, 12, 14), date(2026, 12, 20)) == {}
+
+    def test_the_totals_carry_the_money_and_keep_the_task_without_spans(self):
+        spans = [
+            {
+                "kind": "me",
+                "source_name": "S",
+                "project_name": "Reviews",
+                "task_name": "task A",
+                "minutes": 60,
+            }
+        ]
+        money = {
+            "Reviews / task A": {"earned": 100.0, "currency": "USD"},
+            "Reviews / task C": {"earned": 7.0, "currency": "USD"},
+        }
+        assert k.span_totals(spans, money)["tasks"] == {
+            "Reviews / task A": {"mine": 60, "machine": 0, "earned": 100.0, "currency": "USD"},
+            "Reviews / task C": {"mine": 0, "machine": 0, "earned": 7.0, "currency": "USD"},
+        }
+        assert k.span_totals(spans)["tasks"] == {"Reviews / task A": {"mine": 60, "machine": 0}}

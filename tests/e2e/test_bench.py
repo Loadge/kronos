@@ -1057,3 +1057,159 @@ def test_on_a_phone_the_handles_are_big_enough_and_the_edit_row_stays_inside(pag
         cb = child.bounding_box()
         assert cb["x"] >= 0 and cb["x"] + cb["width"] <= 375, cb
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+# ── what a task pays ──────────────────────────────────────────────────────────────────────────
+
+PER_TASK_RULE = {
+    "valid_from": "2026-11-01",
+    "counts_machine": False,
+    "pay_per_task": True,
+    "on_submit": 100,
+    "on_accept": 400,
+}
+
+
+def test_the_rule_card_saves_a_per_task_rule_and_the_header_says_it(page, bench_url):
+    make_tasks(
+        bench_url,
+        rule={"valid_from": "2026-11-01", "counts_machine": False},
+    )
+    open_bench(page, bench_url)
+    rule = page.get_by_test_id("bn-rule")
+    expect(rule).to_have_text("my time only")
+    page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
+    cardf = page.get_by_test_id("bn-rule-card")
+    # the pay fields are hidden until the box is ticked, and the hourly part until its button
+    expect(cardf.get_by_label("On submit")).to_have_count(0)
+    cardf.get_by_label("Pays per task").check()
+    expect(cardf.get_by_label("Rate per hour")).to_have_count(0)
+    cardf.get_by_label("On submit").fill("100")
+    cardf.get_by_label("On acceptance").fill("400")
+    cardf.get_by_role("button", name="+ Add hourly part").click()
+    expect(cardf.get_by_role("button", name="+ Add hourly part")).to_have_count(0)
+    cardf.get_by_label("Rate per hour").fill("50")
+    cardf.get_by_label("From hour").fill("6")
+    cardf.get_by_label("Up to hour").fill("8")
+    cardf.get_by_role("button", name="Save").click()
+    expect(cardf).to_have_count(0)
+    expect(rule).to_have_text(
+        "my time only · pays 100 on submit, 400 on acceptance, 50/h from 6 h to 8 h"
+    )
+    saved = api(bench_url, "GET", "/api/freelance/projects")[0]["rules"][-1]
+    assert (saved["valid_from"], saved["pay_per_task"]) == (DAY, True)
+    assert [saved[k] for k in ("on_submit", "on_accept", "hourly_rate")] == [100, 400, 50]
+    assert [saved["hourly_from"], saved["hourly_cap"]] == [6, 8]
+
+    # the card opens with what the rule says, and a rule by the hour clears all of it
+    page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
+    cardf = page.get_by_test_id("bn-rule-card")
+    expect(cardf.get_by_label("Pays per task")).to_be_checked()
+    expect(cardf.get_by_label("On acceptance")).to_have_value("400")
+    expect(cardf.get_by_label("Up to hour")).to_have_value("8")
+    cardf.get_by_label("Pays per task").uncheck()
+    expect(cardf.get_by_label("On submit")).to_have_count(0)
+    cardf.get_by_role("button", name="Save").click()
+    expect(cardf).to_have_count(0)
+    expect(rule).to_have_text("my time only")
+    last = api(bench_url, "GET", "/api/freelance/projects")[0]["rules"][-1]
+    assert (
+        last["pay_per_task"] is False and last["on_submit"] is None and last["hourly_cap"] is None
+    )
+
+
+def test_a_new_project_can_pay_per_task_from_the_new_task_form(page, bench_url):
+    open_bench(page, bench_url)
+    page.get_by_role("button", name="+ New task").click()
+    form = page.get_by_test_id("bn-new")
+    form.get_by_label("Task name").fill("task A")
+    form.get_by_label("Project name").fill("Reviews")
+    form.get_by_label("Pays per task").check()
+    form.get_by_label("On acceptance").fill("12.5")
+    form.get_by_role("button", name="Create task").click()
+    expect(page.get_by_test_id("bn-task")).to_have_count(1)
+    expect(page.get_by_test_id("bn-rule")).to_have_text("my time only · pays 12.5 on acceptance")
+    rule = api(bench_url, "GET", "/api/freelance/projects")[0]["rules"][0]
+    assert (rule["pay_per_task"], rule["on_submit"], rule["on_accept"]) == (True, None, 12.5)
+
+
+def test_a_wrong_amount_is_the_toast_and_saves_nothing(page, bench_url):
+    make_tasks(bench_url, rule={"valid_from": "2026-11-01", "counts_machine": False})
+    open_bench(page, bench_url)
+    page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
+    cardf = page.get_by_test_id("bn-rule-card")
+    cardf.get_by_label("Pays per task").check()
+    cardf.get_by_label("On submit").fill("abc")
+    cardf.get_by_role("button", name="Save").click()
+    expect(toast(page)).to_contain_text("On submit must be a number")
+    assert len(api(bench_url, "GET", "/api/freelance/projects")[0]["rules"]) == 1
+
+
+def test_a_task_submitted_then_accepted_shows_its_money_and_leaves(page, bench_url):
+    (a,) = make_tasks(bench_url, rule=PER_TASK_RULE, names=("task A",))
+    _block(bench_url, a, "08:00", "10:00")
+    open_bench(page, bench_url)
+    # open: nothing earned, so no money on the card
+    expect(card(page, a)).not_to_contain_text("earned")
+    card(page, a).get_by_test_id("bn-submit").click()
+    row = page.get_by_test_id("bn-submitted")
+    # 100 earned on submit, 400 waiting for the acceptance; the euro as the page writes money
+    expect(row).to_contain_text(
+        "task A · 2:00 · €100.00 earned · €400.00 on acceptance · submitted 10 Nov"
+    )
+    pay = task_of(bench_url, a)["pay"]
+    assert (pay["earned"], pay["pending"]) == (100, 400)
+    row.get_by_role("button", name="Accepted").click()
+    expect(page.get_by_test_id("bn-submitted")).to_have_count(0)
+    pay = task_of(bench_url, a)["pay"]
+    assert (pay["earned"], pay["pending"]) == (500, 0)
+    assert [(e["kind"], e["date"]) for e in pay["events"]] == [("submit", DAY), ("accept", DAY)]
+
+
+def test_a_task_under_the_minimum_says_unpaid_on_its_folded_line(page, bench_url):
+    rule = {**PER_TASK_RULE, "min_hours": 4}
+    (a,) = make_tasks(bench_url, rule=rule, names=("task A",))
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    card(page, a).get_by_test_id("bn-submit").click()
+    card(page, a).get_by_role("button", name="Submit anyway").click()
+    row = page.get_by_test_id("bn-submitted")
+    expect(row).to_contain_text("task A · 1:00 · Unpaid: under the minimum · submitted 10 Nov")
+    assert task_of(bench_url, a)["pay"]["unpaid_reason"] == "under the minimum"
+
+
+def test_a_rule_by_the_hour_writes_nothing_about_money_on_the_folded_line(page, bench_url):
+    (a,) = make_tasks(bench_url, names=("task A",))
+    _block(bench_url, a, "03:00", "08:00")
+    open_bench(page, bench_url)
+    card(page, a).get_by_test_id("bn-submit").click()
+    row = page.get_by_test_id("bn-submitted")
+    expect(row.locator(".bn-subtext")).to_have_text("task A · 5:00 · submitted 10 Nov")
+
+
+def test_the_pages_own_sums_count_what_a_task_earned(page, bench_url):
+    """Weeks and Year add money up in the page, from the blocks. A task paid per task earns on
+    the day it is submitted, with no block to carry it: the page reads those lines too."""
+    a, _ = make_tasks(bench_url, PER_TASK_RULE)
+    _block(bench_url, a, "08:00", "09:00")
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/submit", {"on": DAY})
+    open_bench(page, bench_url)
+    expect(page.get_by_test_id("bn-submitted")).to_have_count(1)
+    page.wait_for_function(
+        "() => Alpine.$data(document.querySelector('[x-data]')).taskMoney.length === 1"
+    )
+    total, lines = page.evaluate(
+        """day => {
+          const app = Alpine.$data(document.querySelector('[x-data]'));
+          const all = app.flLines(app.blocks, { sources: null, from: day, to: day });
+          return [app.lineEur(all), all.map(l => [l.minutes, l.eur, l.paid, !!l.block])];
+        }""",
+        DAY,
+    )
+    earned = task_of(bench_url, a)["pay"]["earned"]
+    assert earned > 0
+    # the block: an hour of mine that bills nothing by itself; the event: no minutes, the money
+    assert lines == [[60, 0, False, True], [0, earned, False, False]]
+    assert total == earned
+    summary = api(bench_url, "GET", "/api/freelance/summary?year=2026")
+    assert summary["total"]["gross_eur"] == earned

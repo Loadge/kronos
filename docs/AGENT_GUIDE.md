@@ -31,7 +31,8 @@ python bin/kronos.py [--target local|int|prod] [--json] [--dry-run] <command> ..
 ```
 income source      who pays (hourly rate, currency)
   project          a piece of work for that source; carries the rules
-    rule           from a date on: does machine time count, minimum hours, target hours
+    rule           from a date on: does machine time count, minimum hours, target hours,
+                   and what a task pays (by the hour, or per task)
     task           one unit of work: open, submitted, then accepted / rejected / given up
       my spans     blocks of my own time on the task (they are also my freelance hours)
       machine spans  time a machine worked on the task while I could be elsewhere
@@ -132,7 +133,7 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
 - `task span move` on a machine span keeps how its end was known (`file`, `typed`) unless
   you pass `--end-source`; an end that was `seen` becomes `typed` when you move it.
 - Projects and tasks must exist first: `project new NAME --source S [--machine] [--min-hours H]
-  [--target-hours H] [--from DATE]`, `task new NAME --project P`. Give the rule a `--from` on or
+  [--target-hours H] [--from DATE]` (and the money flags of "Money"), `task new NAME --project P`. Give the rule a `--from` on or
   before the first day you rebuild.
 - Income sources are created by the person in the web page (Freelance options). If the one you
   need is missing, ask; do not invent one.
@@ -159,6 +160,35 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
    the machine's. `task show NAME` gives the task's hours as Kronos counts them (overlaps once)
    and what is left to its minimum and target.
 7. Report to the person what you wrote, what you adopted, what you could not place and why.
+
+## Money
+
+Money is never typed. It follows from the task's state and the project's rule in force on the day the
+task was submitted (today while it is open).
+
+- **By the hour** (the default): a block bills its minutes at its source's rate, with or without a
+  task. Nothing changes for it.
+- **Per task** (`--per-task`): the task pays, and its blocks bill nothing by themselves (their
+  minutes are still my hours). `--on-submit A` is earned the day it is submitted, `--on-accept A` the
+  day it is accepted. `--hourly-rate R` adds an hourly part: R for each hour of the task above
+  `--hourly-from H` (default 0) and up to `--hourly-cap H` (default no cap). Amounts are in the
+  source's currency. The other flags are a usage error (exit 2) without `--per-task`, and so are the hourly limits
+  without `--hourly-rate`.
+- A rejected task keeps what it earned on submit and gets no acceptance; a task given up earns
+  nothing. A task under its rule's minimum hours earns nothing: `task show` says `unpaid: under the
+  minimum`.
+- `task`, `task show` and the lines of `task week` end with the money; `task week --json` carries it
+  as `totals.tasks[NAME].earned`. What is dated in the range counts: the submit and the hourly
+  part on the day it was submitted, the acceptance on the day of the verdict.
+- A **payout** is what a source really paid for an ISO week, and it replaces the estimate: in a week
+  that has a payout, the task's money dated in that week is not added. Enter payouts in the web
+  page.
+
+```
+python bin/kronos.py project new Reviews --source Northwind --per-task --on-submit 100 --on-accept 400
+python bin/kronos.py project rule Reviews --from 2026-12-01 --per-task --on-submit 200 --hourly-rate 50 --hourly-from 6 --hourly-cap 8
+python bin/kronos.py task show "task A"      # ... · earned 100.00 USD, 400.00 on acceptance
+```
 
 ## What not to do
 

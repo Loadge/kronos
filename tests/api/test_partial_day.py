@@ -336,7 +336,7 @@ class TestBackupRoundTrip:
             ),
         )
         backup = client.get("/api/backup").json()
-        assert backup["version"] == 8
+        assert backup["version"] == 9
         (entry,) = backup["entries"]
         assert entry["fraction"] == 0.375
         assert entry["start_time"] == "09:00"
@@ -374,7 +374,7 @@ class TestBackupRoundTrip:
         assert client.post("/api/restore", json=legacy).status_code == 422
 
     def test_unknown_version_rejected(self, client):
-        r = client.post("/api/restore", json={"version": 9, "entries": []})
+        r = client.post("/api/restore", json={"version": 10, "entries": []})
         assert r.status_code == 422
         assert "supported: 1, 2, 3, 4, 5" in r.text
 

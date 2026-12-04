@@ -17,14 +17,23 @@ import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, object_session
 
-from app.models import Account, FreelanceBlock, FreelancePayout, FreelanceTaxYear, IncomeSource
+from app.models import (
+    Account,
+    FreelanceBlock,
+    FreelancePayout,
+    FreelanceTask,
+    FreelanceTaxYear,
+    IncomeSource,
+)
 from app.services import currencies, tax, taxes
+from app.services import tasks as task_math
+from app.services.clock import local_now
 from app.services.tax import Figures, TaxParams, money
 
 DEFAULT_HOURS_PER_DAY = 8.0
@@ -131,7 +140,8 @@ def split_cents(total_cents: int, weights: list[float]) -> list[int]:
 
 @dataclass
 class Line:
-    """One piece of freelance money on one day: a block, or a payout with no blocks.
+    """One piece of freelance money on one day: a block, a payout with no blocks, or an event
+    of a task that is paid per task (``task_id`` set, no block, not paid out).
 
     ``eur`` is the money that counts (None: missing, an amount without a rate) and ``paid``
     says whether it comes from a payout; ``est_eur`` is the block's own estimate. ``amount`` and
@@ -149,6 +159,7 @@ class Line:
     paid: bool
     payout_id: int | None
     currency: str = "EUR"
+    task_id: int | None = None
 
 
 def _in_source_currency(payout: FreelancePayout, source_currency: str) -> float | None:
@@ -170,13 +181,126 @@ def _in_source_currency(payout: FreelancePayout, source_currency: str) -> float 
     return eur * rate["per_eur"]
 
 
+def _at(day: date, hhmm: str) -> datetime:
+    return datetime(day.year, day.month, day.day, int(hhmm[:2]), int(hhmm[3:]))
+
+
+def task_time(
+    task: FreelanceTask,
+    rule,
+    now: datetime,
+    running_since: datetime | None = None,
+) -> task_math.Figures:
+    """The time figures of a task under ``rule``: its blocks and machine spans, plus my running
+    time since ``running_since``, counted up to ``now``. The one reading behind the task's page
+    and its money."""
+    blocks = sorted(task.blocks, key=lambda b: (b.date, b.start_time or "", b.id))
+    my_spans = [
+        (_at(b.date, b.start_time), _at(b.date, b.end_time))
+        for b in blocks
+        if b.start_time and b.end_time
+    ]
+    untimed = sum(b.minutes for b in blocks if not (b.start_time and b.end_time))
+    if running_since is not None:
+        my_spans.append((running_since, now))
+    machine = [(m.started_at, m.ended_at or now) for m in task.machine_spans]
+    return task_math.task_figures(
+        my_spans=my_spans,
+        untimed_minutes=untimed,
+        machine_spans=machine,
+        counts_machine=bool(rule.counts_machine) if rule else False,
+        min_hours=rule.min_hours if rule else None,
+        target_hours=rule.target_hours if rule else None,
+    )
+
+
+def task_pay_of(task: FreelanceTask, rule, f: task_math.Figures) -> task_math.TaskPay:
+    """What ``task`` pays under ``rule``, given its time figures ``f`` (``task_time``)."""
+    if rule is None or not rule.pay_per_task:
+        return task_math.NO_PAY
+    return task_math.task_pay(
+        pay_per_task=True,
+        on_submit=rule.on_submit,
+        on_accept=rule.on_accept,
+        hourly_rate=rule.hourly_rate,
+        hourly_from=rule.hourly_from,
+        hourly_cap=rule.hourly_cap,
+        submitted_on=task.submitted_on,
+        verdict=task.verdict,
+        verdict_on=task.verdict_on,
+        task_minutes=f.task_minutes,
+        my_minutes=f.my_minutes,
+        min_hours=rule.min_hours,
+        currency=task.project.source.currency,
+    )
+
+
+def amount_eur_on(amount: float, currency: str, day: date) -> float | None:
+    """``amount`` of ``currency`` in euros at the rate of ``day``, to the cent; None when there is
+    no rate. The same rate a block of that day is saved with."""
+    if currency == "EUR":
+        return money(amount)
+    rate = currencies.rate_for(currency, day)
+    if not rate["available"] or not rate["per_eur"]:
+        return None
+    return money(amount / rate["per_eur"])
+
+
+def task_lines(
+    session: Session, first: date, last: date, paid_weeks: set[tuple[int, date]]
+) -> list[Line]:
+    """One line per event of the tasks paid per task that falls in [first, last], except in a
+    (source, week) that has a payout: the payout is what the source really paid that week."""
+    tasks = session.scalars(
+        select(FreelanceTask)
+        .where(
+            FreelanceTask.submitted_on.is_not(None),
+            or_(
+                FreelanceTask.submitted_on.between(first, last),
+                FreelanceTask.verdict_on.between(first, last),
+            ),
+        )
+        .order_by(FreelanceTask.id)
+    ).all()
+    now = local_now().replace(tzinfo=None, second=0, microsecond=0)
+    lines: list[Line] = []
+    for task in tasks:
+        rule = task.rule_in_force()
+        if rule is None or not rule.pay_per_task:
+            continue
+        pay = task_pay_of(task, rule, task_time(task, rule, now))
+        source = task.project.source
+        for e in pay.events:
+            if not first <= e.date <= last or (source.id, monday_of(e.date)) in paid_weeks:
+                continue
+            eur = amount_eur_on(e.amount, source.currency, e.date)
+            lines.append(
+                Line(
+                    e.date,
+                    source.id,
+                    None,
+                    0,
+                    e.amount,
+                    eur,
+                    eur,
+                    False,
+                    None,
+                    source.currency,
+                    task.id,
+                )
+            )
+    return lines
+
+
 def money_lines(session: Session, start: date, end: date) -> list[Line]:
     """The one rule behind every freelance sum: the lines of [start, end].
 
     Whole ISO weeks are read, so a payout is always spread over all its week's blocks, then
     only the lines inside [start, end] are kept. A (source, week) with a payout counts the
     payout, split over the blocks by their euro estimate (by minutes when one block has none);
-    without one, each block counts its own estimate.
+    without one, each block counts its own estimate. A task paid per task adds one line per
+    event of its money (``task_id`` set, no block) in the weeks that have no payout of its
+    source: its blocks bill nothing by themselves.
     """
     first, last = monday_of(start), monday_of(end) + timedelta(days=6)
     blocks = blocks_between(session, first, last)
@@ -253,6 +377,7 @@ def money_lines(session: Session, start: date, end: date) -> list[Line]:
                 cur,
             )
         )
+    lines += task_lines(session, first, last, set(payouts))
     lines = [ln for ln in lines if start <= ln.date <= end]
     lines.sort(key=lambda ln: (ln.date, ln.block_id or 0, ln.source_id))
     return lines
@@ -330,11 +455,22 @@ class Billed:
     effective_rate: float | None  # source units per euro actually obtained
 
 
-def week_amount(blocks: list[FreelanceBlock], default_currency: str) -> tuple[float, str]:
-    """What the blocks of a week bill, to the cent, and the currency it is in (the blocks',
-    else `default_currency`, the source's)."""
+def week_events(session: Session, source_id: int, week_start: date) -> list[Line]:
+    """What the tasks paid per task of a source earned in a week: the estimate of that week next
+    to its blocks', whether or not a payout replaces it."""
+    lines = task_lines(session, week_start, week_start + timedelta(days=6), set())
+    return [ln for ln in lines if ln.source_id == source_id]
+
+
+def week_amount(
+    blocks: list[FreelanceBlock], default_currency: str, events: Iterable[Line] = ()
+) -> tuple[float, str]:
+    """What a week bills, to the cent, and the currency it is in (the blocks', else
+    `default_currency`, the source's): its blocks by the hour plus ``events``, what its tasks
+    paid per task earned in it (`week_events`)."""
     cur = blocks[0].currency if blocks else default_currency
-    return currencies.quantize(sum(b.amount for b in blocks), cur), cur
+    total = sum(b.amount for b in blocks) + sum(ln.amount for ln in events)
+    return currencies.quantize(total, cur), cur
 
 
 def billed_for(p: FreelancePayout, blocks: list[FreelanceBlock]) -> Billed:
@@ -344,8 +480,10 @@ def billed_for(p: FreelancePayout, blocks: list[FreelanceBlock]) -> Billed:
     cost: `fx_cost_eur` and `effective_rate` are None, and `eur` is the blocks' own estimate.
     Only a payout that changed currency looks the ECB up, for the source currency on `rate_date`.
     """
-    amount, cur = week_amount(blocks, p.source.currency)
-    ests = [b.amount_eur for b in blocks]
+    session = object_session(p)
+    events = [] if session is None else week_events(session, p.source_id, p.week_start)
+    amount, cur = week_amount(blocks, p.source.currency, events)
+    ests = [b.amount_eur for b in blocks] + [ln.est_eur for ln in events]
     estimate_eur = None if any(e is None for e in ests) else money(sum(money(e) for e in ests))
     got = p.amount_eur
     got = None if got is None else money(got)
@@ -357,8 +495,11 @@ def billed_for(p: FreelancePayout, blocks: list[FreelanceBlock]) -> Billed:
         else:
             rate = currencies.rate_for(cur, p.rate_date or (p.week_start + timedelta(days=6)))
             eur = money(amount / rate["per_eur"]) if rate["available"] else None
-        cost = None if not blocks or eur is None or got is None else money(eur - got)
-        effective = None if cur == "EUR" or not blocks or not got else round(amount / got, 4)
+        # A week billed something when it has hours that bill by the hour or tasks that
+        # earned in it; hours of tasks paid per task alone bill nothing, so no rate.
+        billed = bool(events) or any(not b.pays_per_task for b in blocks)
+        cost = None if not billed or eur is None or got is None else money(eur - got)
+        effective = None if cur == "EUR" or not billed or not got else round(amount / got, 4)
     return Billed(
         blocks=len(blocks),
         minutes=sum(b.minutes for b in blocks),

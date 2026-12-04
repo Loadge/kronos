@@ -1299,8 +1299,30 @@ def task_line(t: dict) -> str:
     return (
         f"{t['name']}  [{t['state'].replace('_', ' ')}]  task {fmt_minutes(t['task_minutes'])}"
         f" (mine {fmt_minutes(t['my_minutes'])}, machine {fmt_minutes(t['machine_minutes'])})"
-        f"{left}" + (f" · {', '.join(doing)}" if doing else "")
+        f"{left}" + (f" · {', '.join(doing)}" if doing else "") + pay_text(t.get("pay"))
     )
+
+
+def fmt_amount(x: float) -> str:
+    """An amount of the source's currency: two decimals, more only for what a coin keeps."""
+    text = f"{x:.8f}".rstrip("0")
+    whole, _, frac = text.partition(".")
+    return f"{whole}.{frac.ljust(2, '0')}"
+
+
+def pay_text(pay: dict | None) -> str:
+    """What a task has earned, as its line ends: only when its rule pays per task, and nothing
+    for a task that has earned nothing and awaits nothing."""
+    if not pay or not pay["per_task"]:
+        return ""
+    if pay["unpaid_reason"]:
+        return f" · unpaid: {pay['unpaid_reason']}"
+    parts = []
+    if pay["earned"] or pay["pending"]:
+        parts.append(f"earned {fmt_amount(pay['earned'])} {pay['currency']}")
+    if pay["pending"]:
+        parts.append(f"{fmt_amount(pay['pending'])} on acceptance")
+    return f" · {', '.join(parts)}" if parts else ""
 
 
 def log_table(rows: list[dict]) -> str:
@@ -1554,9 +1576,11 @@ def span_line(sp: dict) -> str:
     )
 
 
-def span_totals(spans: list[dict]) -> dict:
+def span_totals(spans: list[dict], earned: dict[str, dict] | None = None) -> dict:
     """What a list of spans adds up to: my clock per source, and per task my minutes and its
-    machine's. A machine span counts whole, even the part outside the days asked for."""
+    machine's. A machine span counts whole, even the part outside the days asked for. ``earned``
+    (``events_earned``) adds the money of a task paid per task, as ``earned`` and ``currency``;
+    a task with money and no span in the range still has its entry."""
     clock: dict[str, int] = {}
     tasks: dict[str, dict] = {}
     for sp in spans:
@@ -1567,14 +1591,37 @@ def span_totals(spans: list[dict]) -> dict:
         key = f"{sp['project_name']} / {sp['task_name']}"
         t = tasks.setdefault(key, {"mine": 0, "machine": 0})
         t["mine" if sp["kind"] == "me" else "machine"] += sp["minutes"]
+    for key, money in (earned or {}).items():
+        t = tasks.setdefault(key, {"mine": 0, "machine": 0})
+        t["earned"] = money["earned"]
+        t["currency"] = money["currency"]
     return {"clock": clock, "tasks": tasks}
+
+
+def events_earned(tasks: list[dict], first: date, last: date) -> dict[str, dict]:
+    """The money of the events dated in [first, last], per ``project / task``, for the tasks
+    whose rule pays per task."""
+    out: dict[str, dict] = {}
+    lo, hi = first.isoformat(), last.isoformat()
+    for t in tasks:
+        pay = t["pay"]
+        if not pay["per_task"]:
+            continue
+        got = sum(e["amount"] for e in pay["events"] if lo <= e["date"] <= hi)
+        if got or any(lo <= e["date"] <= hi for e in pay["events"]):
+            out[f"{t['project_name']} / {t['name']}"] = {
+                "earned": round(got, 8),
+                "currency": pay["currency"],
+            }
+    return out
 
 
 def _show_spans(ctx: Ctx, first: date, last: date) -> int:
     q = urllib.parse.urlencode({"from": first.isoformat(), "to": last.isoformat()})
     spans = ctx.api.get(f"/api/freelance/spans?{q}")
     typed = ctx.api.get(f"/api/freelance/client-timer?{q}")
-    totals = span_totals(spans)
+    money = events_earned(ctx.api.get("/api/freelance/tasks?state=all"), first, last)
+    totals = span_totals(spans, money)
     ctx.emit(
         {
             "from": first.isoformat(),
@@ -1602,8 +1649,10 @@ def _show_spans(ctx: Ctx, first: date, last: date) -> int:
     for source, minutes in totals["clock"].items():
         ctx.say(f"my clock   {source}  {fmt_minutes(minutes)}")
     for name, t in totals["tasks"].items():
+        got = f", earned {fmt_amount(t['earned'])} {t['currency']}" if "earned" in t else ""
         ctx.say(
-            f"task       {name}  mine {fmt_minutes(t['mine'])}, machine {fmt_minutes(t['machine'])}"
+            f"task       {name}  mine {fmt_minutes(t['mine'])}, "
+            f"machine {fmt_minutes(t['machine'])}{got}"
         )
     for c in typed:
         ctx.say(
@@ -1880,13 +1929,59 @@ def cmd_guide(ctx: Ctx, args) -> int:
     return EXIT_OK
 
 
+PAY_FLAGS = (
+    ("on_submit", "--on-submit"),
+    ("on_accept", "--on-accept"),
+    ("hourly_rate", "--hourly-rate"),
+    ("hourly_from", "--hourly-from"),
+    ("hourly_cap", "--hourly-cap"),
+)
+
+
+def check_pay_flags(args) -> None:
+    """The money flags of a rule only make sense together: usage errors, before any request."""
+    given = [flag for name, flag in PAY_FLAGS if getattr(args, name, None) is not None]
+    if given and not args.per_task:
+        raise Fail(f"{', '.join(given)} only with --per-task", EXIT_USAGE)
+    if args.hourly_rate is None and (args.hourly_from is not None or args.hourly_cap is not None):
+        raise Fail("--hourly-from and --hourly-cap need --hourly-rate", EXIT_USAGE)
+
+
 def _rule_body(args, valid_from: date) -> dict:
+    check_pay_flags(args)
     body: dict = {"valid_from": valid_from.isoformat(), "counts_machine": bool(args.machine)}
     if args.min_hours is not None:
         body["min_hours"] = args.min_hours
     if args.target_hours is not None:
         body["target_hours"] = args.target_hours
+    if args.per_task:
+        body["pay_per_task"] = True
+        for name, _ in PAY_FLAGS:
+            if getattr(args, name) is not None:
+                body[name] = getattr(args, name)
     return body
+
+
+def pay_rule_text(r: dict) -> str:
+    """What a per-task rule pays, in the words of the page: ``pays 100 on submit, 400 on
+    acceptance, 50/h from 6 h to 8 h``. Plain numbers; the currency is the source's."""
+    if not r.get("pay_per_task"):
+        return ""
+    parts = []
+    if r.get("on_submit") is not None:
+        parts.append(f"{r['on_submit']:g} on submit")
+    if r.get("on_accept") is not None:
+        parts.append(f"{r['on_accept']:g} on acceptance")
+    if r.get("hourly_rate") is not None:
+        hourly = f"{r['hourly_rate']:g}/h"
+        if r.get("hourly_from") is not None:
+            hourly += f" from {r['hourly_from']:g} h"
+        if r.get("hourly_cap") is not None:
+            hourly += (
+                f" {'to' if r.get('hourly_from') is not None else 'up to'} {r['hourly_cap']:g} h"
+            )
+        parts.append(hourly)
+    return " · pays " + (", ".join(parts) if parts else "per task")
 
 
 def rule_line(r: dict) -> str:
@@ -1896,7 +1991,11 @@ def rule_line(r: dict) -> str:
     if r["target_hours"] is not None:
         hours.append(f"target {r['target_hours']:g} h")
     machine = "machine counts" if r["counts_machine"] else "my time only"
-    return f"from {r['valid_from']}: {machine}" + (f", {', '.join(hours)}" if hours else "")
+    return (
+        f"from {r['valid_from']}: {machine}"
+        + (f", {', '.join(hours)}" if hours else "")
+        + pay_rule_text(r)
+    )
 
 
 def cmd_project_list(ctx: Ctx, args) -> int:
@@ -1913,6 +2012,7 @@ def cmd_project_list(ctx: Ctx, args) -> int:
 
 
 def cmd_project_new(ctx: Ctx, args) -> int:
+    check_pay_flags(args)
     wanted = args.source.strip().casefold()
     sources = [s for s in ctx.api.get("/api/freelance/sources") if s["name"].casefold() == wanted]
     if not sources:
@@ -1927,6 +2027,7 @@ def cmd_project_new(ctx: Ctx, args) -> int:
 
 
 def cmd_project_rule(ctx: Ctx, args) -> int:
+    check_pay_flags(args)
     project = find_project(ctx, args.name, args.source)
     body = _rule_body(args, parse_date(args.valid_from))
     p = _write(ctx, "POST", f"/api/freelance/projects/{project['id']}/rules", body, "project rule")
@@ -2185,6 +2286,22 @@ def build_parser() -> argparse.ArgumentParser:
             "--min-hours", type=float, metavar="H", help="hours under which a task is unpaid"
         )
         sp.add_argument("--target-hours", type=float, metavar="H", help="hours a task aims for")
+        sp.add_argument(
+            "--per-task",
+            action="store_true",
+            help="the task pays, not its hours: needed by the next five",
+        )
+        sp.add_argument("--on-submit", type=float, metavar="A", help="paid when it is submitted")
+        sp.add_argument("--on-accept", type=float, metavar="A", help="paid when it is accepted")
+        sp.add_argument(
+            "--hourly-rate", type=float, metavar="R", help="an hourly part: pay per hour"
+        )
+        sp.add_argument(
+            "--hourly-from", type=float, metavar="H", help="the hourly part pays hours above this"
+        )
+        sp.add_argument(
+            "--hourly-cap", type=float, metavar="H", help="and up to this many hours of the task"
+        )
 
     pn = prsub.add_parser("new", help="a new project under a source", description="A new project.")
     _common(pn, write=True)

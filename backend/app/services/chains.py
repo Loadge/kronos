@@ -218,8 +218,9 @@ def settle_legs(
                     for b in freelance.blocks_between(session, week, week + timedelta(days=6))
                     if b.source_id == source.id
                 ]
-                before = freelance.week_amount(blocks, source.currency)
-                if lenient and not blocks:
+                events = freelance.week_events(session, source.id, week)
+                before = freelance.week_amount(blocks, source.currency, events)
+                if lenient and not blocks and not events:
                     before = (None, before[1])
                     problem = "nothing billed that week"
             elif before[0] is None:

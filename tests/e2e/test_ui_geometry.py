@@ -1409,7 +1409,18 @@ def test_the_bench_fits_at_every_width(page, bench_with_both_spans, width, heigh
     page.get_by_test_id("bn-machine").first.click()
     page.get_by_test_id("bn-submit").first.click()
     page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
+    # the rule card with what a task pays, the hourly part open
+    rule_card = page.get_by_test_id("bn-rule-card")
+    rule_card.get_by_label("Pays per task").check()
+    rule_card.get_by_role("button", name="+ Add hourly part").click()
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
     page.get_by_role("button", name="+ New task").click()
+    # and the new project's, which has the same fields
+    new_card = page.get_by_test_id("bn-new")
+    new_card.locator("select").first.select_option("new")
+    new_card.get_by_label("Pays per task").check()
+    new_card.get_by_role("button", name="+ Add hourly part").click()
     settled(page, "[data-testid=bench]")
     assert not (found := _problems(page)), "\n".join(map(str, found))
     # and the row of a selected span, a block of mine and then a machine's

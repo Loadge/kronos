@@ -282,8 +282,23 @@ class FreelanceBlock(Base):
         return round(self.minutes / 60.0, 4)
 
     @property
+    def pays_per_task(self) -> bool:
+        """Whether the block's task is paid by its project's per-task rule, which bills the task
+        and not its hours: the rule in force on the day the task was submitted (today while it
+        is open)."""
+        task = self.task
+        if task is None:
+            return False
+        rule = task.rule_in_force()
+        return bool(rule and rule.pay_per_task)
+
+    @property
     def amount(self) -> float:
-        """What the block bills, in its own currency (unrounded)."""
+        """What the block bills by the hour, in its own currency (unrounded). A block of a task
+        that is paid per task bills nothing by itself: its minutes still count as hours, and the
+        money is the task's (``services.tasks.task_pay``)."""
+        if self.pays_per_task:
+            return 0.0
         return self.rate * self.minutes / 60.0
 
     @property
@@ -359,6 +374,17 @@ class FreelanceProjectRule(Base):
             " AND (min_hours IS NULL OR target_hours IS NULL OR min_hours <= target_hours)",
             name="ck_freelance_project_rules_hours",
         ),
+        CheckConstraint(
+            "(on_submit IS NULL OR on_submit >= 0) AND (on_accept IS NULL OR on_accept >= 0)"
+            " AND (hourly_rate IS NULL OR hourly_rate > 0)"
+            " AND (hourly_from IS NULL OR hourly_from >= 0)"
+            " AND (hourly_cap IS NULL OR hourly_from IS NULL OR hourly_cap > hourly_from)"
+            " AND (hourly_cap IS NULL OR hourly_cap > 0)"
+            " AND ((hourly_from IS NULL AND hourly_cap IS NULL) OR hourly_rate IS NOT NULL)"
+            " AND (pay_per_task = 1 OR (on_submit IS NULL AND on_accept IS NULL"
+            " AND hourly_rate IS NULL AND hourly_from IS NULL AND hourly_cap IS NULL))",
+            name="ck_freelance_project_rules_pay",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -374,6 +400,18 @@ class FreelanceProjectRule(Base):
     )
     min_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     target_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # What a task pays. False: its hours bill at the source's rate and the five amounts below are
+    # null. True: ``on_submit`` when it is submitted, ``on_accept`` when it is accepted, and
+    # optionally ``hourly_rate`` for the task's hours above ``hourly_from`` and up to
+    # ``hourly_cap``. All in the source's currency.
+    pay_per_task: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    on_submit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    on_accept: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hourly_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hourly_from: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hourly_cap: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     project: Mapped[FreelanceProject] = relationship(back_populates="rules")
 
@@ -416,6 +454,15 @@ class FreelanceTask(Base):
     machine_spans: Mapped[list[MachineSpan]] = relationship(
         back_populates="task", order_by="MachineSpan.started_at"
     )
+
+    def rule_in_force(self, today: date_ | None = None) -> FreelanceProjectRule | None:
+        """The rule this task is paid and counted by: the one in force on the day it was
+        submitted, or today while it is open."""
+        if today is None:
+            from app.services.clock import local_today
+
+            today = local_today()
+        return self.project.rule_on(self.submitted_on or today)
 
     @property
     def state(self) -> str:
