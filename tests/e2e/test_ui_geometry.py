@@ -1447,3 +1447,65 @@ def test_the_bench_audit_can_fail(page, bench_with_both_spans):
     )
     kinds = {p[0] for p in _problems(page)}
     assert {"off-centre", "wraps"} <= kinds, kinds
+
+
+@pytest.fixture
+def bench_on_two_tasks(bench_url):
+    """I am on task A and task B together, a block is shared by both, and task C is open: the bench
+    offers "Also" on C and draws a shared block in two lanes."""
+    bench_reset(bench_url)
+    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
+    source = bench_api(bench_url, "GET", "/api/freelance/sources")[0]["id"]
+    made = bench_api(
+        bench_url,
+        "POST",
+        "/api/freelance/blocks",
+        {
+            "date": DAY,
+            "source_id": source,
+            "start_time": "07:00",
+            "end_time": "08:00",
+            "task_id": a,
+        },
+    )
+    bench_api(bench_url, "POST", f"/api/freelance/blocks/{made['id']}/tasks/{b}")
+    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("09:00")})
+    bench_api(
+        bench_url, "POST", f"/api/freelance/tasks/{b}/here", {"at": at("09:20"), "also": True}
+    )
+    yield bench_url
+    bench_reset(bench_url)
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_bench_with_also_and_a_shared_block_fits(page, bench_on_two_tasks, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    open_bench(page, bench_on_two_tasks)
+    settled(page, "[data-testid=bench]")
+    # what makes this a new state: "Also" is on screen, so is the shared mark, and the chip names both
+    assert page.get_by_test_id("bn-also").count() == 1
+    assert (
+        page.get_by_test_id("bn-shared").count() == 4
+    )  # the block and my running time, two lanes each
+    assert "task A + task B" in page.get_by_test_id("bn-chip").inner_text()
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    # and with the edit row of the shared block open, in the lane of the second task
+    page.get_by_role("button", name="Mine, 07:00 to 08:00, 1:00, shared with task A").click()
+    page.wait_for_selector("[data-testid=bn-edit]")
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+
+
+def test_the_also_button_is_in_the_audit(page, bench_on_two_tasks):
+    """A positive control: a broken "Also" must be reported, so the audit measures it."""
+    page.set_viewport_size({"width": 1280, "height": 900})
+    open_bench(page, bench_on_two_tasks)
+    settled(page, "[data-testid=bench]")
+    page.evaluate(
+        """() => {
+          const b = document.querySelector('[data-testid=bn-also]');
+          b.style.cssText = 'width:20px;white-space:normal;padding:0 0 12px 0';
+        }"""
+    )
+    kinds = {p[0] for p in _problems(page)}
+    assert {"off-centre", "clipped"} <= kinds, kinds

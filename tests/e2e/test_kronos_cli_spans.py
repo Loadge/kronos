@@ -273,8 +273,7 @@ class TestAWeekRebuiltOverBlocksThatExist:
         )  # fmt: skip
         assert refused.returncode == 1
         assert refused.stderr.strip() == (
-            f"kronos: nothing was written: {MON} 10:30-11:30 overlaps b{first}"
-            " (10:00-11:00, no task)"
+            f"kronos: nothing was written: it overlaps the block of 10:00-11:00 on {MON}"
         )
         assert len(_spans(base_url)) == 3  # nothing was added
 
@@ -293,7 +292,7 @@ class TestAWeekRebuiltOverBlocksThatExist:
             check=False,
         )  # fmt: skip
         assert again.returncode == 1
-        assert f"overlaps b{first} (10:00-11:00, cli task A)" in again.stderr
+        assert f"it overlaps the block of 10:00-11:00 on 'cli task A' on {MON}" in again.stderr
 
         off = run("task", "adopt", f"b{first}", "--off").stdout
         assert f"adopted   b{first} · {MON} · no task" in off
@@ -311,8 +310,11 @@ class TestAWeekRebuiltOverBlocksThatExist:
         on_machine = run("task", "adopt", machine, "cli task B", check=False)
         assert on_machine.returncode == 2 and "only a block of mine is adopted" in on_machine.stderr
         neither = run("task", "adopt", f"b{block}", check=False)
-        both = run("task", "adopt", f"b{block}", "cli task B", "--off", check=False)
+        both = run("task", "adopt", f"b{block}", "cli task B", "--also", "--off", check=False)
         assert (neither.returncode, both.returncode) == (2, 2)
+        # --off NAME takes only that task off: a task the block has not is refused
+        not_on = run("task", "adopt", f"b{block}", "--off", "cli task B", check=False)
+        assert not_on.returncode == 1 and "the block has not that task" in not_on.stderr
         missing = run("task", "adopt", "b99999", "cli task B", check=False)
         assert missing.returncode == 1
         assert _spans(base_url)[0]["task_name"] is None
@@ -402,17 +404,16 @@ class TestRepeatingAWriteDoesNotDouble:
         refused = run(*cut, check=False)
         assert refused.returncode == 1
         assert refused.stderr.strip() == (
-            f"kronos: nothing was written: {TUE} 00:00-00:40 overlaps b{in_the_way}"
-            " (00:30-01:00, no task)"
+            f"kronos: nothing was written: it overlaps the block of 00:30-01:00 on {TUE}"
         )
         assert [s["id"] for s in _spans(base_url)] == [f"b{in_the_way}"]
         run("task", "span", "move", f"b{in_the_way}", "--from", "00:40")
         assert run(*cut).stdout.count("added     b") == 2
         assert sorted(s["minutes"] for s in _spans(base_url)) == [20, 40, 49]
 
-    def test_a_cut_refused_by_my_running_time_takes_its_first_block_back(self, run, desk, base_url):
-        """The look before writing sees stored blocks only. My running time is refused by the
-        server after the first block went in: that block must not stay."""
+    def test_a_cut_refused_by_my_running_time_writes_nothing(self, run, desk, base_url):
+        """My running time is refused by the server, which writes the whole span in one
+        transaction: the first day's block does not stay."""
         today = datetime.date.today()
         yesterday = (today - datetime.timedelta(days=1)).isoformat()
         run("task", "here", "cli task B", "--at", f"{today.isoformat()}T00:01")
@@ -422,7 +423,7 @@ class TestRepeatingAWriteDoesNotDouble:
         )  # fmt: skip
         assert cut.returncode == 1
         assert cut.stderr.strip().startswith(
-            "kronos: nothing was written (1 block taken back): it overlaps my running time"
+            "kronos: nothing was written: it overlaps my running time"
         )
         assert _spans(base_url, yesterday, today.isoformat()) == []
         assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_name"] == "cli task B"
@@ -660,22 +661,22 @@ class TestDryRun:
         ).stdout  # fmt: skip
         doc = json.loads(out)
         assert doc["dry_run"] is True
-        assert [
-            (r["body"]["date"], r["body"]["start_time"], r["body"]["end_time"])
-            for r in doc["requests"]
-        ] == [
-            (MON, "23:10", "23:59"),
-            (TUE, "00:00", "00:40"),
-        ]
+        # one request: the server cuts it at midnight, in one transaction
+        assert doc["request"]["path"].endswith("/my-time")
+        assert doc["request"]["body"] == {
+            "start": f"{MON}T23:10",
+            "end": f"{TUE}T00:40",
+            "share": False,
+            "notes": None,
+        }
 
-    def test_a_cut_across_midnight_prints_one_request_per_block(self, run, desk):
+    def test_a_cut_across_midnight_prints_one_request(self, run, desk):
         out = run(
             "--dry-run", "task", "span", "add", "cli task A",
             "--from", f"{MON}T23:10", "--to", f"{TUE}T00:40",
         ).stdout  # fmt: skip
-        assert out.count("dry-run  POST /api/freelance/blocks") == 2
-        assert '"start_time": "23:10"' in out and '"end_time": "23:59"' in out
-        assert '"start_time": "00:00"' in out and '"end_time": "00:40"' in out
+        assert out.count("dry-run  POST /api/freelance/tasks/") == 1 and "/my-time" in out
+        assert f'"start": "{MON}T23:10"' in out and f'"end": "{TUE}T00:40"' in out
 
     def test_a_dry_run_on_prod_takes_no_backup(self, run, desk):
         run(
@@ -699,7 +700,7 @@ class TestTheSafetyBackupOnProd:
         (snapshot,) = prod.glob("kronos_backup_*.json")
         assert f"backup  {snapshot}" in first.stdout and "less than" not in first.stdout
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["freelance_timer"] is None  # taken before the write
+        assert before["freelance_timers"] == []  # taken before the write
         assert all(not b.get("task_id") for b in before.get("freelance_blocks", []))
         taken = snapshot.stat().st_mtime_ns
 
@@ -850,7 +851,7 @@ class TestWhatTheGuideSaysIsTrue:
         # The synopsis line is a template, not a command.
         commands = [x for x in lines if "<command>" not in x]
         assert len(lines) - len(commands) == 1
-        assert len(commands) == 29  # counted by hand: a guide that lost a block fails here
+        assert len(commands) == 35  # counted by hand: a guide that lost a block fails here
         funcs = set()
         for line in commands:
             argv = shlex.split(line, comments=True)[2:]
@@ -872,7 +873,7 @@ class TestWhatTheGuideSaysIsTrue:
             if shlex.split(x, comments=True)[3:5] in (["span", "add"], ["span", "move"])
             or shlex.split(x, comments=True)[3:5] in (["span", "rm"], ["adopt", "b5"])
         ]
-        assert len(spans) == 9  # four add, two move, one rm, two adopt
+        assert len(spans) == 12  # five add, two move, one rm, four adopt
 
     def test_the_guide_check_can_fail(self):
         spec = importlib.util.spec_from_file_location(

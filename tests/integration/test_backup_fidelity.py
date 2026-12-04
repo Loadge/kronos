@@ -184,7 +184,7 @@ class TestBackupRoundTripIsIdentity:
     def test_backup_restore_backup_is_identical(self, client):
         _populate(client)
         first = client.get("/api/backup").json()
-        assert first["version"] == 9
+        assert first["version"] == 10
         assert len(first["entries"]) == 4 and len(first["plans"]) == 3
         assert len(first["income_sources"]) == 2 and len(first["freelance_blocks"]) == 3
         assert len(first["freelance_tax_years"]) == 2
@@ -256,7 +256,7 @@ class TestBackupRoundTripIsIdentity:
             "freelance_projects",
             "freelance_tasks",
             "freelance_machine_spans",
-            "freelance_timer",
+            "freelance_timers",
             "freelance_client_timer",
         }
         assert set(backup["entries"][0]) == {
@@ -301,6 +301,7 @@ class TestBackupRoundTripIsIdentity:
             "currency",
             "fx_rate",
             "task_id",
+            "also_task_ids",
         }
         assert set(backup["freelance_payouts"][0]) == {
             "source_id",

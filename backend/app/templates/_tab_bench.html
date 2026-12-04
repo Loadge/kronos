@@ -160,6 +160,7 @@
           <div class="bn-lane" :class="{ 'is-drag': !!benchOv }" role="group" :aria-label="c.aria" data-testid="bn-lane">
             <template x-for="s in c.spans" :key="s.key">
               <div class="bn-sp" :class="{ 'is-sel': s.sel, 'is-drag': s.drag }" :data-kind="s.kind" :data-id="s.id" :data-running="s.running ? '1' : null" :style="{ left: s.left, width: s.width }">
+                <template x-if="s.shared"><i class="bn-share" data-testid="bn-shared" aria-hidden="true"></i></template>
                 <template x-if="s.pick">
                   <button type="button" class="bn-sp-b" :aria-label="s.aria" :aria-pressed="s.sel ? 'true' : 'false'" @click="benchPick(s)"></button>
                 </template>
@@ -192,6 +193,7 @@
 
           <div class="bn-actions">
             <button type="button" class="bn-btn" data-testid="bn-here" :aria-pressed="c.mine ? 'true' : 'false'" @click="benchHere(c)">I'm here</button>
+            <template x-if="c.also"><button type="button" class="bn-btn bn-btn--sm" data-testid="bn-also" title="On this one too, at the same time" @click="benchAlso(c)">Also</button></template>
             <button type="button" class="bn-btn" data-testid="bn-machine" :aria-expanded="c.machine ? String(benchEndFor === c.id) : null" x-text="c.machine ? 'Done' : 'Run'" @click="benchMachine(c)"></button>
             <button type="button" class="bn-btn" data-testid="bn-submit" @click="benchSubmit(c)">Submit</button>
             <span class="bn-left metric" :class="c.left ? c.left.cls : ''" data-testid="bn-left" x-text="c.left ? c.left.text : ''"></span>

@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 9):
+The backup format is intentionally simple (version 10):
 {
-  "version": 9,
+  "version": 10,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -26,9 +26,15 @@ The backup format is intentionally simple (version 9):
   "freelance_projects": [ { "id": 1, "source_id": 1, "name": "Reviews", "rules": [ ... ] } ],
   "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "task A", "submitted_on": null, ... } ],
   "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00", ... } ],
-  "freelance_timer": { "task_id": 1, "started_at": "2026-03-02T21:00:00" },
+  "freelance_timers": [ { "task_id": 1, "started_at": "2026-03-02T21:00:00" } ],
   "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
 }
+
+Version 10 is shared time: a block carries ``also_task_ids``, the other tasks it is shared with
+besides its ``task_id`` (the first one), and my running time is a list, ``freelance_timers``, one
+row per task I am on. A file of version 9 or older has the single ``freelance_timer`` instead and
+still restores. An id of an unknown task, of a task of another source than the block's, the first
+task again, a task twice, or a block without a first task that has others, is a 422.
 
 Version 9 adds to every rule of ``freelance_projects`` what a task pays: ``pay_per_task`` and, when
 it is on, ``on_submit``, ``on_accept``, ``hourly_rate``, ``hourly_from`` and ``hourly_cap``. A rule
@@ -97,6 +103,7 @@ from app.models import (  # Break imported for explicit pre-delete
     Break,
     ClientTimerDay,
     FreelanceBlock,
+    FreelanceBlockTask,
     FreelancePayout,
     FreelanceProject,
     FreelanceProjectRule,
@@ -281,6 +288,7 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             "currency": b.currency,
             "fx_rate": b.fx_rate,
             "task_id": b.task_id,
+            "also_task_ids": [ln.task_id for ln in b.links],
         }
         for b in session.scalars(
             select(FreelanceBlock).order_by(FreelanceBlock.date, FreelanceBlock.id)
@@ -337,12 +345,10 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             select(MachineSpan).order_by(MachineSpan.started_at, MachineSpan.id)
         )
     ]
-    timer = session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
-    freelance_timer = (
-        None
-        if timer is None
-        else {"task_id": timer.task_id, "started_at": timer.started_at.isoformat()}
-    )
+    freelance_timers = [
+        {"task_id": t.task_id, "started_at": t.started_at.isoformat()}
+        for t in session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id))
+    ]
     freelance_client_timer = [
         {"source_id": c.source_id, "date": c.date.isoformat(), "minutes": c.minutes}
         for c in session.scalars(
@@ -396,7 +402,7 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         "freelance_projects": freelance_projects,
         "freelance_tasks": freelance_tasks,
         "freelance_machine_spans": freelance_machine_spans,
-        "freelance_timer": freelance_timer,
+        "freelance_timers": freelance_timers,
         "freelance_client_timer": freelance_client_timer,
     }
 
@@ -436,6 +442,7 @@ def restore_backup(
     session.execute(delete(FreelanceTimer))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
+    session.execute(delete(FreelanceBlockTask))
     session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))
     # The legs go before their payouts, for the same reason as the breaks above.
@@ -559,13 +566,41 @@ def restore_backup(
                 f"freelance block on {b.date.isoformat()} is billed to a source "
                 f"its task {b.task_id} does not belong to"
             )
+    for b in payload.freelance_blocks:
+        if not b.also_task_ids:
+            continue
+        if b.task_id is None:
+            raise _refuse(
+                f"freelance block on {b.date.isoformat()} is shared but has no first task"
+            )
+        if len(set(b.also_task_ids)) != len(b.also_task_ids) or b.task_id in b.also_task_ids:
+            raise _refuse(f"freelance block on {b.date.isoformat()} has a task twice")
+        for task_id in b.also_task_ids:
+            if task_id not in task_project:
+                raise _refuse(
+                    f"freelance block on {b.date.isoformat()} references unknown task {task_id}"
+                )
+            if project_source[task_project[task_id]] != b.source_id:
+                raise _refuse(
+                    f"freelance block on {b.date.isoformat()} is billed to a source "
+                    f"its task {task_id} does not belong to"
+                )
     for m in payload.freelance_machine_spans:
         if m.task_id not in task_project:
             raise _refuse(
                 f"machine span of {m.started_at.isoformat()} references unknown task {m.task_id}"
             )
-    if payload.freelance_timer and payload.freelance_timer.task_id not in task_project:
-        raise _refuse(f"the running time references unknown task {payload.freelance_timer.task_id}")
+    # A file of version 9 or older says the one task I am on as ``freelance_timer``.
+    timers = list(payload.freelance_timers)
+    if payload.freelance_timer is not None:
+        timers.append(payload.freelance_timer)
+    for t in timers:
+        if t.task_id not in task_project:
+            raise _refuse(f"the running time references unknown task {t.task_id}")
+    if len({t.task_id for t in timers}) != len(timers):
+        raise _refuse("the running time has a task twice")
+    if len({project_source[task_project[t.task_id]] for t in timers}) > 1:
+        raise _refuse("the running time is on tasks of different income sources")
     typed_days: set[tuple[int, object]] = set()
     for c in payload.freelance_client_timer:
         if c.source_id not in known_sources:
@@ -688,16 +723,12 @@ def restore_backup(
         )
     for c in payload.freelance_client_timer:
         session.add(ClientTimerDay(source_id=c.source_id, date=c.date, minutes=c.minutes))
-    if payload.freelance_timer:
-        session.add(
-            FreelanceTimer(
-                task_id=payload.freelance_timer.task_id,
-                started_at=payload.freelance_timer.started_at,
-            )
-        )
+    for t in timers:
+        session.add(FreelanceTimer(task_id=t.task_id, started_at=t.started_at))
     for b in payload.freelance_blocks:
         session.add(
             FreelanceBlock(
+                links=[FreelanceBlockTask(task_id=task_id) for task_id in b.also_task_ids],
                 date=b.date,
                 source_id=b.source_id,
                 minutes=b.minutes,

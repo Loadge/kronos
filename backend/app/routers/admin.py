@@ -17,6 +17,7 @@ from app.models import (
     ClientTimerDay,
     DayType,
     FreelanceBlock,
+    FreelanceBlockTask,
     FreelancePayout,
     FreelanceTask,
     FreelanceTimer,
@@ -45,6 +46,7 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(FreelanceTimer))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
+    session.execute(delete(FreelanceBlockTask))
     blocks = session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))
     session.execute(delete(PayoutLeg))  # the legs first, for the same reason
@@ -78,6 +80,7 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(FreelanceTimer))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
+    session.execute(delete(FreelanceBlockTask))
     session.execute(delete(FreelanceBlock))
     session.execute(delete(FreelanceTask))
     session.flush()

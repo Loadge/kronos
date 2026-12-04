@@ -536,7 +536,10 @@ def _px_per_minute(page, task_id: int, minutes: int) -> float:
     return span.evaluate("e => e.offsetWidth") / minutes
 
 
-def _drag(page, handle, px: float) -> None:
+def _settle(page, handle) -> None:
+    """Wait until the span of ``handle`` has stopped moving: after a correction the lane takes a
+    new time window and its spans ease into place, and a span that was just drawn grows in. A
+    box read before that is where it was, or smaller than it will be."""
     # After a correction the lane takes a new time window and its spans ease into place: wait for
     # the page to have drawn and for that easing to end, or the box read here is where it was.
     page.evaluate(
@@ -552,6 +555,10 @@ def _drag(page, handle, px: float) -> None:
         }""",
         handle.element_handle(),
     )
+
+
+def _drag(page, handle, px: float) -> None:
+    _settle(page, handle)
     box = handle.bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
@@ -1049,6 +1056,7 @@ def test_on_a_phone_the_handles_are_big_enough_and_the_edit_row_stays_inside(pag
     lane = card(page, a).get_by_test_id("bn-lane").bounding_box()
     assert lane["height"] >= 36, lane
     for which in ("s", "e"):
+        _settle(page, _grip(page, a, which))
         box = _grip(page, a, which).bounding_box()
         assert box["width"] >= 24 and box["height"] >= 30, box
     box = edit.bounding_box()
@@ -1213,3 +1221,169 @@ def test_the_pages_own_sums_count_what_a_task_earned(page, bench_url):
     assert total == earned
     summary = api(bench_url, "GET", "/api/freelance/summary?year=2026")
     assert summary["total"]["gross_eur"] == earned
+
+
+# ── shared time: one block of mine on two tasks, two tasks at once ────────────────────────────
+
+
+def _share(url: str, task_id: int, start: str, end: str, others=()) -> int:
+    """A block of mine on `task_id` from `start` to `end`, shared with the tasks `others`."""
+    source = api(url, "GET", "/api/freelance/sources")[0]["id"]
+    made = api(
+        url,
+        "POST",
+        "/api/freelance/blocks",
+        {
+            "date": DAY,
+            "source_id": source,
+            "start_time": start,
+            "end_time": end,
+            "task_id": task_id,
+        },
+    )
+    for other in others:
+        api(url, "POST", f"/api/freelance/blocks/{made['id']}/tasks/{other}")
+    return made["id"]
+
+
+def _also(page, task_id: int):
+    return card(page, task_id).get_by_test_id("bn-also")
+
+
+def test_also_shows_only_while_i_am_on_a_task_and_the_chip_names_both(page, bench_url):
+    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("09:00")})
+    open_bench(page, bench_url)
+    # on A: the cards I am not on offer "Also", the one I am on does not
+    expect(_also(page, a)).to_have_count(0)
+    expect(_also(page, b)).to_have_count(1)
+    expect(_also(page, c)).to_have_count(1)
+    expect(_also(page, b)).to_have_attribute("title", "On this one too, at the same time")
+    expect(_also(page, b)).to_have_text("Also")
+
+    _also(page, b).click()
+    expect(page.get_by_test_id("bn-chip")).to_have_text("On task A + task B · 0:00")
+    for t in (a, b):
+        expect(card(page, t).get_by_test_id("bn-here")).to_have_attribute("aria-pressed", "true")
+        expect(card(page, t).get_by_test_id("bn-state")).to_have_text("you")
+        expect(_also(page, t)).to_have_count(0)
+    expect(_also(page, c)).to_have_count(1)
+    # the stretch up to now is one block, shared (09:00-10:00 is zero long when both start together)
+    timer = api(bench_url, "GET", "/api/freelance/timer")
+    assert [t["task_name"] for t in timer["tasks"]] == ["task A", "task B"]
+
+    # I am on A and B; "I'm here" on A leaves A only, B goes on
+    card(page, a).get_by_test_id("bn-here").click()
+    expect(page.get_by_test_id("bn-chip")).to_contain_text("On task B")
+    expect(page.get_by_test_id("bn-chip")).not_to_contain_text("task A")
+    expect(card(page, a).get_by_test_id("bn-here")).to_have_attribute("aria-pressed", "false")
+    expect(card(page, b).get_by_test_id("bn-here")).to_have_attribute("aria-pressed", "true")
+    expect(_also(page, a)).to_have_count(1)
+    # and when I am on no task there is no "Also" anywhere
+    card(page, b).get_by_test_id("bn-here").click()
+    expect(page.get_by_test_id("bn-chip")).to_have_text("On no task")
+    expect(page.get_by_test_id("bn-also")).to_have_count(0)
+
+
+def test_im_here_on_a_third_task_stops_both_and_leaves_one_block_of_the_two(page, bench_url):
+    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("08:00")})
+    api(bench_url, "POST", f"/api/freelance/tasks/{b}/here", {"at": at("08:30"), "also": True})
+    open_bench(page, bench_url)
+    expect(page.get_by_test_id("bn-chip")).to_contain_text("On task A + task B")
+    card(page, c).get_by_test_id("bn-here").click()
+    expect(page.get_by_test_id("bn-chip")).to_contain_text("On task C")
+    expect(page.get_by_test_id("bn-chip")).not_to_contain_text("task A")
+    # 08:00-08:30 A alone, then 08:30-10:00 A + B (the fixed clock says 10:00)
+    blocks = sorted(api(bench_url, "GET", "/api/freelance/blocks"), key=lambda x: x["start_time"])
+    assert [
+        (x["start_time"], x["end_time"], [t["task_name"] for t in x["also"]]) for x in blocks
+    ] == [("08:00", "08:30", []), ("08:30", "10:00", ["task B"])]
+    expect(card(page, b).locator(".bn-sp[data-kind=me]")).to_have_count(1)
+    expect(card(page, a).locator(".bn-sp[data-kind=me]")).to_have_count(2)
+
+
+def test_a_shared_block_is_in_both_lanes_and_once_in_the_you_lane(page, bench_url):
+    a, b = make_tasks(bench_url)
+    blk = _share(bench_url, a, "08:00", "09:00", others=[b])
+    _block(bench_url, a, "07:00", "07:30")
+    open_bench(page, bench_url)
+    for t in (a, b):
+        expect(card(page, t).locator(f".bn-sp[data-kind=me][data-id='{blk}']")).to_have_count(1)
+    # the small mark is on the shared block, in each lane that draws it, and not on the other
+    expect(card(page, a).get_by_test_id("bn-shared")).to_have_count(1)
+    expect(card(page, b).get_by_test_id("bn-shared")).to_have_count(1)
+    expect(
+        card(page, a).get_by_role("button", name="Mine, 08:00 to 09:00, 1:00, shared with task B")
+    ).to_have_count(1)
+    expect(
+        card(page, b).get_by_role("button", name="Mine, 08:00 to 09:00, 1:00, shared with task A")
+    ).to_have_count(1)
+    expect(card(page, a).get_by_role("button", name="Mine, 07:00 to 07:30, 0:30")).to_have_count(1)
+    you = page.get_by_test_id("bn-you")
+    expect(you.locator(f".bn-sp[data-id='{blk}']")).to_have_count(1)
+    # it takes the first task's colour in the you lane
+    colour = card(page, a).evaluate("e => getComputedStyle(e).getPropertyValue('--bn-c')")
+    assert (
+        you.locator(f".bn-sp[data-id='{blk}']").evaluate(
+            "e => getComputedStyle(e).getPropertyValue('--bn-c')"
+        )
+        == colour
+    )
+    # each task counts the block whole, my clock counts it once: 0:30 + 1:00
+    expect(card(page, a).get_by_test_id("bn-hours")).to_have_text("1:30")
+    expect(card(page, b).get_by_test_id("bn-hours")).to_have_text("1:00")
+    expect(you).to_have_attribute("aria-label", "You, 1:30 on Tue, Nov 10")
+
+
+def test_correcting_a_shared_block_from_either_lane_moves_the_one_block(page, bench_url):
+    a, b = make_tasks(bench_url)
+    blk = _share(bench_url, a, "08:00", "09:00", others=[b])
+    open_bench(page, bench_url)
+    card(page, b).get_by_role(
+        "button", name="Mine, 08:00 to 09:00, 1:00, shared with task A"
+    ).click()
+    # the edit row opens in the lane that was picked, and only there
+    expect(_edit(page, b)).to_have_count(1)
+    expect(_edit(page, a)).to_have_count(0)
+    _edit(page, b).get_by_label("End time").fill("09:20")
+    expect(toast(page)).to_have_text("task A + task B · 08:00 to 09:20")
+    row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
+    assert (row["start_time"], row["end_time"]) == ("08:00", "09:20")
+    assert (row["task_name"], [t["task_name"] for t in row["also"]]) == ("task A", ["task B"])
+    _wait_saved(page)
+    expect(card(page, a).get_by_test_id("bn-hours")).to_have_text("1:20")
+    expect(card(page, b).get_by_test_id("bn-hours")).to_have_text("1:20")
+
+
+def test_delete_on_a_shared_block_takes_one_task_off_and_undo_puts_it_back(page, bench_url):
+    a, b = make_tasks(bench_url)
+    blk = _share(bench_url, a, "08:00", "09:00", others=[b])
+    open_bench(page, bench_url)
+    # from B's lane: B comes off, the block stays on A
+    card(page, b).get_by_role(
+        "button", name="Mine, 08:00 to 09:00, 1:00, shared with task A"
+    ).click()
+    _edit(page, b).get_by_role("button", name="Delete").click()
+    expect(toast(page)).to_have_text("task B off 08:00 to 09:00")
+    expect(card(page, b).locator(".bn-sp[data-kind=me]")).to_have_count(0)
+    expect(card(page, a).locator(f".bn-sp[data-kind=me][data-id='{blk}']")).to_have_count(1)
+    row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
+    assert (row["task_name"], row["also"]) == ("task A", [])
+    page.locator(".ribbon-action").click()
+    expect(card(page, b).locator(f".bn-sp[data-kind=me][data-id='{blk}']")).to_have_count(1)
+    row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
+    assert (row["task_name"], [t["task_name"] for t in row["also"]]) == ("task A", ["task B"])
+
+    # from A's lane, the first task: B becomes the first, and Undo gives A back as the first
+    card(page, a).get_by_role(
+        "button", name="Mine, 08:00 to 09:00, 1:00, shared with task B"
+    ).click()
+    _edit(page, a).get_by_role("button", name="Delete").click()
+    expect(toast(page)).to_have_text("task A off 08:00 to 09:00")
+    row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
+    assert (row["task_name"], row["also"]) == ("task B", [])
+    page.locator(".ribbon-action").click()
+    expect(card(page, a).locator(f".bn-sp[data-kind=me][data-id='{blk}']")).to_have_count(1)
+    row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
+    assert (row["task_name"], [t["task_name"] for t in row["also"]]) == ("task A", ["task B"])

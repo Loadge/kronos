@@ -194,7 +194,7 @@ def task_time(
     """The time figures of a task under ``rule``: its blocks and machine spans, plus my running
     time since ``running_since``, counted up to ``now``. The one reading behind the task's page
     and its money."""
-    blocks = sorted(task.blocks, key=lambda b: (b.date, b.start_time or "", b.id))
+    blocks = sorted(task.all_blocks, key=lambda b: (b.date, b.start_time or "", b.id))
     my_spans = [
         (_at(b.date, b.start_time), _at(b.date, b.end_time))
         for b in blocks

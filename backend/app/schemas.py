@@ -363,14 +363,15 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
+# 10: shared time (a block's other tasks, several running tasks);
 # 9: what a task pays (six fields on a rule); 8: the client timer's totals;
 # 7: projects, tasks, machine spans and my running time;
 # 6: no account role, no default accounts of a source, no sent side of a payout: the chains say it;
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 9
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+BACKUP_VERSION = 10
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
 
 class PlanIn(BaseModel):
@@ -415,7 +416,12 @@ class RestoreIn(BaseModel):
     freelance_projects: list[FreelanceProjectBackup] = Field(default_factory=list)
     freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
     freelance_machine_spans: list[MachineSpanBackup] = Field(default_factory=list)
-    freelance_timer: FreelanceTimerBackup | None = None
+    # Version 10: one row per task I am on. A file of version 9 or older has the single
+    # ``freelance_timer`` instead, and still restores.
+    freelance_timers: list[FreelanceTimerBackup] = Field(default_factory=list)
+    freelance_timer: FreelanceTimerBackup | None = (
+        None  # read from version 9 and older; not written
+    )
     # Version 8: the client timer's totals, typed per source and day.
     freelance_client_timer: list[ClientTimerBackup] = Field(default_factory=list)
 
@@ -770,6 +776,13 @@ class FreelanceBlockUpdate(_BlockDuration):
     task_id: int | None = None
 
 
+class AlsoTask(BaseModel):
+    """One of the other tasks a block is shared with."""
+
+    task_id: int
+    task_name: str
+
+
 class FreelanceBlockOut(BaseModel):
     id: int
     date: date_
@@ -790,6 +803,7 @@ class FreelanceBlockOut(BaseModel):
     task_id: int | None = None
     task_name: str | None = None
     project_name: str | None = None
+    also: list[AlsoTask] = Field(default_factory=list)  # the other tasks it is shared with
 
 
 class FreelanceBlockBackup(BaseModel):
@@ -803,6 +817,7 @@ class FreelanceBlockBackup(BaseModel):
     currency: Currency = "EUR"
     fx_rate: float | None = Field(default=None, gt=0)
     task_id: int | None = None  # version 7
+    also_task_ids: list[int] = Field(default_factory=list)  # version 10
 
 
 # ---------- projects, tasks and their time ----------------------------------------------
@@ -914,6 +929,8 @@ class TaskBlockOut(BaseModel):
     end_time: str | None
     minutes: int
     notes: str | None
+    task_name: str | None = None  # its first task
+    also: list[AlsoTask] = Field(default_factory=list)  # the other tasks it is shared with
 
 
 class MachineSpanOut(BaseModel):
@@ -988,12 +1005,51 @@ class AtIn(BaseModel):
     at: LocalMinute | None = None
 
 
+class HereIn(AtIn):
+    """Body for POST /tasks/{id}/here. ``also`` true: I am on this task too, at the same time as
+    the ones I am on. False: this one only."""
+
+    also: bool = False
+
+
+class StopIn(AtIn):
+    """Body for POST /timer/stop. ``task_id`` null stops everything; a task id leaves only it."""
+
+    task_id: int | None = None
+
+
+class TimerTaskOut(BaseModel):
+    task_id: int
+    task_name: str
+    project_name: str
+
+
 class TimerOut(BaseModel):
+    """My running time. ``task_id`` / ``task_name`` / ``project_name`` are the first task I am on
+    (the one I have been on longest); ``tasks`` lists every task I am on."""
+
     task_id: int
     task_name: str
     project_name: str
     started_at: datetime_
     minutes: int  # so far
+    tasks: list[TimerTaskOut] = Field(default_factory=list)
+
+
+class MyTimeIn(BaseModel):
+    """Body for POST /tasks/{id}/my-time: my time on the task from ``start`` to ``end``.
+    ``share`` true lets it sit over blocks of mine that are already there (they gain the task)."""
+
+    start: LocalMinute
+    end: LocalMinute
+    share: bool = False
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
 
 
 class ClientTimerIn(BaseModel):
@@ -1018,6 +1074,23 @@ class ClientTimerOut(BaseModel):
     gap: int | None
 
 
+class MyTimeCut(BaseModel):
+    """A piece cut off a block that stuck out of the span: it stays a block of its own."""
+
+    id: int
+    start_time: str
+    end_time: str
+
+
+class MyTimeBlockOut(FreelanceBlockOut):
+    """A block that now covers the span. ``action``: 'added' (new), 'kept' (already there,
+    nothing changed) or 'shared' (it gained the task; ``cut`` lists the pieces cut off where it
+    stuck out)."""
+
+    action: Literal["added", "kept", "shared"]
+    cut: list[MyTimeCut] = Field(default_factory=list)
+
+
 class BenchBlockOut(BaseModel):
     """A block of mine on the bench's day, with or without a task."""
 
@@ -1030,6 +1103,7 @@ class BenchBlockOut(BaseModel):
     task_id: int | None
     task_name: str | None
     notes: str | None
+    also: list[AlsoTask] = Field(default_factory=list)  # the other tasks it is shared with
 
 
 class BenchOut(BaseModel):
@@ -1125,6 +1199,8 @@ class TaskLogRow(BaseModel):
     minutes: int
     label: str | None
     running: bool
+    task_name: str | None = None  # a block's first task
+    also: list[AlsoTask] = Field(default_factory=list)  # a block's other tasks
 
 
 class SpanOut(BaseModel):
@@ -1147,6 +1223,7 @@ class SpanOut(BaseModel):
     label: str | None  # a machine span's label
     end_source: EndSource | None
     notes: str | None  # a block's note
+    also: list[AlsoTask] = Field(default_factory=list)  # a block's other tasks
 
 
 class ProjectRuleBackup(ProjectRuleIn):

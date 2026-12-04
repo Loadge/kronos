@@ -36,6 +36,7 @@ from app.schemas import (
     AccountIn,
     AccountOut,
     AccountUpdate,
+    AlsoTask,
     FreelanceBlockIn,
     FreelanceBlockOut,
     FreelanceBlockUpdate,
@@ -345,6 +346,11 @@ def _lines_of_blocks(session: Session, blocks: list[FreelanceBlock]) -> dict[int
     return {ln.block_id: ln for ln in lines if ln.block_id is not None}
 
 
+def also_out(b: FreelanceBlock) -> list[AlsoTask]:
+    """The other tasks a block is shared with, as every block answer lists them."""
+    return [AlsoTask(task_id=t.id, task_name=t.name) for t in b.also]
+
+
 def block_out(b: FreelanceBlock, line: freelance.Line | None) -> FreelanceBlockOut:
     eur = b.amount_eur
     effective = None if line is None or line.eur is None else money(line.eur)
@@ -368,7 +374,14 @@ def block_out(b: FreelanceBlock, line: freelance.Line | None) -> FreelanceBlockO
         task_id=b.task_id,
         task_name=None if b.task is None else b.task.name,
         project_name=None if b.task is None else b.task.project.name,
+        also=also_out(b),
     )
+
+
+def block_rows(session: Session, blocks: list[FreelanceBlock]) -> list[FreelanceBlockOut]:
+    """The answers for ``blocks``, in their order, their money read once for the lot."""
+    lines = _lines_of_blocks(session, blocks)
+    return [block_out(b, lines.get(b.id)) for b in blocks]
 
 
 def _block_out_now(session: Session, b: FreelanceBlock) -> FreelanceBlockOut:
@@ -389,10 +402,8 @@ def _source_or_422(session: Session, source_id: int) -> IncomeSource:
     return src
 
 
-def _task_id_or_422(session: Session, task_id: int | None, src: IncomeSource) -> int | None:
-    """The task a block is saved with: none, or a task of a project of the block's source."""
-    if task_id is None:
-        return None
+def _task_or_422(session: Session, task_id: int, src: IncomeSource) -> FreelanceTask:
+    """A task of a project of the block's source."""
     task = session.get(FreelanceTask, task_id)
     if task is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown task")
@@ -401,7 +412,14 @@ def _task_id_or_422(session: Session, task_id: int | None, src: IncomeSource) ->
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"task {task.name!r} belongs to another income source",
         )
-    return task.id
+    return task
+
+
+def _task_id_or_422(session: Session, task_id: int | None, src: IncomeSource) -> int | None:
+    """The task a block is saved with: none, or a task of a project of the block's source."""
+    if task_id is None:
+        return None
+    return _task_or_422(session, task_id, src).id
 
 
 def overlapping_block(
@@ -438,17 +456,27 @@ def _refuse_overlap(
     other = overlapping_block(session, day, start, end, own_id)
     if other is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, overlap_message(other))
-    # My running time is a block in the making, from its start to whenever it stops: a block
-    # that ends after that start, today or later, would be in its way when it stops.
+    if start and end:
+        refuse_over_running_time(session, day, end)
+
+
+def refuse_over_running_time(session: Session, day: date, end: str) -> None:
+    """My running time is a block in the making, from its start to whenever it stops: a block
+    that ends after that start, today or later, would be in its way when it stops. The tasks I am
+    on all started together, so the first one speaks for them."""
     timer = session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
-    if timer is None or not (start and end):
+    if timer is None:
         return
     began = timer.started_at
     ends = datetime(day.year, day.month, day.day, int(end[:2]), int(end[3:]))
     if ends > began:
+        names = " + ".join(
+            repr(t.task.name)
+            for t in session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id))
+        )
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"it overlaps my running time on {timer.task.name!r}, since "
+            f"it overlaps my running time on {names}, since "
             f"{began.isoformat(sep=' ', timespec='minutes')}",
         )
 
@@ -554,7 +582,17 @@ def update_block(
     block.end_time = body.end_time
     block.notes = (body.notes or "").strip() or None
     if "task_id" in body.model_fields_set:
-        block.task_id = _task_id_or_422(session, body.task_id, src)
+        if body.task_id is None:
+            block.task, block.task_id = None, None
+            block.links.clear()
+        else:
+            # The first task is replaced and the others stay (it leaves them if it was one).
+            first = _task_or_422(session, body.task_id, src)
+            for other in block.also:
+                _task_or_422(session, other.id, src)
+            for ln in [ln for ln in block.links if ln.task_id == first.id]:
+                block.links.remove(ln)
+            block.task, block.task_id = first, first.id
     elif block.task_id is not None and source_changed:
         # A form that knows nothing of tasks moved the block to another source: its task
         # cannot follow it there, and dropping it in silence would take hours off the task.
@@ -576,6 +614,37 @@ def update_block(
             block.fx_rate = _fx_for(block.currency, body.date)
     else:
         block.fx_rate = None
+    session.commit()
+    session.refresh(block)
+    return _block_out_now(session, block)
+
+
+@router.post("/blocks/{block_id}/tasks/{task_id}", response_model=FreelanceBlockOut)
+def add_block_task(
+    block_id: int, task_id: int, session: Session = Depends(get_session)
+) -> FreelanceBlockOut:
+    """One more task on a block (its first when it had none). Already on it changes nothing."""
+    block = session.get(FreelanceBlock, block_id)
+    if not block:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
+    task = _task_or_422(session, task_id, block.source)
+    block.add_task(task)
+    session.commit()
+    session.refresh(block)
+    return _block_out_now(session, block)
+
+
+@router.delete("/blocks/{block_id}/tasks/{task_id}", response_model=FreelanceBlockOut)
+def remove_block_task(
+    block_id: int, task_id: int, session: Session = Depends(get_session)
+) -> FreelanceBlockOut:
+    """Take one task off a block: when it was the first, the next one becomes first; when it
+    was the only one, the block has no task. A task the block has not is a 404."""
+    block = session.get(FreelanceBlock, block_id)
+    if not block:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
+    if not block.remove_task(task_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the block has not that task")
     session.commit()
     session.refresh(block)
     return _block_out_now(session, block)
@@ -1203,7 +1272,7 @@ def export_csv(session: Session = Depends(get_session)) -> Response:
                 (b.notes or "").replace("\n", " "),
                 account_names.get(b.source.chain[-1].account_id, "") if b.source.chain else "",
                 "" if b.task is None else b.task.project.name,
-                "" if b.task is None else b.task.name,
+                " + ".join(t.name for t in b.tasks),
             ]
         )
     return Response(

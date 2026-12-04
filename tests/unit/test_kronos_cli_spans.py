@@ -360,12 +360,19 @@ class TestRefusalsBeforeAnyRequest:
         assert exc.value.code == k.EXIT_USAGE
         assert "only a block of mine is adopted" in str(exc.value)
 
-    @pytest.mark.parametrize("argv", [["b1"], ["b1", "task A", "--off"]])
-    def test_adopt_needs_a_task_or_off_and_not_both(self, argv):
+    @pytest.mark.parametrize(
+        ("argv", "words"),
+        [
+            (["b1"], "or --off"),
+            (["b1", "--also"], "--also goes with the task"),
+            (["b1", "task A", "--off", "--also"], "--also goes with the task"),
+        ],
+    )
+    def test_adopt_needs_a_task_or_off_and_also_only_with_a_task(self, argv, words):
         with pytest.raises(k.Fail) as exc:
             k.cmd_task_adopt(_NoServer(), parse("task", "adopt", *argv))
         assert exc.value.code == k.EXIT_USAGE
-        assert "or --off" in str(exc.value)
+        assert words in str(exc.value)
 
     def test_move_needs_an_end_to_move(self):
         with pytest.raises(k.Fail) as exc:

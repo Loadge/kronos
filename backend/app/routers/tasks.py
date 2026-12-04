@@ -7,7 +7,9 @@ span are counted up to now.
 
     /api/freelance/projects            the projects and their rules
     /api/freelance/tasks               the tasks, with their figures
-    /api/freelance/tasks/{id}/here     I am on this task from now (or ``at``); the other one stops
+    /api/freelance/tasks/{id}/here     I am on this task from now (or ``at``); the others stop,
+                                       unless ``also``: then I am on this one too
+    /api/freelance/tasks/{id}/my-time  write my time of the past on the task, over what is there
     /api/freelance/timer               my running time; POST /timer/stop turns it into blocks
     /api/freelance/tasks/{id}/machine/ start, seen, end: the task's machine
     /api/freelance/machine-spans/{id}  correct or delete a span afterwards
@@ -34,6 +36,7 @@ from app.database import get_session
 from app.models import (
     ClientTimerDay,
     FreelanceBlock,
+    FreelanceBlockTask,
     FreelanceProject,
     FreelanceProjectRule,
     FreelanceTask,
@@ -41,7 +44,13 @@ from app.models import (
     IncomeSource,
     MachineSpan,
 )
-from app.routers.freelance import overlap_message, overlapping_block
+from app.routers.freelance import (
+    also_out,
+    block_rows,
+    overlap_message,
+    overlapping_block,
+    refuse_over_running_time,
+)
 from app.schemas import (
     AtIn,
     BenchBlockOut,
@@ -54,13 +63,18 @@ from app.schemas import (
     FreelanceTaskIn,
     FreelanceTaskOut,
     FreelanceTaskUpdate,
+    HereIn,
     MachineEndIn,
     MachineSpanOut,
     MachineSpanUpdate,
     MachineStartIn,
+    MyTimeBlockOut,
+    MyTimeCut,
+    MyTimeIn,
     ProjectRuleIn,
     ProjectRuleOut,
     SpanOut,
+    StopIn,
     SubmitIn,
     TaskBlockOut,
     TaskLogRow,
@@ -68,6 +82,7 @@ from app.schemas import (
     TaskPayOut,
     TimerOut,
     TimerStopOut,
+    TimerTaskOut,
     VerdictIn,
 )
 from app.services import currencies, freelance
@@ -123,16 +138,22 @@ def _span_or_404(session: Session, span_id: int) -> MachineSpan:
     return span
 
 
-def _timer(session: Session) -> FreelanceTimer | None:
-    return session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
+def _timers(session: Session) -> list[FreelanceTimer]:
+    """The tasks I am on right now, the one I have been on longest first. They all started the
+    current stretch together."""
+    return list(session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)))
 
 
 def _has_time(session: Session, task_ids: list[int]) -> bool:
-    """Whether any of the tasks has a block or a machine span."""
+    """Whether any of the tasks has a block (first or shared) or a machine span."""
     if not task_ids:
         return False
     blocks = session.scalar(
         select(func.count()).select_from(FreelanceBlock).where(FreelanceBlock.task_id.in_(task_ids))
+    ) or session.scalar(
+        select(func.count())
+        .select_from(FreelanceBlockTask)
+        .where(FreelanceBlockTask.task_id.in_(task_ids))
     )
     spans = session.scalar(
         select(func.count()).select_from(MachineSpan).where(MachineSpan.task_id.in_(task_ids))
@@ -326,6 +347,8 @@ def _block_row(b: FreelanceBlock) -> TaskBlockOut:
         end_time=b.end_time,
         minutes=b.minutes,
         notes=b.notes,
+        task_name=None if b.task is None else b.task.name,
+        also=also_out(b),
     )
 
 
@@ -350,9 +373,9 @@ def task_out(
     session: Session, task: FreelanceTask, now: datetime | None = None
 ) -> FreelanceTaskOut:
     now = now or _now()
-    timer = _timer(session)
-    mine = timer is not None and timer.task_id == task.id
-    blocks = sorted(task.blocks, key=lambda b: (b.date, b.start_time or "", b.id))
+    timer = next((t for t in _timers(session) if t.task_id == task.id), None)
+    mine = timer is not None
+    blocks = sorted(task.all_blocks, key=lambda b: (b.date, b.start_time or "", b.id))
     project = task.project
     rule = project.rule_on(task.submitted_on or now.date())
     counts_machine = bool(rule.counts_machine) if rule else False
@@ -412,7 +435,8 @@ def _pay_out(task: FreelanceTask, rule, f: task_figures.Figures) -> TaskPayOut:
                 for e in p.events
             ],
         )
-    earned = currencies.quantize(sum(b.amount for b in task.blocks), currency)
+    # A shared block bills once, and to its first task: the others show the hours, not the money.
+    earned = currencies.quantize(sum(b.amount for b in task.first_blocks), currency)
     per_hour = round(earned / (f.my_minutes / 60.0), 2) if earned and f.my_minutes else None
     return TaskPayOut(
         per_task=False,
@@ -511,9 +535,9 @@ def delete_task(task_id: int, session: Session = Depends(get_session)) -> Respon
     task = _task_or_404(session, task_id)
     if _has_time(session, [task.id]):
         raise _conflict("this task has time logged to it; it cannot be deleted")
-    timer = _timer(session)
-    if timer is not None and timer.task_id == task.id:
-        session.delete(timer)
+    for timer in _timers(session):
+        if timer.task_id == task.id:
+            session.delete(timer)
     session.delete(task)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -522,23 +546,26 @@ def delete_task(task_id: int, session: Session = Depends(get_session)) -> Respon
 # ---------- my running time -------------------------------------------------------------
 
 
-def _stop_timer(session: Session, timer: FreelanceTimer, at: datetime) -> list[FreelanceBlock]:
-    """Turn my running time into blocks, one per calendar day it covered, and drop the timer.
-    Nothing is made when it stops in the minute it started."""
-    if at < timer.started_at:
+def _stretch_blocks(
+    session: Session, timers: list[FreelanceTimer], at: datetime
+) -> list[FreelanceBlock]:
+    """The stretch I have been on ``timers`` since it started, up to ``at``, as blocks: one per
+    calendar day. The first task of each is the one I have been on longest (the lowest timer id),
+    the others ride along as shared. Nothing is made when it ends in the minute it started."""
+    began = timers[0].started_at
+    names = " + ".join(repr(t.task.name) for t in timers)
+    if at < began:
         raise _refuse(
-            f"the time on {timer.task.name!r} started at "
-            f"{timer.started_at.isoformat(timespec='minutes')}; it cannot stop before that"
+            f"the time on {names} started at {began.isoformat(timespec='minutes')}; "
+            "it cannot stop before that"
         )
-    task = timer.task
+    task = timers[0].task
     source = task.project.source
     blocks = []
-    for day, start, end, minutes in task_figures.split_at_midnight(timer.started_at, at):
+    for day, start, end, minutes in task_figures.split_at_midnight(began, at):
         other = overlapping_block(session, day, start, end)
         if other is not None:
-            raise _conflict(
-                f"the time on {task.name!r} cannot stop there: {overlap_message(other)}"
-            )
+            raise _conflict(f"the time on {names} cannot stop there: {overlap_message(other)}")
         fx_rate = None
         if source.currency != "EUR":
             answer = currencies.rate_for(source.currency, day)
@@ -553,63 +580,257 @@ def _stop_timer(session: Session, timer: FreelanceTimer, at: datetime) -> list[F
             currency=source.currency,
             fx_rate=fx_rate,
             task_id=task.id,
+            links=[FreelanceBlockTask(task_id=t.task_id) for t in timers[1:]],
         )
         session.add(block)
         blocks.append(block)
-    session.delete(timer)
     session.flush()
     return blocks
 
 
-def _timer_out(timer: FreelanceTimer, now: datetime) -> TimerOut:
+def _end_stretch(
+    session: Session,
+    timers: list[FreelanceTimer],
+    at: datetime,
+    leave: set[int] | None = None,
+) -> list[FreelanceBlock]:
+    """Close the stretch of ``timers`` at ``at`` into blocks. The tasks in ``leave`` (all of them
+    when None) stop; the others go on, their stretch starting again at ``at``."""
+    blocks = _stretch_blocks(session, timers, at)
+    for timer in timers:
+        if leave is None or timer.task_id in leave:
+            session.delete(timer)
+        else:
+            timer.started_at = at
+    session.flush()
+    return blocks
+
+
+def _timer_out(timers: list[FreelanceTimer], now: datetime) -> TimerOut:
+    first = timers[0]
     return TimerOut(
-        task_id=timer.task_id,
-        task_name=timer.task.name,
-        project_name=timer.task.project.name,
-        started_at=timer.started_at,
-        minutes=task_figures.join_minutes([(timer.started_at, now)]),
+        task_id=first.task_id,
+        task_name=first.task.name,
+        project_name=first.task.project.name,
+        started_at=first.started_at,
+        minutes=task_figures.join_minutes([(first.started_at, now)]),
+        tasks=[
+            TimerTaskOut(task_id=t.task_id, task_name=t.task.name, project_name=t.task.project.name)
+            for t in timers
+        ],
     )
 
 
 @router.get("/timer", response_model=TimerOut | None)
 def read_timer(session: Session = Depends(get_session)) -> TimerOut | None:
     """My running time, or null when I am on no task."""
-    timer = _timer(session)
-    return None if timer is None else _timer_out(timer, _now())
+    timers = _timers(session)
+    return None if not timers else _timer_out(timers, _now())
 
 
 @router.post("/tasks/{task_id}/here", response_model=FreelanceTaskOut)
-def here(task_id: int, body: AtIn, session: Session = Depends(get_session)) -> FreelanceTaskOut:
-    """I am on this task from now (or ``at``). The task I was on stops at that same moment and
-    becomes blocks. Already being here changes nothing."""
+def here(task_id: int, body: HereIn, session: Session = Depends(get_session)) -> FreelanceTaskOut:
+    """I am on this task from now (or ``at``). Without ``also`` every other task I was on stops
+    at that same moment; with it I am on this one too. What I was on until then becomes blocks:
+    one per day, shared by the tasks I was on. Being on this task already (and on it alone, or
+    with ``also``) changes nothing."""
     task = _task_or_404(session, task_id)
     now = _now()
-    timer = _timer(session)
-    if timer is not None and timer.task_id == task.id:
+    timers = _timers(session)
+    here_already = any(t.task_id == task.id for t in timers)
+    if here_already and (body.also or len(timers) == 1):
         return task_out(session, task, now)
     if task.state != "open":
         raise _conflict(f"{task.name!r} is {task.state.replace('_', ' ')}; reopen it first")
     at = _moment(body.at, now)
-    if timer is not None:
-        _stop_timer(session, timer, at)
-    session.add(FreelanceTimer(task_id=task.id, started_at=at))
+    if body.also and timers and timers[0].task.project.source_id != task.project.source_id:
+        raise _conflict(
+            f"{task.name!r} belongs to another income source than the tasks I am on "
+            f"({timers[0].task.project.source.name!r}): my time cannot be on both at once"
+        )
+    if here_already:  # only this one: the others leave
+        _end_stretch(session, timers, at, leave={t.task_id for t in timers if t.task_id != task.id})
+    else:
+        if timers:
+            _end_stretch(session, timers, at, leave=set() if body.also else None)
+        session.add(FreelanceTimer(task_id=task.id, started_at=at))
     session.commit()
     session.refresh(task)
     return task_out(session, task, now)
 
 
+def _leave(session: Session, task_ids: set[int] | None, at: datetime) -> list[FreelanceBlock]:
+    """The tasks ``task_ids`` (every one when None) that I am on stop at ``at``; the stretch
+    becomes blocks. Nothing happens when I am on none of them."""
+    timers = _timers(session)
+    if not timers or (task_ids is not None and not any(t.task_id in task_ids for t in timers)):
+        return []
+    return _end_stretch(session, timers, at, leave=task_ids)
+
+
 @router.post("/timer/stop", response_model=TimerStopOut)
-def stop_timer(body: AtIn, session: Session = Depends(get_session)) -> TimerStopOut:
-    """I left the task I was on, now or at ``at``: the time becomes blocks."""
-    timer = _timer(session)
-    if timer is None:
+def stop_timer(body: StopIn, session: Session = Depends(get_session)) -> TimerStopOut:
+    """I left the tasks I was on, now or at ``at``: the time becomes blocks. With ``task_id`` I
+    leave only that task and the others go on from that moment."""
+    timers = _timers(session)
+    if not timers:
         raise _conflict("no time is running")
+    if body.task_id is not None and all(t.task_id != body.task_id for t in timers):
+        raise _conflict("I am not on that task")
     now = _now()
-    task = timer.task
-    blocks = _stop_timer(session, timer, _moment(body.at, now))
+    task = next(t.task for t in timers if body.task_id in (None, t.task_id))
+    blocks = _end_stretch(
+        session,
+        timers,
+        _moment(body.at, now),
+        leave=None if body.task_id is None else {body.task_id},
+    )
     session.commit()
     session.refresh(task)
     return TimerStopOut(task=task_out(session, task, now), blocks=[_block_row(b) for b in blocks])
+
+
+# ---------- my time of the past, over what is there ----------------------------------------
+
+
+def _minute_of(hhmm: str) -> int:
+    return int(hhmm[:2]) * 60 + int(hhmm[3:])
+
+
+def _hhmm(minute: int) -> str:
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def _copy_of(b: FreelanceBlock, start: str, end: str) -> FreelanceBlock:
+    """A piece cut off ``b``: the same source, tasks, note, rate and exchange rate."""
+    return FreelanceBlock(
+        date=b.date,
+        source_id=b.source_id,
+        minutes=_minute_of(end) - _minute_of(start),
+        start_time=start,
+        end_time=end,
+        notes=b.notes,
+        rate=b.rate,
+        currency=b.currency,
+        fx_rate=b.fx_rate,
+        task_id=b.task_id,
+        links=[FreelanceBlockTask(task_id=ln.task_id) for ln in b.links],
+    )
+
+
+def _write_my_time_day(
+    session: Session,
+    task: FreelanceTask,
+    day: date,
+    start: str,
+    end: str,
+    share: bool,
+    notes: str | None,
+    out: list[tuple[FreelanceBlock, str, list[FreelanceBlock]]],
+) -> None:
+    """My time on ``task`` from ``start`` to ``end`` of one day, appended to ``out`` as
+    (block, what happened to it, the pieces cut off it). Writes into the session, never commits."""
+    source = task.project.source
+    in_the_way = [
+        b
+        for b in session.scalars(
+            select(FreelanceBlock)
+            .where(FreelanceBlock.date == day)
+            .order_by(FreelanceBlock.start_time, FreelanceBlock.id)
+        )
+        if b.start_time and b.end_time and start < b.end_time and b.start_time < end
+    ]
+    if not share:
+        same = [b for b in in_the_way if (b.start_time, b.end_time) == (start, end)]
+        same = [b for b in same if any(t.id == task.id for t in b.tasks)]
+        if same:
+            out.append((same[0], "kept", []))
+            return
+        if in_the_way:
+            raise _refuse(overlap_message(in_the_way[0]))
+        in_the_way = []
+    for b in in_the_way:
+        if b.source_id != source.id:
+            raise _refuse(f"a block of another income source is in the way: {overlap_message(b)}")
+
+    covered: list[tuple[str, str]] = []
+    for b in in_the_way:
+        lo, hi = max(b.start_time, start), min(b.end_time, end)
+        covered.append((lo, hi))
+        if any(t.id == task.id for t in b.tasks):
+            out.append((b, "kept", []))
+            continue
+        cut: list[FreelanceBlock] = []
+        if b.start_time < start:
+            cut.append(_copy_of(b, b.start_time, start))
+        if b.end_time > end:
+            cut.append(_copy_of(b, end, b.end_time))
+        session.add_all(cut)
+        b.start_time, b.end_time = lo, hi
+        b.minutes = _minute_of(hi) - _minute_of(lo)
+        b.add_task(task)
+        out.append((b, "shared", cut))
+
+    gaps: list[tuple[str, str]] = []
+    cursor = start
+    for lo, hi in sorted(covered):
+        if lo > cursor:
+            gaps.append((cursor, lo))
+        cursor = max(cursor, hi)
+    if cursor < end:
+        gaps.append((cursor, end))
+    for lo, hi in gaps:
+        refuse_over_running_time(session, day, hi)
+        fx_rate = None
+        if source.currency != "EUR":
+            answer = currencies.rate_for(source.currency, day)
+            fx_rate = answer["per_eur"] if answer["available"] else None
+        block = FreelanceBlock(
+            date=day,
+            source_id=source.id,
+            minutes=_minute_of(hi) - _minute_of(lo),
+            start_time=lo,
+            end_time=hi,
+            notes=(notes or "").strip() or None,
+            rate=source.hourly_rate,
+            currency=source.currency,
+            fx_rate=fx_rate,
+            task_id=task.id,
+        )
+        session.add(block)
+        out.append((block, "added", []))
+
+
+@router.post("/tasks/{task_id}/my-time", response_model=list[MyTimeBlockOut])
+def my_time(
+    task_id: int, body: MyTimeIn, session: Session = Depends(get_session)
+) -> list[MyTimeBlockOut]:
+    """Write my time on the task from ``start`` to ``end`` (cut at midnight), in one transaction:
+    nothing is written when it is refused. Without ``share`` a block of mine in the way is a 422,
+    except one of this task with exactly these times, which is kept. With ``share`` every block
+    that overlaps is cut where it sticks out and its part inside gains this task; what no block
+    covers becomes new blocks of this task. Repeating the call changes nothing. Answers the blocks
+    that now cover the span, oldest first."""
+    task = _task_or_404(session, task_id)
+    written: list[tuple[FreelanceBlock, str, list[FreelanceBlock]]] = []
+    try:
+        for day, start, end, _ in task_figures.split_at_midnight(body.start, body.end):
+            _write_my_time_day(session, task, day, start, end, body.share, body.notes, written)
+        session.flush()
+    except HTTPException:
+        session.rollback()
+        raise
+    session.commit()
+    written.sort(key=lambda w: (w[0].date, w[0].start_time or "", w[0].id))
+    rows = block_rows(session, [b for b, _, _ in written])
+    return [
+        MyTimeBlockOut(
+            **row.model_dump(),
+            action=action,
+            cut=[MyTimeCut(id=c.id, start_time=c.start_time, end_time=c.end_time) for c in cut],
+        )
+        for row, (_, action, cut) in zip(rows, written, strict=True)
+    ]
 
 
 # ---------- the machine -----------------------------------------------------------------
@@ -780,6 +1001,7 @@ def list_spans(
                 label=None,
                 end_source=None,
                 notes=b.notes,
+                also=also_out(b),
             )
         )
     for m in session.scalars(select(MachineSpan).where(MachineSpan.started_at < hi)):
@@ -845,9 +1067,7 @@ def _refuse_running_machine(task: FreelanceTask) -> None:
 
 
 def _leave_if_here(session: Session, task: FreelanceTask, now: datetime) -> None:
-    timer = _timer(session)
-    if timer is not None and timer.task_id == task.id:
-        _stop_timer(session, timer, now)
+    _leave(session, {task.id}, now)
 
 
 @router.post("/tasks/{task_id}/submit", response_model=FreelanceTaskOut)
@@ -910,7 +1130,7 @@ def task_log(task_id: int, session: Session = Depends(get_session)) -> list[Task
     task = _task_or_404(session, task_id)
     now = _now()
     rows: list[TaskLogRow] = []
-    for b in task.blocks:
+    for b in task.all_blocks:
         timed = bool(b.start_time and b.end_time)
         rows.append(
             TaskLogRow(
@@ -921,10 +1141,12 @@ def task_log(task_id: int, session: Session = Depends(get_session)) -> list[Task
                 minutes=b.minutes,
                 label=b.notes,
                 running=False,
+                task_name=None if b.task is None else b.task.name,
+                also=also_out(b),
             )
         )
-    timer = _timer(session)
-    if timer is not None and timer.task_id == task.id:
+    timer = next((t for t in _timers(session) if t.task_id == task.id), None)
+    if timer is not None:
         rows.append(
             TaskLogRow(
                 kind="me",
@@ -957,10 +1179,11 @@ def task_log(task_id: int, session: Session = Depends(get_session)) -> list[Task
 
 
 def _my_minutes(
-    session: Session, source_id: int, day: date, timer: FreelanceTimer | None, now: datetime
+    session: Session, source_id: int, day: date, timers: list[FreelanceTimer], now: datetime
 ) -> int:
     """My clock of ``day`` for a source: its blocks, plus the part of my running time that
-    falls on that day when it runs on one of the source's tasks."""
+    falls on that day when it runs on one of the source's tasks (once, however many tasks I am
+    on: they all started together)."""
     minutes = (
         session.scalar(
             select(func.coalesce(func.sum(FreelanceBlock.minutes), 0)).where(
@@ -969,9 +1192,10 @@ def _my_minutes(
         )
         or 0
     )
-    if timer is not None and timer.task.project.source_id == source_id:
+    running = next((t for t in timers if t.task.project.source_id == source_id), None)
+    if running is not None:
         start = datetime(day.year, day.month, day.day)
-        lo, hi = max(timer.started_at, start), min(now, start + timedelta(days=1))
+        lo, hi = max(running.started_at, start), min(now, start + timedelta(days=1))
         if hi > lo:
             minutes += task_figures.join_minutes([(lo, hi)])
     return minutes
@@ -982,10 +1206,10 @@ def _client_timer_out(
     source: IncomeSource,
     day: date,
     typed: int | None,
-    timer: FreelanceTimer | None,
+    timers: list[FreelanceTimer],
     now: datetime,
 ) -> ClientTimerOut:
-    mine = _my_minutes(session, source.id, day, timer, now)
+    mine = _my_minutes(session, source.id, day, timers, now)
     return ClientTimerOut(
         source_id=source.id,
         source_name=source.name,
@@ -1016,10 +1240,10 @@ def list_client_timer(
         stmt = stmt.where(ClientTimerDay.date >= from_)
     if to:
         stmt = stmt.where(ClientTimerDay.date <= to)
-    now, timer = _now(), _timer(session)
+    now, timers = _now(), _timers(session)
     return [
         _client_timer_out(
-            session, session.get(IncomeSource, c.source_id), c.date, c.minutes, timer, now
+            session, session.get(IncomeSource, c.source_id), c.date, c.minutes, timers, now
         )
         for c in session.scalars(stmt)
     ]
@@ -1042,7 +1266,7 @@ def set_client_timer(
     else:
         row.minutes = body.minutes
     session.commit()
-    return _client_timer_out(session, source, body.date, body.minutes, _timer(session), _now())
+    return _client_timer_out(session, source, body.date, body.minutes, _timers(session), _now())
 
 
 @router.get("/bench", response_model=BenchOut)
@@ -1050,7 +1274,7 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
     """What the bench draws for ``day`` (today when left out)."""
     now = _now()
     day = day or now.date()
-    timer = _timer(session)
+    timers = _timers(session)
     order = {"open": 0, "submitted": 1}
     tasks = sorted(
         (t for t in session.scalars(select(FreelanceTask)) if t.state in order),
@@ -1076,7 +1300,7 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
     return BenchOut(
         now=now,
         day=day,
-        timer=None if timer is None else _timer_out(timer, now),
+        timer=None if not timers else _timer_out(timers, now),
         tasks=[task_out(session, t, now) for t in tasks],
         blocks=[
             BenchBlockOut(
@@ -1089,6 +1313,7 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
                 task_id=b.task_id,
                 task_name=None if b.task is None else b.task.name,
                 notes=b.notes,
+                also=also_out(b),
             )
             for b in blocks
         ],
@@ -1099,13 +1324,13 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
                 src,
                 day,
                 None if (row := _typed(session, src.id, day)) is None else row.minutes,
-                timer,
+                timers,
                 now,
             )
             for src in sources.values()
         ],
         all_waiting=bool(
-            timer is None
+            not timers
             and open_tasks
             and all(any(m.is_running for m in t.machine_spans) for t in open_tasks)
         ),

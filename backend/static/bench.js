@@ -74,6 +74,12 @@ function benchParse(text) {
   return m ? +m[1] * 60 : NaN;
 }
 
+// The tasks of a block of mine, as [{ id, name }]: its first, then the ones it is shared with
+function benchNames(b) {
+  if (b.task_id == null) return [];
+  return [{ id: b.task_id, name: b.task_name }, ...(b.also || []).map(a => ({ id: a.task_id, name: a.task_name }))];
+}
+
 function kronosBench() {
   return {
     // ---------- bench ----------------------------------------------------
@@ -97,6 +103,7 @@ function kronosBench() {
     benchLeftAt: '',
     benchCT: {},           // what is typed in each source's "Client timer"
     benchSel: null,        // the span whose edit row is open: 'b<id>' (a block of mine) or 'm<id>' (a machine span)
+    benchSelIn: null,      // the task whose lane it was picked in (a shared block is in the lane of each of its tasks)
     benchOv: null,         // a correction in flight: { key, which: 's'|'e', val (minutes of the day), lo, hi (frozen window) }
     benchTyping: false,    // a typed time waits to be saved
     _benchD: null,         // the pointer drag in progress
@@ -198,6 +205,9 @@ function kronosBench() {
       const day0 = benchMin(d.day + 'T00:00'), today = d.now.slice(0, 10), isToday = d.day === today;
       const nowRel = now - day0;
       const timer = d.timer, timerMin = timer ? timer.minutes + delta : 0;
+      // the tasks I am on, the one I have been on longest first
+      const onTasks = timer ? (timer.tasks && timer.tasks.length ? timer.tasks : [{ task_id: timer.task_id, task_name: timer.task_name }]) : [];
+      const onIds = onTasks.map(x => x.task_id), onNames = onTasks.map(x => ({ id: x.task_id, name: x.task_name }));
       const clip = (s, e) => { s = Math.max(0, s); e = Math.min(1440, e); return e > s ? [s, e] : null; };
 
       // every span of the day, in minutes of the day, cut to the day. `sO`/`eO` are its saved ends,
@@ -215,7 +225,8 @@ function kronosBench() {
         const c = clip(sA, eA);
         if (c) {
           raw.push({
-            key: 'b' + b.id, kind: 'me', id: b.id, taskId: b.task_id, s: c[0], e: c[1], running: false,
+            key: 'b' + b.id, kind: 'me', id: b.id, taskId: b.task_id, names: benchNames(b), taskIds: benchNames(b).map(x => x.id),
+            s: c[0], e: c[1], running: false,
             src: b, sA, eA, sO, eO, startOn: !wrapped, endOn: !wrapped, pick: !wrapped, minutes: b.minutes,
           });
         }
@@ -223,7 +234,7 @@ function kronosBench() {
       if (timer) {
         const sO = benchMin(timer.started_at) - day0;
         const c = clip(sO, nowRel);
-        if (c) raw.push({ key: 'run', kind: 'me', id: null, taskId: timer.task_id, s: c[0], e: c[1], running: true, sA: sO, eA: nowRel, sO, eO: nowRel, pick: false });
+        if (c) raw.push({ key: 'run', kind: 'me', id: null, taskId: timer.task_id, names: onNames, taskIds: onIds, s: c[0], e: c[1], running: true, sA: sO, eA: nowRel, sO, eO: nowRel, pick: false });
       }
       for (const t of d.tasks) {
         for (const m of t.machine_spans) {
@@ -233,7 +244,7 @@ function kronosBench() {
           const c = clip(sA, eA);
           if (c) {
             raw.push({
-              key: 'm' + m.id, kind: 'machine', id: m.id, taskId: t.id, s: c[0], e: c[1], running: m.running,
+              key: 'm' + m.id, kind: 'machine', id: m.id, taskId: t.id, names: [], taskIds: [t.id], s: c[0], e: c[1], running: m.running,
               src: m, sA, eA: m.running ? null : eA, sO, eO, startOn: sO >= 0 && sO < 1440,
               endOn: eO !== null && eO >= 0 && eO < 1440, pick: true, minutes: m.minutes,
             });
@@ -241,8 +252,8 @@ function kronosBench() {
         }
       }
       this._benchRaw = Object.fromEntries(raw.map(r => [r.key, r]));
-      const selRaw = this.benchSel ? raw.find(r => r.key === this.benchSel && r.pick && d.tasks.some(t => t.id === r.taskId && t.state === 'open')) : null;
-      if (this.benchSel && !selRaw) this.benchSel = null;   // it was deleted, or the day changed
+      const selRaw = this.benchSel ? raw.find(r => r.key === this.benchSel && r.pick && d.tasks.some(t => r.taskIds.includes(t.id) && t.state === 'open')) : null;
+      if (this.benchSel && !selRaw) { this.benchSel = null; this.benchSelIn = null; }   // it was deleted, or the day changed
 
       // one window for every lane: from the hour of the earliest thing to the hour after the latest
       const pts = raw.flatMap(r => [r.s, r.e]);
@@ -257,9 +268,11 @@ function kronosBench() {
       if (ov && ov.lo != null) { lo = ov.lo; hi = ov.hi; }   // a drag keeps its window, or the pointer would slip
       const pct = x => ((x - lo) / (hi - lo)) * 100;
       const css = x => `${x.toFixed(3)}%`;
-      const drawn = r => ({
+      // `inTask`: the lane the span is drawn in (a block shared by two tasks is drawn in both, selected in the one picked)
+      const drawn = (r, inTask = null) => ({
         key: r.key, kind: r.kind, id: r.id, running: r.running, left: css(pct(r.s)), width: css(pct(r.e) - pct(r.s)),
-        sel: this.benchSel === r.key, drag: !!(ov && ov.key === r.key),
+        sel: this.benchSel === r.key && (inTask === null || this.benchSelIn === null || this.benchSelIn === inTask),
+        drag: !!(ov && ov.key === r.key),
       });
       // How far each end of a span of a task may go, in minutes of the day: never past now, never past its other
       // end minus a step, and a block of mine never into the next block of mine
@@ -275,14 +288,17 @@ function kronosBench() {
         };
       };
       // a span of a task lane: a button to select it and a handle on each end that can be moved here
-      const lane = r => {
-        const out = drawn(r);
+      const lane = (r, inTask) => {
+        const out = drawn(r, inTask);
+        const others = r.names.filter(x => x.id !== inTask).map(x => x.name);
+        out.inTask = inTask;
+        out.shared = others.length > 0;
         if (!r.pick) return out;
         const L = lim(r), mine = r.kind === 'me';
         const times = `${benchClock(r.sO)} to ${r.eO === null ? 'now' : benchClock(r.eO)}`;
         const own = mine ? 'my' : 'machine';
         out.pick = true;
-        out.aria = `${mine ? 'Mine' : 'Machine'}, ${times}, ${benchHM(r.running ? r.minutes + delta : r.minutes)}`;
+        out.aria = `${mine ? 'Mine' : 'Machine'}, ${times}, ${benchHM(r.running ? r.minutes + delta : r.minutes)}` + (others.length ? `, shared with ${others.join(' + ')}` : '');
         if (r.startOn) out.sg = { label: `Start of ${own} span, ${times}`, min: L.s[0], max: L.s[1], now: r.sA, text: benchClock(r.sA) };
         if (r.endOn && !r.running) out.eg = { label: `End of ${own} span, ${times}`, min: L.e[0], max: L.e[1], now: r.eA, text: benchClock(r.eA) };
         return out;
@@ -294,7 +310,8 @@ function kronosBench() {
       const ticks = [];
       for (let h = Math.ceil(lo / step) * step; h <= hi; h += step) ticks.push({ label: benchPad((h / 60) % 24), left: css(pct(h)) });
 
-      // the tasks
+      // the tasks ("Also" is offered on the other tasks of the source I am working for only)
+      const sourceOfTimer = timer ? (d.tasks.find(t => t.id === timer.task_id) || {}).source_id : null;
       const groups = [], byProject = new Map();
       for (const t of d.tasks.filter(x => x.state === 'open')) {
         let g = byProject.get(t.project_id);
@@ -305,7 +322,7 @@ function kronosBench() {
           byProject.set(t.project_id, g);
           groups.push(g);
         }
-        const mine = !!timer && timer.task_id === t.id;
+        const mine = onIds.includes(t.id);
         const running = t.machine_spans.filter(m => m.running);
         const machine = running.length > 0;
         const live = mine || (t.counts_machine && machine);
@@ -317,8 +334,8 @@ function kronosBench() {
         if (under) left = { text: `${benchHM(min - minutes)} to the minimum`, cls: 'deficit' };
         else if (target !== null && minutes < target) left = { text: `${benchHM(target - minutes)} to the target`, cls: 'muted' };
         else if (min !== null || target !== null) left = { text: 'Ready to submit', cls: 'surplus' };
-        const spans = raw.filter(r => r.taskId === t.id).map(lane);
-        const pr = selRaw && selRaw.taskId === t.id ? selRaw : null;
+        const spans = raw.filter(r => r.taskIds.includes(t.id)).map(r => lane(r, t.id));
+        const pr = selRaw && selRaw.taskIds.includes(t.id) && (this.benchSelIn === null || this.benchSelIn === t.id) ? selRaw : null;
         const edit = !pr ? null : {
           key: pr.key, who: pr.kind === 'me' ? 'you' : 'machine',
           sOn: pr.startOn, eOn: pr.endOn && !pr.running,
@@ -329,6 +346,7 @@ function kronosBench() {
         const seen = running.length && running[0].last_seen_at ? benchIso(benchMin(running[0].last_seen_at)).slice(11) : null;
         g.cards.push({
           id: t.id, name: t.name, color: t.id % BENCH_COLOURS,
+          also: !mine && !!timer && sourceOfTimer === t.source_id,
           state: mine && machine ? 'you + machine' : mine ? 'you' : machine ? 'machine' : 'paused',
           mine, machine,
           hours: benchHM(minutes), target: target !== null ? benchHM(target) : null,
@@ -351,7 +369,6 @@ function kronosBench() {
       const dayLabel = new Date(d.day + 'T12:00:00').toLocaleDateString(this.dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
       const you = raw.filter(r => r.kind === 'me').map(r => ({ ...drawn(r), color: r.taskId == null ? null : r.taskId % BENCH_COLOURS }));
 
-      const sourceOfTimer = timer ? (d.tasks.find(t => t.id === timer.task_id) || {}).source_id : null;
       const timers = d.client_timer.map(c => {
         const mineMin = c.my_minutes + (isToday && timer && sourceOfTimer === c.source_id ? delta : 0);
         const gap = c.minutes == null ? null : c.minutes - mineMin;
@@ -369,7 +386,7 @@ function kronosBench() {
       });
 
       let chip = { text: 'On no task', cls: '' };
-      if (timer) chip = { text: `On ${timer.task_name} · ${benchHM(timerMin)}`, cls: 'is-on' };
+      if (timer) chip = { text: `On ${onTasks.map(x => x.task_name).join(' + ')} · ${benchHM(timerMin)}`, cls: 'is-on' };
       else if (d.all_waiting) chip = { text: 'Every machine running: stop the client timer', cls: 'is-wait' };
 
       let still = null;
@@ -418,10 +435,15 @@ function kronosBench() {
       this.benchOv = null;
       return this.benchLoad();
     },
+    // "I'm here": on this task only; pressed on a task I am on, I leave that one and the others go on
     benchHere(c) {
       return this._benchDo(() => (c.mine
-        ? this.api('POST', '/api/freelance/timer/stop', {})
+        ? this.api('POST', '/api/freelance/timer/stop', { task_id: c.id })
         : this.api('POST', `/api/freelance/tasks/${c.id}/here`, {})));
+    },
+    // "Also": on this task too, at the same time as the ones I am on
+    benchAlso(c) {
+      return this._benchDo(() => this.api('POST', `/api/freelance/tasks/${c.id}/here`, { also: true }));
     },
     benchMachine(c) {
       if (c.machine) {
@@ -491,12 +513,14 @@ function kronosBench() {
     // ---------- correcting a span ---------------------------------------------
     // Select a span of a task lane: its edit row opens in the card; the same span again closes it.
     benchPick(s) {
-      this.benchSel = this.benchSel === s.key ? null : s.key;
+      const same = this.benchSel === s.key && (this.benchSelIn === null || this.benchSelIn === s.inTask);
+      this.benchSel = same ? null : s.key;
+      this.benchSelIn = same ? null : s.inTask;
       this._benchBuild();
     },
     // Write a span's new ends and offer to put them back. `s` and `e` are minutes of the day (`e` null: it runs).
     async _benchSave(r, s, e) {
-      const name = this._benchTaskName(r.taskId);
+      const name = r.names.map(x => x.name).join(' + ') || this._benchTaskName(r.taskId);
       const toastText = `${name} · ${benchClock(s)} to ${e === null ? 'now' : benchClock(e)}`;
       return this._benchDo(async () => {
         await this._benchWrite(r, s, e, false);
@@ -554,6 +578,9 @@ function kronosBench() {
     benchDelete(c) {
       const r = c.edit ? this._benchRaw[c.edit.key] : null;
       if (!r) return null;
+      if (r.kind === 'me' && r.src.also && r.src.also.length > 0) {
+        return this._benchTaskOff(r, this.benchSelIn !== null && r.taskIds.includes(this.benchSelIn) ? this.benchSelIn : r.taskId);
+      }
       return this._benchDo(async () => {
         let restore;
         if (r.kind === 'me') {
@@ -582,6 +609,31 @@ function kronosBench() {
         }
         this.benchSel = null;
         this.showToast(`Removed ${benchHM(r.minutes)} of ${c.name}`, 'neutral', { label: 'Undo', run: () => this._benchDo(restore) });
+      });
+    },
+
+    // A shared block is not deleted: only the task of the lane it was picked in comes off it, and Undo puts it back
+    _benchTaskOff(r, taskId) {
+      const name = (r.names.find(x => x.id === taskId) || {}).name || '';
+      const first = r.src.task_id === taskId;
+      return this._benchDo(async () => {
+        const full = await this.api('GET', `/api/freelance/blocks/${r.id}`);
+        const left = await this.api('DELETE', `/api/freelance/blocks/${r.id}/tasks/${taskId}`);
+        const restore = async () => {
+          if (first) {
+            // it was the first task: it comes back as the first, and the one that took its place stays on as another
+            await this.api('PUT', `/api/freelance/blocks/${r.id}`, {
+              date: full.date, source_id: full.source_id, start_time: full.start_time, end_time: full.end_time,
+              notes: full.notes, task_id: taskId,
+            });
+            if (left.task_id != null) await this.api('POST', `/api/freelance/blocks/${r.id}/tasks/${left.task_id}`, {});
+          } else {
+            await this.api('POST', `/api/freelance/blocks/${r.id}/tasks/${taskId}`, {});
+          }
+        };
+        this.benchSel = null;
+        this.benchSelIn = null;
+        this.showToast(`${name} off ${benchClock(r.sO)} to ${benchClock(r.eO)}`, 'neutral', { label: 'Undo', run: () => this._benchDo(restore) });
       });
     },
 

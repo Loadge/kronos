@@ -1281,6 +1281,15 @@ def find_project(ctx: Ctx, name: str, source: str | None = None) -> dict:
     return found[0]
 
 
+def block_tasks(item: dict) -> str:
+    """The tasks of a block, as ``task A + task B``: its first task, then the ones it is shared
+    with (``also``). Empty when it has no task."""
+    names = ([item["task_name"]] if item.get("task_name") else []) + [
+        a["task_name"] for a in item.get("also") or []
+    ]
+    return " + ".join(names)
+
+
 def task_line(t: dict) -> str:
     left = ""
     if t["left_to_min"]:
@@ -1336,9 +1345,10 @@ def log_table(rows: list[dict]) -> str:
         end = "running" if r["running"] else (r["end"][11:16] if r["end"] else "")
         if r["end"] and r["start"] and r["end"][:10] != r["start"][:10]:
             end = f"{r['end'][:10]} {end}"
-        lines.append(
-            f"| {r['date']} | {start} | {end} | {r['kind']} | {r['minutes']} | {r['label'] or ''} |"
-        )
+        note = r["label"] or ""
+        if r.get("also"):  # a block shared with other tasks names them all
+            note = block_tasks(r) + (f" · {note}" if note else "")
+        lines.append(f"| {r['date']} | {start} | {end} | {r['kind']} | {r['minutes']} | {note} |")
     return "\n".join(lines)
 
 
@@ -1356,7 +1366,8 @@ def cmd_task_list(ctx: Ctx, args) -> int:
             ctx.say(f"{t['source_name']} / {project}")
         ctx.say(f"  {task_line(t)}")
     if timer:
-        ctx.say(f"on {timer['task_name']} for {fmt_minutes(timer['minutes'])}")
+        names = " + ".join(x["task_name"] for x in timer.get("tasks") or []) or timer["task_name"]
+        ctx.say(f"on {names} for {fmt_minutes(timer['minutes'])}")
     return EXIT_OK
 
 
@@ -1413,9 +1424,10 @@ def cmd_task_new(ctx: Ctx, args) -> int:
 
 def cmd_task_here(ctx: Ctx, args) -> int:
     t = find_task(ctx, args.name, args.project)
-    out = _write(
-        ctx, "POST", f"/api/freelance/tasks/{t['id']}/here", _moment_body(args), "task here"
-    )
+    body = _moment_body(args)
+    if args.also:
+        body["also"] = True
+    out = _write(ctx, "POST", f"/api/freelance/tasks/{t['id']}/here", body, "task here")
     if out is not None:
         ctx.emit({"action": "task here", "task": out})
         ctx.say(f"here      {task_line(out)}")
@@ -1423,10 +1435,17 @@ def cmd_task_here(ctx: Ctx, args) -> int:
 
 
 def cmd_task_leave(ctx: Ctx, args) -> int:
-    out = _write(ctx, "POST", "/api/freelance/timer/stop", _moment_body(args), "task leave")
+    body = _moment_body(args)
+    if args.name:
+        body["task_id"] = find_task(ctx, args.name, args.project)["id"]
+    out = _write(ctx, "POST", "/api/freelance/timer/stop", body, "task leave")
     if out is not None:
         ctx.emit({"action": "task leave", **out})
-        made = ", ".join(f"{b['date']} {b['start_time']}-{b['end_time']}" for b in out["blocks"])
+        made = ", ".join(
+            f"{b['date']} {b['start_time']}-{b['end_time']}"
+            + (f" ({block_tasks(b)})" if b.get("also") else "")
+            for b in out["blocks"]
+        )
         ctx.say(
             f"left      {out['task']['name']}" + (f" · {made}" if made else " · no time to keep")
         )
@@ -1567,7 +1586,7 @@ def span_line(sp: dict) -> str:
     if sp["start"] and sp["start"][:10] != sp["date"]:
         start = f"{sp['start'][:10]} {start}"
     who = "machine" if sp["kind"] == "machine" else "me"
-    task = sp["task_name"] or "(no task)"
+    task = block_tasks(sp) or sp["task_name"] or "(no task)"
     note = sp["label"] or sp["notes"] or ""
     src = f" ({sp['end_source']})" if sp["end_source"] else ""
     return (
@@ -1576,9 +1595,16 @@ def span_line(sp: dict) -> str:
     )
 
 
-def span_totals(spans: list[dict], earned: dict[str, dict] | None = None) -> dict:
+def span_totals(
+    spans: list[dict],
+    earned: dict[str, dict] | None = None,
+    projects: dict[int, str] | None = None,
+) -> dict:
     """What a list of spans adds up to: my clock per source, and per task my minutes and its
-    machine's. A machine span counts whole, even the part outside the days asked for. ``earned``
+    machine's. A block shared by several tasks counts once in my clock and whole for each of its
+    tasks (``projects`` says the project of each task id; without it the others are taken to be
+    in the first task's project). A machine span counts whole, even the part outside the days
+    asked for. ``earned``
     (``events_earned``) adds the money of a task paid per task, as ``earned`` and ``currency``;
     a task with money and no span in the range still has its entry."""
     clock: dict[str, int] = {}
@@ -1588,9 +1614,13 @@ def span_totals(spans: list[dict], earned: dict[str, dict] | None = None) -> dic
             clock[sp["source_name"]] = clock.get(sp["source_name"], 0) + sp["minutes"]
         if sp["task_name"] is None:
             continue
-        key = f"{sp['project_name']} / {sp['task_name']}"
-        t = tasks.setdefault(key, {"mine": 0, "machine": 0})
-        t["mine" if sp["kind"] == "me" else "machine"] += sp["minutes"]
+        on = [(sp["project_name"], sp["task_name"])] + [
+            ((projects or {}).get(a["task_id"], sp["project_name"]), a["task_name"])
+            for a in sp.get("also") or []
+        ]
+        for project, name in on:
+            t = tasks.setdefault(f"{project} / {name}", {"mine": 0, "machine": 0})
+            t["mine" if sp["kind"] == "me" else "machine"] += sp["minutes"]
     for key, money in (earned or {}).items():
         t = tasks.setdefault(key, {"mine": 0, "machine": 0})
         t["earned"] = money["earned"]
@@ -1620,8 +1650,10 @@ def _show_spans(ctx: Ctx, first: date, last: date) -> int:
     q = urllib.parse.urlencode({"from": first.isoformat(), "to": last.isoformat()})
     spans = ctx.api.get(f"/api/freelance/spans?{q}")
     typed = ctx.api.get(f"/api/freelance/client-timer?{q}")
-    money = events_earned(ctx.api.get("/api/freelance/tasks?state=all"), first, last)
-    totals = span_totals(spans, money)
+    all_tasks = ctx.api.get("/api/freelance/tasks?state=all")
+    money = events_earned(all_tasks, first, last)
+    projects = {t["id"]: t["project_name"] for t in all_tasks}
+    totals = span_totals(spans, money, projects)
     ctx.emit(
         {
             "from": first.isoformat(),
@@ -1638,7 +1670,7 @@ def _show_spans(ctx: Ctx, first: date, last: date) -> int:
         if sp["date"] != day:
             day = sp["date"]
             mine = sum(x["minutes"] for x in spans if x["date"] == day and x["kind"] == "me")
-            per_task = span_totals([x for x in spans if x["date"] == day])["tasks"]
+            per_task = span_totals([x for x in spans if x["date"] == day], None, projects)["tasks"]
             split = "".join(
                 f" · {name.split(' / ', 1)[1]} mine {fmt_minutes(t['mine'])}"
                 f" machine {fmt_minutes(t['machine'])}"
@@ -1682,8 +1714,8 @@ def _span_add(ctx: Ctx, args) -> int:
     if args.machine:
         if not args.start:
             raise Fail("a machine span needs --from", EXIT_USAGE)
-        if args.hours is not None or args.note:
-            raise Fail("--hours and --note are for a span of mine", EXIT_USAGE)
+        if args.hours is not None or args.note or args.share:
+            raise Fail("--hours, --note and --share are for a span of mine", EXIT_USAGE)
         body = {"started_at": parse_moment(args.start), "label": args.label}
         if args.end:
             body.update(ended_at=parse_moment(args.end), end_source=args.end_source or "typed")
@@ -1705,94 +1737,60 @@ def _span_add(ctx: Ctx, args) -> int:
         return EXIT_OK
     if args.label:
         raise Fail("--label is for a machine span (--machine)", EXIT_USAGE)
+    if args.share and args.hours is not None:
+        raise Fail("--share goes with --from and --to, not --hours", EXIT_USAGE)
     if args.hours is not None:
         if args.start or args.end or not args.on:
             raise Fail("--hours goes with --on DATE and without --from / --to", EXIT_USAGE)
-        bodies = [{"date": parse_date(args.on).isoformat(), "hours": args.hours}]
-    else:
-        if not (args.start and args.end):
-            raise Fail("give --from and --to, or --hours with --on", EXIT_USAGE)
-        bodies = [
-            {"date": d, "start_time": lo, "end_time": hi}
-            for d, lo, hi in split_days(parse_moment(args.start), parse_moment(args.end))
-        ]
-    made = []
-    for body in bodies:
-        body.update(source_id=t["source_id"], task_id=t["id"], notes=args.note)
-    if ctx.dry_run:
-        for body in bodies:
-            show_request(ctx, "POST", "/api/freelance/blocks", body)
-        ctx.emit(
-            {
-                "dry_run": True,
-                "action": "task span add",
-                "requests": [
-                    {"method": "POST", "path": "/api/freelance/blocks", "body": b} for b in bodies
-                ],
-            }
-        )
-        return EXIT_OK
-    # Look before writing any piece: a span cut at midnight is several blocks, and one refused
-    # after another was stored would leave half of it behind.
-    days = sorted({b["date"] for b in bodies})
-    q = urllib.parse.urlencode({"from": days[0], "to": days[-1]})
-    there = [s for s in ctx.api.get(f"/api/freelance/spans?{q}") if s["kind"] == "me"]
-    todo = []
-    for body in bodies:
-        if "hours" in body:
-            todo.append(body)
-            continue
-        lo, hi = body["start_time"], body["end_time"]
-        same = clash = None
-        for s in there:
-            if s["date"] != body["date"] or not s["start"]:
-                continue
-            s_lo, s_hi = s["start"][11:16], s["end"][11:16]
-            if (s_lo, s_hi, s["task_id"]) == (lo, hi, t["id"]):
-                same = s
-            elif lo < s_hi and s_lo < hi:
-                clash = s
-        if clash is not None:
-            raise Fail(
-                f"nothing was written: {body['date']} {lo}-{hi} overlaps {clash['id']}"
-                f" ({clash['start'][11:16]}-{clash['end'][11:16]},"
-                f" {clash['task_name'] or 'no task'})"
-            )
-        if same is not None:
-            ctx.say(
-                f"kept      {same['id']} · {t['name']} · {body['date']} {lo}-{hi} · already there"
-            )
-        else:
-            todo.append(body)
-    for body in todo:
-        try:
-            out = _write(ctx, "POST", "/api/freelance/blocks", body, "task span add", adds=True)
-        except ApiError as exc:
-            # The look above cannot see everything Kronos refuses (my running time, a rule of
-            # the server). Whatever this run stored goes again, so a span is whole or absent.
-            left = []
-            for b in made:
-                try:
-                    ctx.api.call("DELETE", f"/api/freelance/blocks/{b['id']}")
-                except (ApiError, Fail):
-                    left.append(f"b{b['id']}")
-            if left:
-                raise Fail(
-                    f"{exc.detail}; and {', '.join(left)} of this span could not be taken back:"
-                    " remove them with `task span rm`"
-                ) from exc
-            undone = (
-                f" ({len(made)} block{'s' if len(made) != 1 else ''} taken back)" if made else ""
-            )
-            raise Fail(f"nothing was written{undone}: {exc.detail}") from exc
+        body = {
+            "date": parse_date(args.on).isoformat(),
+            "hours": args.hours,
+            "source_id": t["source_id"],
+            "task_id": t["id"],
+            "notes": args.note,
+        }
+        out = _write(ctx, "POST", "/api/freelance/blocks", body, "task span add", adds=True)
         if out is not None:
-            made.append(out)
-            times = f"{out['start_time']}-{out['end_time']}" if out["start_time"] else "no times"
+            ctx.emit({"action": "task span add", "blocks": [out]})
             ctx.say(
-                f"added     b{out['id']} · {t['name']} · {out['date']} {times}"
+                f"added     b{out['id']} · {t['name']} · {out['date']} no times"
                 f" · {fmt_minutes(out['minutes'])}"
             )
-    ctx.emit({"action": "task span add", "blocks": made})
+        return EXIT_OK
+    if not (args.start and args.end):
+        raise Fail("give --from and --to, or --hours with --on", EXIT_USAGE)
+    start, end = parse_moment(args.start), parse_moment(args.end)
+    split_days(start, end)  # a span that leaves no minute to keep is a usage error
+    body = {"start": start, "end": end, "share": bool(args.share), "notes": args.note}
+    path = f"/api/freelance/tasks/{t['id']}/my-time"
+    if ctx.dry_run:
+        _write(ctx, "POST", path, body, "task span add")
+        return EXIT_OK
+    ctx.guard_write(reuse=not args.share)  # sharing changes blocks that are there; adding does not
+    try:
+        out = ctx.api.call("POST", path, body)
+    except ApiError as exc:
+        raise Fail(f"nothing was written: {exc.detail}") from exc
+    for b in out:
+        times = f"{b['start_time']}-{b['end_time']}"
+        what = f"{b['date']} {times}"
+        if b["action"] == "kept":
+            ctx.say(f"kept      b{b['id']} · {t['name']} · {what} · already there")
+            continue
+        if b["action"] == "added":
+            ctx.say(f"added     b{b['id']} · {t['name']} · {what} · {fmt_minutes(b['minutes'])}")
+            continue
+        others = [n for n in block_tasks(b).split(" + ") if n and n != t["name"]]
+        if others:
+            ctx.say(
+                f"shared    b{b['id']} · {t['name']} · {what} · {fmt_minutes(b['minutes'])}"
+                f" · with {' + '.join(others)}"
+            )
+        else:
+            ctx.say(f"adopted   b{b['id']} · {t['name']} · {what} · {fmt_minutes(b['minutes'])}")
+        for c in b["cut"]:
+            ctx.say(f"cut       b{b['id']} · {c['start_time']}-{c['end_time']} stays as b{c['id']}")
+    ctx.emit({"action": "task span add", "blocks": out})
     return EXIT_OK
 
 
@@ -1865,17 +1863,33 @@ def cmd_task_adopt(ctx: Ctx, args) -> int:
         raise Fail(
             "only a block of mine is adopted; a machine span always has its task", EXIT_USAGE
         )
-    if bool(args.name) == bool(args.off):
+    if args.also and (args.off or not args.name):
+        raise Fail("--also goes with the task that joins the block, and not with --off", EXIT_USAGE)
+    if not args.off and not args.name:
         raise Fail(
             "give the task that takes the block, or --off to take it off its task", EXIT_USAGE
         )
-    b = ctx.api.get(f"/api/freelance/blocks/{ident}")
-    body = _block_body(b)
-    body["task_id"] = None if args.off else find_task(ctx, args.name, args.project)["id"]
-    out = _write(ctx, "PUT", f"/api/freelance/blocks/{ident}", body, "task adopt")
+    if args.off and args.name:
+        # --off NAME: only that task leaves the block
+        task = find_task(ctx, args.name, args.project)
+        ctx.api.get(f"/api/freelance/blocks/{ident}")  # a 404 before the backup, not after
+        out = _write(
+            ctx, "DELETE", f"/api/freelance/blocks/{ident}/tasks/{task['id']}", None, "task adopt"
+        )
+    elif args.also:
+        task = find_task(ctx, args.name, args.project)
+        ctx.api.get(f"/api/freelance/blocks/{ident}")
+        out = _write(
+            ctx, "POST", f"/api/freelance/blocks/{ident}/tasks/{task['id']}", None, "task adopt"
+        )
+    else:
+        b = ctx.api.get(f"/api/freelance/blocks/{ident}")
+        body = _block_body(b)
+        body["task_id"] = None if args.off else find_task(ctx, args.name, args.project)["id"]
+        out = _write(ctx, "PUT", f"/api/freelance/blocks/{ident}", body, "task adopt")
     if out is not None:
         ctx.emit({"action": "task adopt", "block": out})
-        ctx.say(f"adopted   b{ident} · {out['date']} · {out['task_name'] or 'no task'}")
+        ctx.say(f"adopted   b{ident} · {out['date']} · {block_tasks(out) or 'no task'}")
     return EXIT_OK
 
 
@@ -2202,9 +2216,16 @@ def build_parser() -> argparse.ArgumentParser:
     tn.add_argument("name", metavar="NAME")
     tn.add_argument("--project", required=True)
     tn.add_argument("--source", help="when two sources have a project of that name")
-    th = tadd("here", cmd_task_here, "I am on this task from now (or --at); the other one stops")
+    th = tadd(
+        "here",
+        cmd_task_here,
+        "I am on this task from now (or --at); the others stop, unless --also",
+    )
     th.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28")
-    tl = tadd("leave", cmd_task_leave, "I left the task I was on", named=False)
+    th.add_argument("--also", action="store_true", help="on this one too, at the same time")
+    tl = tadd("leave", cmd_task_leave, "I left the tasks I was on (or only NAME)", named=False)
+    tl.add_argument("name", metavar="NAME", nargs="?", help="leave only this task")
+    tl.add_argument("--project", help="when two projects have a task of that name")
     tl.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28")
     tm = tadd("machine", cmd_task_machine, "the task's machine: start, seen, end", named=False)
     tm.add_argument("what", choices=("start", "seen", "end"))
@@ -2244,16 +2265,27 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("typed", "file", "seen"),
         help="where a machine span's end comes from (add: typed; move: as it was)",
     )
+    tsp.add_argument(
+        "--share",
+        action="store_true",
+        help="(add) over blocks that are there: they gain this task instead of refusing it",
+    )
     tsp.add_argument("--hours", type=float, metavar="H", help="(add) time of mine with no times")
     tsp.add_argument("--on", metavar="DATE", help="(add --hours) its day")
     tsp.add_argument("--note", help="(add) a note on the block")
     tad = tadd(
-        "adopt", cmd_task_adopt, "give a block that exists to a task (or --off)", named=False
+        "adopt",
+        cmd_task_adopt,
+        "give a block that exists to a task (--also: one more; --off: take it off)",
+        named=False,
     )
     tad.add_argument("id", metavar="ID", help="the block, as `task day` prints it: b12")
     tad.add_argument("name", metavar="NAME", nargs="?")
     tad.add_argument("--project", help="when two projects have a task of that name")
-    tad.add_argument("--off", action="store_true", help="take the block off its task")
+    tad.add_argument(
+        "--off", action="store_true", help="take the block off its task (or only off NAME)"
+    )
+    tad.add_argument("--also", action="store_true", help="one more task instead of replacing it")
     tdy = tadd(
         "day", cmd_task_day, "every span of a day, with ids, and what it adds up to", named=False
     )

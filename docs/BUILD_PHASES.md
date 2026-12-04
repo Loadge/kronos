@@ -59,12 +59,12 @@ it for the history of a decision, not by default). This file keeps only open and
 ## Open phases
 
 Suggested order (2026-12-03; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 and 63 archived (57 superseded by 58); 65 to 69 (tasks and parallel time) come first, in that order;
+37 to 58 and 63 archived (57 superseded by 58); 65 to 70 (tasks and parallel time) come first, in that order;
 59 is the next large one after them, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
 
-### Tasks and parallel time: Phases 65 to 69 (planned 2026-12-03)
+### Tasks and parallel time: Phases 65 to 70 (planned 2026-12-03)
 
 **Why.** A client now pays per task, and counts a task's time in its own way: the hours I work on it plus the hours
 its machine works on it (a model writing an answer), even while I am on another task. Two or three tasks run at
@@ -138,7 +138,7 @@ commands can fill that folder by itself. Whether those writes keep the rule is M
 
 ### Phase 66 — The bench
 
-The page where the tasks are driven and corrected. It sits at the top of the Freelance page until Phase 69.
+The page where the tasks are driven and corrected. It sits at the top of the Freelance page until Phase 70.
 
 **What.**
 - One lane per open task and one for me: my time solid, machine time pale, a pause as a gap. A gauge per task,
@@ -161,7 +161,7 @@ The page where the tasks are driven and corrected. It sits at the top of the Fre
 **Checks.** The geometry audit measures the bench at 1280 and 375 px. Pointer tests drag a span and the keyboard
 test does the same. A planted bad style turns the audit red.
 
-**Not in this phase.** Money (Phase 68) and the switch (Phase 69).
+**Not in this phase.** Money (Phase 68) and the switch (Phase 70).
 
 ### Phase 67 — Kronos for agents
 
@@ -223,7 +223,33 @@ hours and no money. An open task's blocks bill 0 or the rate depending on the ru
 added later with an earlier date changes what an open task shows. The API accepts a verdict dated before the
 submission.
 
-### Phase 69 — Two sides, one switch
+### Phase 69 — Shared time
+
+Two tasks can be worked on at once, and then the same stretch of my time belongs to both (Miguel, 2026-12-04).
+The first real log said so: about 77 minutes of three days were written down on two tasks. Until this phase
+Kronos could not hold that: a block had one task, two blocks of a day could not overlap, and "I'm here" on a
+task left the one I was on.
+
+**What.**
+- One block of mine can belong to several tasks. It is still one block: my clock counts it once, each of its
+  tasks counts it whole, and by the hour it bills once. Two blocks of a day still never overlap; sharing is
+  how parallel work is said.
+- My running time can be on several tasks. "I'm here" on a task still leaves the others; "Also" on a task
+  adds it. Each change closes the stretch before it as blocks shared by the tasks I was on.
+- An agent writes my time over time that is already there with `task span add --share`: the blocks in the way
+  are cut where they stick out and the part in common becomes shared, in one go. `task adopt --also` and
+  `task adopt --off NAME` add and take one task on a block that exists.
+- The bench draws a shared block in the lane of each of its tasks, names every task I am on in the chip, and
+  "Delete" on a shared block only takes that task off it.
+- The backup goes up to version 10.
+
+**Checks.** The overlay and the timer against spans counted by hand. A Kronos without shared blocks answers
+every figure as before, to the cent.
+
+**Known limits.** By the hour a shared block bills once, to its first task, so the money per hour of mine of a
+task that shares blocks divides the money of the blocks it is first on by all its hours.
+
+### Phase 70 — Two sides, one switch
 
 **What.** The Employee / Freelance pill leaves the page heads and becomes one switch in the header. Each side has
 its own tabs, the bench is the first page of the freelance side, and Days keeps both lives on its ribbon.
@@ -234,6 +260,8 @@ reads the end of a turn from the turn's download. That reading was consistent on
 proven: it needs one turn whose start is known.
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
+
+**Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.
 
 **Why.** Kronos trusts the network: there is no sign-in, and the CLI of Phase 32 and the chat bot write to PROD with
 nothing but a URL. Logging from the phone outside the LAN (Phase 30) needs the app to be reachable from outside, and
@@ -262,6 +290,8 @@ software authenticator, tokens through the CLI as a subprocess. The browser test
 (that is a deploy decision, after the phase).
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
+
+**Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.
 
 **Why.** A day overwritten by mistake is gone today, unless a backup happens to hold it. Modern apps keep a version
 history and let you go back.

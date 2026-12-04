@@ -316,7 +316,10 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 9**. Version 9 brought what a task pays: every project rule carries
+Backups are **version 10**. Version 10 brought shared time: a block carries `also_task_ids`, the
+other tasks it is shared with besides its `task_id`, and my running time is a list,
+`freelance_timers`, one row per task I am on (a file of version 9 or older, with its one
+`freelance_timer`, still restores). Version 9 brought what a task pays: every project rule carries
 `pay_per_task` and, when it is on, `on_submit`, `on_accept`, `hourly_rate`, `hourly_from` and
 `hourly_cap`; a file of an older version has none, and its rules are by the hour. Version 8 brought the client timer's totals of a day, typed by
 hand (`freelance_client_timer`); they are data, so a restore wipes them. Version 7 brought the tasks: the projects of the sources with their
@@ -471,7 +474,8 @@ batch.
 | `GET · POST /api/freelance/projects` · `PUT · DELETE /api/freelance/projects/{id}` | The projects of a source (one whose tasks hold time is a 409 on delete: archive it) |
 | `POST /api/freelance/projects/{id}/rules` · `DELETE .../rules/{rule_id}` | The rule from a date on: whether the machine counts, the minimum and the target of hours. The same date rewrites it, another date adds one |
 | `GET /api/freelance/tasks?state&project_id` · `POST /api/freelance/tasks` · `GET · PUT · DELETE /api/freelance/tasks/{id}` | Tasks with their live figures: my minutes, the machine's, the task's, and what is left to the minimum and the target |
-| `POST /api/freelance/tasks/{id}/here` · `GET /api/freelance/timer` · `POST /api/freelance/timer/stop` | My running time: on a task from now or `at` (the task I was on stops), and stopping it, which makes one block per calendar day |
+| `POST /api/freelance/tasks/{id}/here` · `GET /api/freelance/timer` · `POST /api/freelance/timer/stop` | My running time: on a task from now or `at` (the others I was on stop, unless `also`: then I am on this one too), and stopping it (all, or one `task_id`), which makes one block per calendar day, shared by the tasks I was on |
+| `POST /api/freelance/tasks/{id}/my-time` · `POST` / `DELETE /api/freelance/blocks/{id}/tasks/{task_id}` | My time of the past on a task, over what is there (`share`: blocks that overlap are cut and gain the task), in one transaction; one more task on a block, or one task off it |
 | `POST /api/freelance/tasks/{id}/machine/start` · `/seen` · `/end` | The task's machine; `end` takes `source` (`typed`, `file`, `seen`) |
 | `PUT · DELETE /api/freelance/machine-spans/{id}` | Correct or delete a machine span afterwards |
 | `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |

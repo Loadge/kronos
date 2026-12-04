@@ -34,7 +34,8 @@ income source      who pays (hourly rate, currency)
     rule           from a date on: does machine time count, minimum hours, target hours,
                    and what a task pays (by the hour, or per task)
     task           one unit of work: open, submitted, then accepted / rejected / given up
-      my spans     blocks of my own time on the task (they are also my freelance hours)
+      my spans     blocks of my own time on the task (they are also my freelance hours);
+                   one block can belong to several tasks (see "Two tasks at once")
       machine spans  time a machine worked on the task while I could be elsewhere
 ```
 
@@ -42,6 +43,8 @@ income source      who pays (hourly rate, currency)
   not known. A block may have no task: then it is only hours billed to the source.
 - **Machine time** is a span with a start and an end that can be on different days. It is never
   my hours. Whether it counts for the task is the project's rule.
+- **A block can be on several tasks.** It stays ONE block: my clock counts it once, each of its
+  tasks counts it whole, and by the hour it bills once.
 - **Task hours** = my blocks and, if the rule says so, its machine spans, with every overlap
   counted once. **My clock** of a day = my blocks only, which is what a client's timer shows.
 - A rule applies from its date. A task uses the rule in force on the day it was submitted (today
@@ -59,7 +62,10 @@ income source      who pays (hourly rate, currency)
 | `it overlaps my running time on ...` | My time is running since before that block ends | Stop it first (`task leave --at T`), or ask the person |
 | `... has not happened yet` | A machine span or my running time with a moment more than two minutes ahead of the server's clock | Check the date you typed |
 | `already has a machine span that starts at ...` | The same span written twice (same task, start and label) | Nothing: it is there. Two machines that started in the same minute need different `--label`s |
-| `nothing was written: ... overlaps b12 ...` | `task span add` looked first and found a block of mine in the way | Read `task day`, then move, adopt or shorten |
+| `nothing was written: it overlaps the block of ...` | `task span add` found a block of mine in the way; Kronos writes the whole span or none | Read `task day`, then move, adopt, shorten, or say it was both tasks with `--share` |
+| `nothing was written: a block of another income source is in the way` | `--share` meets a block of another source | Two sources cannot share a minute: ask which it was |
+| `I am not on that task` (exit 1) | `task leave NAME` of a task I am not on | `task` shows what I am on |
+| `... belongs to another income source than the tasks I am on` | `task here --also` on a task of another source | Plain `task here` (the others stop), or ask |
 | `the time on ... cannot stop there` | Stopping my running time would run over a block | Stop it earlier with `--at`, or move the block |
 | `belongs to another income source` | A block can only take a task of its own source | Use a task of that source |
 | `this task has time logged to it` | Tasks with time are not deleted | Leave it, or give it a verdict |
@@ -93,7 +99,7 @@ typed. With `--json` the same comes as `spans`, `totals` and `client_timer`.
 ## Writing as it happens
 
 ```
-python bin/kronos.py task here "task A"                 # I am on it from now; the other task stops
+python bin/kronos.py task here "task A"                 # I am on it from now; the others stop
 python bin/kronos.py task leave                         # I am on no task
 python bin/kronos.py task machine start "task A" --label 1A
 python bin/kronos.py task machine seen "task A"         # still running, seen just now
@@ -126,6 +132,8 @@ python bin/kronos.py task verdict "task A" accepted --on 2026-11-28
 python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer showed that day
 ```
 
+- `task span add` of my time is one call to the server: it writes the whole span or nothing, and
+  repeating it changes nothing.
 - A span of mine that crosses midnight becomes two blocks; the first ends at 23:59, so one
   minute is lost per midnight. That is expected.
 - A block of mine is not checked against the clock: one dated ahead of today is stored as
@@ -143,10 +151,10 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
 1. Read the record and write down, per task: my spans (day, start, end), machine spans (start,
    end, how the end is known), the day it was submitted and its verdict. If the record is
    ambiguous (a span with no end, two that overlap), ask the person; do not guess times.
-   - **The record may claim the same minutes of mine on two tasks.** Kronos cannot hold both:
-     my clock is in one place at a time. Ask which task it was. If nobody can answer now,
-     write the span that started first, leave the other out and list it in your report.
-     Machine spans may overlap anything, each other included.
+   - **The record may claim the same minutes of mine on two tasks.** Ask whether it was really
+     both at once. If it was, write the second with `--share`: the minutes become one block on
+     both tasks (see "Two tasks at once"). If nobody can answer, leave the second out and list it in
+     your report. Machine spans may overlap anything, each other included.
    - **A span of mine with no end.** If it is today and the person is still on it, it is my
      running time: `task here NAME --at START`. Otherwise leave it out and ask.
    - A machine span carries a `--label` (40 characters) and no note. A remark about it ("end
@@ -160,6 +168,39 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
    the machine's. `task show NAME` gives the task's hours as Kronos counts them (overlaps once)
    and what is left to its minimum and target.
 7. Report to the person what you wrote, what you adopted, what you could not place and why.
+
+## Two tasks at once
+
+Sometimes the same stretch of my time belongs to two tasks (I am waiting on one while I work on the
+other). Two blocks of mine still never overlap: sharing is how parallel work is said. A shared
+block is ONE block with a first task and the others it is shared with (`also`).
+
+- Every task counts the block whole in its own hours. My clock, the year's hours and the client
+  timer's gap count it once. By the hour it bills once, and a per-task rule is decided by the
+  block's first task.
+- `task`, `task show`, `task day` and `task week` name all its tasks: `task A + task B`.
+
+```
+python bin/kronos.py task here "task A"                 # I am on A
+python bin/kronos.py task here "task B" --also          # and on B too, from now: both run
+python bin/kronos.py task leave "task A"                # only A stops; B goes on from now
+python bin/kronos.py task span add "task B" --from 2026-11-24T10:30 --to 2026-11-24T11:30 --share
+python bin/kronos.py task adopt b5 "task B" --also      # a block that exists gains task B
+python bin/kronos.py task adopt b5 --off "task B"       # only B leaves the block
+```
+
+- `task here NAME` without `--also` means only this task: every other one I was on stops at that
+  moment. `task leave` without a name stops everything. What I was on until then becomes blocks:
+  one per day, first task the one I was on longest, the others shared.
+- `task span add --share` writes my time from `--from` to `--to` on the task over what is there. A
+  block of mine that overlaps is cut at the span's ends where it sticks out (the pieces keep its
+  task, note and rate) and its part inside gains this task; the stretches no block covers become
+  new blocks. It says what it did to each block: `added`, `kept ... already there`, `shared ...
+  with task A`, `cut b4 ...`. A block of another income source in the way refuses the whole call.
+  Repeating the command changes nothing. Without `--share`, a block in the way is refused.
+- `task adopt ID NAME --also` adds a task to a block; without `--also` the task replaces the block's
+  first one and the others stay. `task adopt ID --off NAME` takes only that task off; `--off` alone
+  takes every task off.
 
 ## Money
 

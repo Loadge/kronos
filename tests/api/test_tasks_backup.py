@@ -76,14 +76,13 @@ def full(client, monkeypatch):
 class TestTheRoundTrip:
     def test_backup_restore_backup_is_identical(self, client, full):
         first = client.get("/api/backup").json()
-        assert first["version"] == 9
+        assert first["version"] == 10
         assert len(first["freelance_projects"]) == 1 and len(first["freelance_tasks"]) == 4
         assert len(first["freelance_projects"][0]["rules"]) == 2
         assert len(first["freelance_machine_spans"]) == 3
-        assert first["freelance_timer"] == {
-            "task_id": full["task D"],
-            "started_at": "2026-12-03T02:45:00",
-        }
+        assert first["freelance_timers"] == [
+            {"task_id": full["task D"], "started_at": "2026-12-03T02:45:00"}
+        ]
         assert [b["task_id"] for b in first["freelance_blocks"]] == [
             None,
             full["task A"],
@@ -193,7 +192,7 @@ class TestARestoreRefusesWhatPointsNowhere:
         spans = copy.deepcopy(backup)
         spans["freelance_machine_spans"][0]["task_id"] = 999
         self._refused(client, spans, "references unknown task 999")
-        backup["freelance_timer"]["task_id"] = 999
+        backup["freelance_timers"][0]["task_id"] = 999
         self._refused(client, backup, "the running time references unknown task 999")
 
     def test_a_span_that_ends_before_it_starts(self, client, full):
@@ -212,7 +211,7 @@ class TestOlderFiles:
             "freelance_projects",
             "freelance_tasks",
             "freelance_machine_spans",
-            "freelance_timer",
+            "freelance_timers",
         ):
             del old[key]
         for block in old["freelance_blocks"]:
@@ -220,7 +219,7 @@ class TestOlderFiles:
         assert client.post("/api/restore", json=old).status_code == 200
         now = client.get("/api/backup").json()
         assert now["freelance_projects"] == [] and now["freelance_tasks"] == []
-        assert now["freelance_machine_spans"] == [] and now["freelance_timer"] is None
+        assert now["freelance_machine_spans"] == [] and now["freelance_timers"] == []
         assert [b["task_id"] for b in now["freelance_blocks"]] == [None, None, None]
         # The hours and the money of the blocks are what they were.
         strip = lambda blocks: [{k: v for k, v in b.items() if k != "task_id"} for b in blocks]  # noqa: E731
@@ -232,7 +231,7 @@ class TestOlderFiles:
         now = client.get("/api/backup").json()
         assert [p["name"] for p in now["freelance_projects"]] == ["Reviews"]
         assert now["freelance_tasks"] == [] and now["freelance_blocks"] == []
-        assert now["freelance_machine_spans"] == [] and now["freelance_timer"] is None
+        assert now["freelance_machine_spans"] == [] and now["freelance_timers"] == []
 
 
 # ---------- the migration ---------------------------------------------------------------

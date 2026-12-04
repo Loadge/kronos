@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    literal_column,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -275,7 +276,55 @@ class FreelanceBlock(Base):
     )
 
     source: Mapped[IncomeSource] = relationship(back_populates="blocks", lazy="joined")
-    task: Mapped[FreelanceTask | None] = relationship(back_populates="blocks")
+    task: Mapped[FreelanceTask | None] = relationship(back_populates="first_blocks")
+    # The other tasks the block is shared with, in the order they were added. Written only
+    # through ``add_task`` / ``remove_task`` so a task is never on a block twice.
+    links: Mapped[list[FreelanceBlockTask]] = relationship(
+        back_populates="block",
+        cascade="all, delete-orphan",
+        order_by=literal_column("freelance_block_tasks.rowid"),
+    )
+
+    @property
+    def also(self) -> list[FreelanceTask]:
+        """The other tasks the block is shared with (not the first one)."""
+        return [ln.task for ln in self.links]
+
+    @property
+    def tasks(self) -> list[FreelanceTask]:
+        """Every task the block belongs to: the first one, then the others."""
+        return ([self.task] if self.task is not None else []) + self.also
+
+    def add_task(self, task: FreelanceTask) -> None:
+        """One more task on the block: its first when it had none. Already on it changes nothing."""
+        if self.task_id is None:
+            self.task_id = task.id
+            self.task = task
+        elif task.id != self.task_id and all(ln.task_id != task.id for ln in self.links):
+            self.links.append(FreelanceBlockTask(task=task, task_id=task.id))
+
+    def remove_task(self, task_id: int) -> bool:
+        """Take one task off the block: when it was the first, the next one becomes first.
+        False when the block had not that task."""
+        if task_id == self.task_id:
+            if self.links:
+                nxt = self.links.pop(0)
+                self.task_id, self.task = nxt.task_id, nxt.task
+            else:
+                self.task_id, self.task = None, None
+            return True
+        for ln in self.links:
+            if ln.task_id == task_id:
+                self.links.remove(ln)
+                return True
+        return False
+
+    def set_tasks(self, tasks: list[FreelanceTask]) -> None:
+        """Make the block's tasks exactly these, in this order."""
+        self.links.clear()
+        self.task, self.task_id = None, None
+        for t in tasks:
+            self.add_task(t)
 
     @property
     def hours(self) -> float:
@@ -310,6 +359,26 @@ class FreelanceBlock(Base):
         if self.fx_rate:
             return self.amount / self.fx_rate
         return None
+
+
+class FreelanceBlockTask(Base):
+    """A task a block is shared with besides its first one: my time on two tasks at once is still
+    one block, counted whole by each of its tasks and once by my clock."""
+
+    __tablename__ = "freelance_block_tasks"
+
+    block_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("freelance_blocks.id", ondelete="CASCADE"), primary_key=True
+    )
+    task_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("freelance_tasks.id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
+
+    block: Mapped[FreelanceBlock] = relationship(back_populates="links")
+    task: Mapped[FreelanceTask] = relationship(back_populates="shared_links")
 
 
 class FreelanceProject(Base):
@@ -450,10 +519,20 @@ class FreelanceTask(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     project: Mapped[FreelanceProject] = relationship(back_populates="tasks")
-    blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="task")
+    # Blocks whose first task this is, and the links of blocks shared with it. Read both through
+    # ``all_blocks``: a reader of one alone loses the other's hours.
+    first_blocks: Mapped[list[FreelanceBlock]] = relationship(back_populates="task")
+    shared_links: Mapped[list[FreelanceBlockTask]] = relationship(back_populates="task")
     machine_spans: Mapped[list[MachineSpan]] = relationship(
         back_populates="task", order_by="MachineSpan.started_at"
     )
+
+    @property
+    def all_blocks(self) -> list[FreelanceBlock]:
+        """Every block of mine on this task, the ones it is first on and the ones shared with it
+        (a shared block counts whole here). The one reading behind the task's figures, log, pay,
+        spans, bench and delete guards."""
+        return list(self.first_blocks) + [ln.block for ln in self.shared_links]
 
     def rule_in_force(self, today: date_ | None = None) -> FreelanceProjectRule | None:
         """The rule this task is paid and counted by: the one in force on the day it was
@@ -473,11 +552,12 @@ class FreelanceTask(Base):
 
 
 class FreelanceTimer(Base):
-    """My time that is running right now: the task I am on and since when.
+    """My time that is running right now: a task I am on and since when.
 
-    At most one row. It is not a block yet, so no total counts it; when it stops it becomes one
-    block per calendar day it covered and the row goes. ``started_at`` is the wall clock in the
-    app's time zone, to the minute.
+    One row per task I am on, all with the same ``started_at`` (the start of the current
+    stretch). It is not a block yet, so no total counts it; when the stretch ends it becomes
+    one block per calendar day it covered, shared by the tasks I was on. ``started_at`` is the
+    wall clock in the app's time zone, to the minute.
     """
 
     __tablename__ = "freelance_timers"

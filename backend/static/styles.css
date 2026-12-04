@@ -6168,6 +6168,10 @@ body.dragging-acct .slot.over {
 .bn .bn-sp-b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block; width: max(100%, 24px); height: max(100%, 24px); min-height: 0; padding: 0; margin: 0; border: 0; border-radius: inherit; background: transparent; box-shadow: none; cursor: pointer; }
 .bn .bn-sp-b:hover, .bn .bn-sp-b:active, .bn .bn-sp-b:focus { background: transparent; box-shadow: none; }
 .bn .bn-sp-b:focus-visible { outline: 2px solid var(--k-brass); outline-offset: 2px; }
+/* a block shared with another task: a small diamond on its top edge, in every lane that draws it */
+.bn-share { position: absolute; top: -3px; left: 50%; width: 6px; height: 6px; margin-left: -3px; transform: rotate(45deg); background: var(--k-text); box-shadow: 0 0 0 1px var(--k-bg); pointer-events: none; z-index: 3; animation: bn-pop 0.35s ease-out both; }
+@keyframes bn-pop { from { transform: rotate(45deg) scale(0); } 60% { transform: rotate(45deg) scale(1.5); } to { transform: rotate(45deg) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .bn-share { animation: none; } }
 .bn-sp.is-sel { outline-color: var(--k-text); outline-offset: 2px; z-index: 4; }
 .bn-sp.is-drag, .bn-lane.is-drag .bn-sp { transition: none; }
 /* a handle: a 24px hit area that leans outwards, so the two of a short span stay apart, with a bar on the edge */
