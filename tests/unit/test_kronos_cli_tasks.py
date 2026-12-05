@@ -107,6 +107,8 @@ class TestFormatting:
         task = {
             "name": "task A",
             "state": "given_up",
+            "started_at": "2026-12-02T19:07:00",
+            "submitted_at": None,
             "task_minutes": 126,
             "my_minutes": 29,
             "machine_minutes": 97,
@@ -117,14 +119,20 @@ class TestFormatting:
         }
         assert k.task_line(task) == (
             "task A  [given up]  task 2:06 (mine 0:29, machine 1:37)"
-            " · 1:54 to the minimum · I am here, machine running"
+            " · from 2026-12-02 19:07 · 1:54 to the minimum · I am here, machine running"
+        )
+        sent = {**task, "submitted_at": "2026-12-04T17:30:00", "left_to_min": None}
+        assert k.task_line({**sent, "left_to_target": None}).endswith(
+            "machine 1:37) · from 2026-12-02 19:07 to 2026-12-04 17:30 · I am here, machine running"
         )
         done = {**task, "left_to_min": 0, "running_since": None, "machine_running": False}
         assert k.task_line(done).endswith("· 3:54 to the target")
         assert k.task_line({**done, "left_to_target": 0}).endswith("· target reached")
         no_target = {**done, "left_to_target": None}
         assert k.task_line(no_target).endswith("· minimum reached")
-        assert k.task_line({**no_target, "left_to_min": None}).endswith("machine 1:37)")
+        assert k.task_line({**no_target, "left_to_min": None}).endswith(
+            "machine 1:37) · from 2026-12-02 19:07"
+        )
 
     def test_the_line_of_a_rule(self):
         rule = {
@@ -294,6 +302,8 @@ class TestMoney:
     TASK = {
         "name": "task A",
         "state": "submitted",
+        "started_at": "2026-12-02T19:07:00",
+        "submitted_at": "2026-12-04T17:30:00",
         "task_minutes": 120,
         "my_minutes": 120,
         "machine_minutes": 0,
@@ -308,7 +318,8 @@ class TestMoney:
 
     def test_a_task_line_ends_with_what_it_has_earned(self):
         assert self.line().endswith(
-            "(mine 2:00, machine 0:00) · earned 100.00 USD, 400.00 on acceptance"
+            "(mine 2:00, machine 0:00) · from 2026-12-02 19:07 to 2026-12-04 17:30"
+            " · earned 100.00 USD, 400.00 on acceptance"
         )
         assert self.line(pending=0.0).endswith(" · earned 100.00 USD")
         assert self.line(earned=500.0, pending=0.0).endswith(" · earned 500.00 USD")
@@ -374,3 +385,74 @@ class TestMoneyOfARange:
             "Reviews / task C": {"mine": 0, "machine": 0, "earned": 7.0, "currency": "USD"},
         }
         assert k.span_totals(spans)["tasks"] == {"Reviews / task A": {"mine": 60, "machine": 0}}
+
+
+class TestTheRange:
+    TASK = {"started_at": "2026-12-02T19:07:00", "submitted_at": None}
+
+    def test_the_range_of_an_open_task_and_of_a_submitted_one(self):
+        assert k.range_text(self.TASK) == "from 2026-12-02 19:07"
+        sent = {**self.TASK, "submitted_at": "2026-12-04T17:30:00"}
+        assert k.range_text(sent) == "from 2026-12-02 19:07 to 2026-12-04 17:30"
+
+    def test_the_parser_takes_from_start_and_submit_at(self):
+        parse = k.build_parser().parse_args
+        new = parse(["task", "new", "task A", "--project", "Reviews", "--from", "2026-12-02T19:07"])
+        assert (new.func, new.start) == (k.cmd_task_new, "2026-12-02T19:07")
+        assert parse(["task", "new", "task A", "--project", "Reviews"]).start is None
+        start = parse(["task", "start", "task A", "--at", "19:07"])
+        assert (start.func, start.at) == (k.cmd_task_start, "19:07")
+        sub = parse(["task", "submit", "task A", "--at", "17:30"])
+        assert (sub.func, sub.at, sub.on) == (k.cmd_task_submit, "17:30", None)
+        assert parse(["task", "submit", "task A", "--on", "yesterday"]).at is None
+        with pytest.raises(SystemExit):  # `task start` needs the moment
+            parse(["task", "start", "task A"])
+
+    def test_the_bodies_the_commands_build(self):
+        class Ctx:
+            dry_run = True
+            json = False
+
+            def __init__(self):
+                self.sent = []
+
+            def emit(self, data):
+                self.sent.append(data)
+
+            def say(self, line=""):
+                pass
+
+            class api:
+                @staticmethod
+                def get(path):
+                    return [
+                        {"id": 7, "name": "task A", "project_name": "Reviews"},
+                    ]
+
+        parse = k.build_parser().parse_args
+        ctx = Ctx()
+        k.cmd_task_start(ctx, parse(["task", "start", "task A", "--at", "2026-12-02T19:07"]))
+        k.cmd_task_submit(ctx, parse(["task", "submit", "task A", "--at", "2026-12-04T17:30"]))
+        k.cmd_task_submit(ctx, parse(["task", "submit", "task A", "--on", "2026-12-03"]))
+        k.cmd_task_submit(ctx, parse(["task", "submit", "task A"]))
+        bodies = [
+            (s["request"]["method"], s["request"]["path"], s["request"]["body"]) for s in ctx.sent
+        ]
+        assert bodies == [
+            ("PUT", "/api/freelance/tasks/7", {"started_at": "2026-12-02T19:07"}),
+            ("POST", "/api/freelance/tasks/7/submit", {"at": "2026-12-04T17:30"}),
+            ("POST", "/api/freelance/tasks/7/submit", {"on": "2026-12-03"}),
+            ("POST", "/api/freelance/tasks/7/submit", {}),
+        ]
+
+    def test_at_and_on_together_are_a_usage_error_before_any_request(self):
+        class NoServer:
+            def __getattr__(self, name):
+                raise AssertionError(f"the command reached for ctx.{name}")
+
+        args = k.build_parser().parse_args(
+            ["task", "submit", "task A", "--at", "17:30", "--on", "2026-12-03"]
+        )
+        with pytest.raises(k.Fail) as exc:
+            k.cmd_task_submit(NoServer(), args)
+        assert exc.value.code == k.EXIT_USAGE and "not both" in str(exc.value)

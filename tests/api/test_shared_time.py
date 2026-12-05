@@ -43,8 +43,18 @@ def desk(client, monkeypatch):
     q = post(client, "/projects", {"source_id": s["id"], "name": "Other", "rule": rule}, 201)
     ids = {}
     for name in ("task A", "task B", "task C"):
-        ids[name] = post(client, "/tasks", {"project_id": p["id"], "name": name}, 201)["id"]
-    ids["task X"] = post(client, "/tasks", {"project_id": q["id"], "name": "task X"}, 201)["id"]
+        ids[name] = post(
+            client,
+            "/tasks",
+            {"project_id": p["id"], "name": name, "started_at": "2026-01-01T00:00"},
+            201,
+        )["id"]
+    ids["task X"] = post(
+        client,
+        "/tasks",
+        {"project_id": q["id"], "name": "task X", "started_at": "2026-01-01T00:00"},
+        201,
+    )["id"]
     return {"n": n["id"], "s": s["id"], "project": p["id"], **ids}
 
 
@@ -127,10 +137,11 @@ class TestTheOverlay:
         assert client.get(f"/api/freelance/blocks?from={DAY}").json() == before
         assert len(before) == 3
 
-    def test_sharing_over_a_block_without_a_task_gives_it_the_task(self, client, desk):
+    def test_sharing_over_a_block_without_a_task_gives_it_the_task(self, client, desk, monkeypatch):
         """A block with no task, 14:00-15:00 (60), and B over 14:00-15:00: the block is B's, as
         its first task. B has 60."""
         block(client, desk["n"], "14:00", "15:00")
+        at(monkeypatch, f"{DAY}T16:00")
         out = my_time(client, desk["task B"], "14:00", "15:00", share=True)
         assert [o["action"] for o in out] == ["shared"] and out[0]["task_name"] == "task B"
         assert out[0]["also"] == [] and out[0]["cut"] == []
@@ -161,11 +172,12 @@ class TestTheOverlay:
         assert clock_minutes(client, desk["n"]) == 90
         assert (task(client, a)["my_minutes"], task(client, b)["my_minutes"]) == (60, 60)
 
-    def test_sharing_across_midnight_is_cut_at_midnight(self, client, desk):
+    def test_sharing_across_midnight_is_cut_at_midnight(self, client, desk, monkeypatch):
         """A has 23:00-23:45 on the 2nd. B shares from 23:30 to 00:30 the next day: the 2nd gets
         23:00-23:30 A (30), 23:30-23:45 A + B (15) and 23:45-23:59 B (14: a block ends at 23:59 at
         the latest); the 3rd gets 00:00-00:30 B (30). B is 15 + 14 + 30 = 59."""
         a, b = desk["task A"], desk["task B"]
+        at(monkeypatch, f"{NEXT}T12:00")
         block(client, desk["n"], "23:00", "23:45", a)
         out = post(
             client,
@@ -221,9 +233,12 @@ class TestTheOverlay:
         assert task(client, a)["my_minutes"] == 60
         my_time(client, desk["task B"], "10:00", "11:00", status=422)
 
-    def test_a_span_across_midnight_without_share_writes_both_days_or_none(self, client, desk):
+    def test_a_span_across_midnight_without_share_writes_both_days_or_none(
+        self, client, desk, monkeypatch
+    ):
         """The second day is refused (a block of 00:10-00:20 is there): the first day, which
         would have been fine, is not written either."""
+        at(monkeypatch, f"{NEXT}T12:00")
         block(client, desk["n"], "00:10", "00:20", desk["task A"], day=NEXT)
         r = client.post(
             f"/api/freelance/tasks/{desk['task B']}/my-time",
@@ -500,7 +515,12 @@ class TestTheFigures:
             },
             201,
         )
-        q = post(client, "/tasks", {"project_id": per["id"], "name": "task Q"}, 201)["id"]
+        q = post(
+            client,
+            "/tasks",
+            {"project_id": per["id"], "name": "task Q", "started_at": "2026-01-01T00:00"},
+            201,
+        )["id"]
         blk = block(client, desk["n"], "10:00", "11:00", desk["task A"])["id"]
         out = post(client, f"/blocks/{blk}/tasks/{q}")
         assert out["amount"] == 60.0
@@ -591,7 +611,8 @@ class TestWhatGuardsTheTasks:
 
 
 class TestTheCsv:
-    def test_the_task_column_joins_the_names(self, client, desk):
+    def test_the_task_column_joins_the_names(self, client, desk, monkeypatch):
+        at(monkeypatch, f"{DAY}T16:00")
         blk = block(client, desk["n"], "10:00", "11:00", desk["task A"])["id"]
         post(client, f"/blocks/{blk}/tasks/{desk['task B']}")
         block(client, desk["n"], "12:00", "13:00", desk["task C"])
@@ -615,7 +636,7 @@ class TestTheBackup:
         post(client, f"/tasks/{desk['task A']}/here")
         post(client, f"/tasks/{desk['task B']}/here", {"also": True})
         first = client.get("/api/backup").json()
-        assert first["version"] == 10
+        assert first["version"] == 11
         assert first["freelance_blocks"][0]["also_task_ids"] == [desk["task B"], desk["task C"]]
         assert [t["task_id"] for t in first["freelance_timers"]] == [desk["task A"], desk["task B"]]
         assert "freelance_timer" not in first

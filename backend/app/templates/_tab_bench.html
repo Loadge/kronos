@@ -1,5 +1,6 @@
-<!-- The bench: the tasks that run in parallel, seen and driven from one screen (bench.js).
-     It sits under the Freelance page head and shows whether or not an income source has blocks. -->
+<!-- ========================= TASKS ========================= -->
+<!-- The tasks that run in parallel, each with its whole timeline on one shared axis (bench.js).
+     The page shows whether or not an income source has blocks. -->
 {# What a task pays: the fields of a rule (the rule card and the new project), `m` being the Alpine object they edit. #}
 {% macro pay_fields(m) %}
             <label class="bn-check bn-paychk"><input type="checkbox" x-model="{{ m }}.pay"> Pays per task</label>
@@ -31,24 +32,27 @@
               </div>
             </template>
 {% endmacro %}
-<template x-if="benchV">
-<section class="bn" aria-label="Bench" data-testid="bench" :data-pending="(benchOv || benchTyping) ? '1' : null" @keydown.escape="benchEsc($event)">
+{# What every lane draws of the shared axis: the day bands, the midnight lines with their day, the folds with their length. #}
+{% macro axis_layers() %}
+              <template x-for="(b, i) in benchV.bands" :key="i"><i class="bn-band" aria-hidden="true" :style="{ left: b.left, width: b.width }"></i></template>
+              <template x-for="(f, i) in benchV.folds" :key="i"><i class="bn-fold" data-testid="bn-fold" aria-hidden="true" :style="{ left: f.left, width: f.width }"><b class="metric" x-text="f.label"></b></i></template>
+              <template x-for="(m, i) in benchV.mids" :key="i"><i class="bn-mid" data-testid="bn-mid" aria-hidden="true" :class="{ 'is-end': m.end }" :style="{ left: m.left }"><b x-text="m.label"></b></i></template>
+{% endmacro %}
+<template x-if="tab==='tasks'">
+<section aria-label="Tasks" @keydown.escape="benchEsc($event)">
+  <header class="page-head">
+    <div class="page-head-title"><h2>Tasks</h2></div>
+    <div class="page-head-controls">
+      <button type="button" class="btn-action bn-new" x-ref="benchNewBtn" :aria-expanded="benchNewOpen" @click="benchNewToggle()">+ New task</button>
+    </div>
+  </header>
 
-  <div class="bn-head">
-    <h3 class="bn-title">Bench</h3>
-    <template x-if="!benchV.empty">
-      <nav class="bn-step" aria-label="Day">
-        <button type="button" aria-label="Previous day" @click="benchStep(-1)">‹</button>
-        <span class="bn-step-v" data-testid="bn-day" x-text="benchV.dayLabel"></span>
-        <button type="button" aria-label="Next day" :disabled="!benchV.canNext" @click="benchStep(1)">›</button>
-      </nav>
-    </template>
-    <template x-if="!benchV.empty">
-      <span class="bn-chip" :class="benchV.chip.cls" data-testid="bn-chip" role="status" x-text="benchV.chip.text"></span>
-    </template>
-    <span class="bn-spacer"></span>
-    <button type="button" class="btn-action bn-new" x-ref="benchNewBtn" :aria-expanded="benchNewOpen" @click="benchNewToggle()">+ New task</button>
-  </div>
+<template x-if="benchV">
+<div class="bn" data-testid="bench" :data-pending="(benchOv || benchTyping) ? '1' : null">
+
+  <template x-if="!benchV.empty">
+    <div class="bn-status"><span class="bn-chip" :class="benchV.chip.cls" data-testid="bn-chip" role="status" x-text="benchV.chip.text"></span></div>
+  </template>
 
   <!-- a new task, and a new project when none fits -->
   <template x-if="benchNewOpen">
@@ -149,6 +153,17 @@
             <button type="button" class="bn-icon" title="Copy the log" :aria-label="'Copy the log of ' + c.name" @click="benchCopyLog(c.id)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button>
           </div>
 
+          <!-- where it began: the text opens a row to move it -->
+          <div class="bn-when">
+            <button type="button" class="bn-from metric" data-testid="bn-from" :aria-expanded="c.startOpen" :aria-label="'Move the start of ' + c.name" @click="benchStartToggle(c)" x-text="'from ' + c.from"></button>
+          </div>
+          <template x-if="c.startOpen">
+            <div class="bn-row" data-testid="bn-start">
+              <label class="visually-hidden" :for="'bn-start-' + c.id">Start of the task</label>
+              <input type="datetime-local" class="bn-time bn-time--dt" :id="'bn-start-' + c.id" :value="benchVal($el, c.startIso)" @change="benchStartEdit(c, $event)">
+            </div>
+          </template>
+
           <template x-if="c.gauge">
             <div class="bn-gauge" aria-hidden="true">
               <div class="bn-gfill" :style="{ width: c.gauge.fill }"></div>
@@ -157,7 +172,10 @@
             </div>
           </template>
 
-          <div class="bn-lane" :class="{ 'is-drag': !!benchOv }" role="group" :aria-label="c.aria" data-testid="bn-lane">
+          <div class="bn-lane" :class="{ 'is-drag': !!benchOv }" role="group" tabindex="0" :aria-label="c.aria" data-testid="bn-lane"
+            @dblclick="benchLaneAdd($event, c)" @pointerup="benchLaneTap($event, c)" @keydown="benchLaneKey($event, c)">
+            {{ axis_layers() }}
+            <template x-if="c.preOn"><i class="bn-pre" data-testid="bn-pre" aria-hidden="true" :style="{ width: c.pre }"></i></template>
             <template x-for="s in c.spans" :key="s.key">
               <div class="bn-sp" :class="{ 'is-sel': s.sel, 'is-drag': s.drag }" :data-kind="s.kind" :data-id="s.id" :data-running="s.running ? '1' : null" :style="{ left: s.left, width: s.width }">
                 <template x-if="s.shared"><i class="bn-share" data-testid="bn-shared" aria-hidden="true"></i></template>
@@ -174,18 +192,24 @@
                 </template>
               </div>
             </template>
-            <i class="bn-now" x-show="c.nowOn" :style="{ left: c.nowLeft }"></i>
+            <i class="bn-now" :style="{ left: c.nowLeft }"></i>
           </div>
 
-          <!-- the selected span: who, when, and the way out -->
+          <!-- the selected span: whose, when, and the way out -->
           <template x-if="c.edit">
             <div class="bn-row bn-edit" data-testid="bn-edit">
-              <span class="bn-who" x-text="c.edit.who"></span>
-              <template x-if="c.edit.sOn"><input type="time" class="bn-time" aria-label="Start time" :value="benchVal($el, c.edit.start)" @change="benchEditTime(c, 's', $event)"></template>
-              <template x-if="!c.edit.sOn"><span class="bn-etext" x-text="c.edit.sText"></span></template>
+              <div class="bn-kind" role="group" aria-label="Whose time">
+                <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-kind-me" :aria-pressed="c.edit.kind === 'me' ? 'true' : 'false'" :disabled="c.edit.kind !== 'me' && !c.edit.canKind" :title="c.edit.kind !== 'me' && !c.edit.canKind ? c.edit.kindTip : null" @click="benchKind(c, 'me')">You</button>
+                <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-kind-machine" :aria-pressed="c.edit.kind === 'machine' ? 'true' : 'false'" :disabled="c.edit.kind !== 'machine' && !c.edit.canKind" :title="c.edit.kind !== 'machine' && !c.edit.canKind ? c.edit.kindTip : null" @click="benchKind(c, 'machine')">Machine</button>
+              </div>
+              <div class="bn-times">
+              <template x-if="!c.edit.dt"><input type="time" class="bn-time" aria-label="Start time" :value="benchVal($el, c.edit.start)" @change="benchEditTime(c, 's', $event)"></template>
+              <template x-if="c.edit.dt"><input type="datetime-local" class="bn-time bn-time--dt" aria-label="Start time" :value="benchVal($el, c.edit.start)" @change="benchEditTime(c, 's', $event)"></template>
               <template x-if="c.edit.eOn"><span class="bn-to">to</span></template>
-              <template x-if="c.edit.eOn"><input type="time" class="bn-time" aria-label="End time" :value="benchVal($el, c.edit.end)" @change="benchEditTime(c, 'e', $event)"></template>
-              <template x-if="!c.edit.eOn"><span class="bn-etext" x-text="c.edit.eText"></span></template>
+              <template x-if="c.edit.eOn && !c.edit.dt"><input type="time" class="bn-time" aria-label="End time" :value="benchVal($el, c.edit.end)" @change="benchEditTime(c, 'e', $event)"></template>
+              <template x-if="c.edit.eOn && c.edit.dt"><input type="datetime-local" class="bn-time bn-time--dt" aria-label="End time" :value="benchVal($el, c.edit.end)" @change="benchEditTime(c, 'e', $event)"></template>
+              <template x-if="!c.edit.eOn"><span class="bn-etext">running</span></template>
+              </div>
               <span class="bn-spacer"></span>
               <button type="button" class="bn-btn bn-btn--sm" @click="benchDelete(c)">Delete</button>
             </div>
@@ -226,28 +250,40 @@
 
   <template x-if="!benchV.empty">
     <div class="bn-youwrap">
-      <!-- every block of mine of the day, in its task's colour -->
+      <!-- every block of mine of the axis, in its task's colour -->
       <div class="bn-youname">you</div>
       <div class="bn-lane" role="img" :aria-label="benchV.youAria" data-testid="bn-you">
+        {{ axis_layers() }}
         <template x-for="s in benchV.you" :key="s.key">
           <i class="bn-sp" :class="s.color === null ? 'bn-cnone' : 'bn-c' + s.color" data-kind="me" :data-id="s.id" :data-running="s.running ? '1' : null" :style="{ left: s.left, width: s.width }"></i>
         </template>
-        <i class="bn-now" x-show="benchV.youNowOn" :style="{ left: benchV.nowLeft }"></i>
+        <i class="bn-now" :style="{ left: benchV.nowLeft }"></i>
       </div>
       <div class="bn-ticks metric" aria-hidden="true">
-        <template x-for="t in benchV.ticks" :key="t.left"><span :style="{ left: t.left }" x-text="t.label"></span></template>
+        <template x-for="t in benchV.ticks" :key="t.label"><span :style="{ left: t.left }" x-text="t.label"></span></template>
       </div>
 
-      <!-- the client's timer against mine -->
-      <template x-for="ct in benchV.timers" :key="ct.source_id">
-        <div class="bn-ct" data-testid="bn-ct">
-          <span class="bn-ctname" x-show="benchV.timers.length > 1" x-text="ct.name"></span>
-          <span>Your clock <b class="metric" x-text="ct.mine"></b></span>
-          <span class="bn-spacer"></span>
-          <label class="bn-ctl">Client timer
-            <input type="text" inputmode="numeric" placeholder="h:mm" autocomplete="off" :data-bench-ct="ct.source_id" x-model="benchCT[ct.source_id]" @change="benchCtSave(ct)">
-          </label>
-          <span class="bn-gap" :class="ct.gapCls" data-testid="bn-gap" x-show="ct.gap" x-text="ct.gap"></span>
+      <!-- the client's timer against mine: its total belongs to one day, so it has a day of its own -->
+      <template x-if="benchV.timers.length">
+        <div class="bn-ctblock">
+          <nav class="bn-step" aria-label="Client timer day">
+            <button type="button" aria-label="Previous day" @click="benchStep(-1)">‹</button>
+            <span class="bn-step-v" data-testid="bn-day" x-text="benchV.dayLabel"></span>
+            <button type="button" aria-label="Next day" :disabled="!benchV.canNext" @click="benchStep(1)">›</button>
+          </nav>
+          <div class="bn-ctrows">
+            <template x-for="ct in benchV.timers" :key="ct.source_id">
+              <div class="bn-ct" data-testid="bn-ct">
+                <span class="bn-ctname" x-show="benchV.timers.length > 1" x-text="ct.name"></span>
+                <span>Your clock <b class="metric" x-text="ct.mine"></b></span>
+                <span class="bn-spacer"></span>
+                <label class="bn-ctl">Client timer
+                  <input type="text" inputmode="numeric" placeholder="h:mm" autocomplete="off" :data-bench-ct="ct.source_id" x-model="benchCT[ct.source_id]" @change="benchCtSave(ct)">
+                </label>
+                <span class="bn-gap" :class="ct.gapCls" data-testid="bn-gap" x-show="ct.gap" x-text="ct.gap"></span>
+              </div>
+            </template>
+          </div>
         </div>
       </template>
     </div>
@@ -264,5 +300,7 @@
       <button type="button" class="bn-btn bn-btn--sm" @click="benchReopen(s)">Reopen</button>
     </div>
   </template>
+</div>
+</template>
 </section>
 </template>

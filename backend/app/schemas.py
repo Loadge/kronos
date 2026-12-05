@@ -370,8 +370,8 @@ class ConfigIn(BaseModel):
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 10
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+BACKUP_VERSION = 11
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
 
 class PlanIn(BaseModel):
@@ -912,12 +912,24 @@ class FreelanceProjectOut(BaseModel):
 
 
 class FreelanceTaskIn(BaseModel):
+    """A new task. It starts now unless ``started_at`` says when it began."""
+
     project_id: int
     name: str = Field(..., min_length=1, max_length=100)
+    started_at: LocalMinute | None = None
 
 
 class FreelanceTaskUpdate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
+    """Rename the task and/or move the start of its range; at least one of them."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    started_at: LocalMinute | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.name is None and self.started_at is None:
+            raise ValueError("give a name or a started_at")
+        return self
 
 
 class TaskBlockOut(BaseModel):
@@ -979,6 +991,8 @@ class FreelanceTaskOut(BaseModel):
     source_name: str
     name: str
     state: str  # open, submitted, accepted, rejected, given_up
+    started_at: datetime_  # the range of the task: from here ...
+    submitted_at: datetime_ | None  # ... to here, or to now while it is open
     submitted_on: date_ | None
     verdict: str | None
     verdict_on: date_ | None
@@ -1113,11 +1127,14 @@ class BenchOut(BaseModel):
     there is nothing for me to do, so the client's timer should not be running either.
     """
 
+    model_config = ConfigDict(populate_by_name=True)
+
     now: datetime_
-    day: date_
+    day: date_  # only the day of ``client_timer``
+    from_: datetime_ | None = Field(default=None, alias="from")  # earliest start of ``tasks``
     timer: TimerOut | None
     tasks: list[FreelanceTaskOut]  # open first, then the ones awaiting a verdict
-    blocks: list[BenchBlockOut]  # mine on ``day``, every source
+    blocks: list[BenchBlockOut]  # mine from ``from``'s day to today, every source, any task
     projects: list[FreelanceProjectOut]
     client_timer: list[ClientTimerOut]  # one per source with a project, for ``day``
     all_waiting: bool
@@ -1181,7 +1198,17 @@ class MachineSpanUpdate(BaseModel):
 
 
 class SubmitIn(BaseModel):
-    on: date_ | None = None  # today when left out
+    """When the task was submitted: ``at`` a moment, or ``on`` a day (today: now; another day: that
+    day at 23:59), or now when both are left out."""
+
+    at: LocalMinute | None = None
+    on: date_ | None = None
+
+    @model_validator(mode="after")
+    def _one(self):
+        if self.at is not None and self.on is not None:
+            raise ValueError("give at or on, not both")
+        return self
 
 
 class VerdictIn(BaseModel):
@@ -1243,7 +1270,9 @@ class FreelanceTaskBackup(BaseModel):
     id: int
     project_id: int
     name: str = Field(..., min_length=1, max_length=100)
+    started_at: LocalMinute | None = None  # version 11; older files: worked out on restore
     submitted_on: date_ | None = None
+    submitted_at: LocalMinute | None = None  # version 11
     verdict: Verdict | None = None
     verdict_on: date_ | None = None
     position: int = 0

@@ -150,7 +150,9 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   collects my time (ordinary freelance blocks that carry the task) and its machine's time (a
   model writing an answer, a build), which can run while I am on another task. The hours of
   a task join both with every overlap counted once, so the tasks can add up to more than my
-  clock. How the time counts (whether the machine counts, the minimum and the target of
+  clock. A task has a range, from the moment it started to the moment it was submitted (or
+  now): time written on it must lie inside, while a block with no task may be dated anywhere.
+  How the time counts (whether the machine counts, the minimum and the target of
   hours) is a rule of the project with a start date. `bin/kronos.py task` drives it; the
   screen comes in a later phase
 - **Printable timesheets** (Weeks → **PDF**, and **⚡ PDF** on the freelance side: the blocks of
@@ -316,7 +318,11 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 10**. Version 10 brought shared time: a block carries `also_task_ids`, the
+Backups are **version 11**. Version 11 gave a task its range: it carries `started_at` and
+`submitted_at` (`submitted_on` stays and is always its date). A file of version 10 or older restores
+with the rule of the migration: the start is the earliest of the task's timed blocks, machine spans
+and running time (00:00 of the day of a block entered as hours), else the day of the restore, and a
+`submitted_on` without a time is 23:59. Version 10 brought shared time: a block carries `also_task_ids`, the
 other tasks it is shared with besides its `task_id`, and my running time is a list,
 `freelance_timers`, one row per task I am on (a file of version 9 or older, with its one
 `freelance_timer`, still restores). Version 9 brought what a task pays: every project rule carries
@@ -370,7 +376,8 @@ python bin/kronos.py restore snap.json --yes
 python bin/kronos.py --target prod --json today
 
 python bin/kronos.py project new Reviews --source Northwind --machine --min-hours 4 --target-hours 6
-python bin/kronos.py task new "task A" --project Reviews
+python bin/kronos.py task new "task A" --project Reviews   # begins now; --from T says when
+python bin/kronos.py task start "task A" --at 2026-12-02T19:07  # move the start of its range
 python bin/kronos.py task here "task A"                     # I am on it; the task I was on stops
 python bin/kronos.py task machine start "task A" --label 1A # its machine starts working
 python bin/kronos.py task machine seen "task A"             # still running when I looked
@@ -378,7 +385,7 @@ python bin/kronos.py task leave --at 21:40                  # every stop takes a
 python bin/kronos.py task machine end "task A" --source file --at 2026-12-03T01:12
 python bin/kronos.py task                                   # the open tasks, with their hours
 python bin/kronos.py task log "task A"                      # its log as a Markdown table
-python bin/kronos.py task submit "task A"
+python bin/kronos.py task submit "task A" --at 17:30      # now, --at a moment or --on a day
 python bin/kronos.py task verdict "task A" accepted
 
 python bin/kronos.py guide                                  # how Kronos works, for an agent

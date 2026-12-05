@@ -107,8 +107,8 @@ def desk(run):
         "--from",
         "2024-01-01",
     )
-    run("task", "new", "cli task A", "--project", "CLI Reviews")
-    run("task", "new", "cli task B", "--project", "CLI Reviews")
+    run("task", "new", "cli task A", "--project", "CLI Reviews", "--from", "2024-01-01T00:00")
+    run("task", "new", "cli task B", "--project", "CLI Reviews", "--from", "2024-01-01T00:00")
 
 
 def _task(run, name: str) -> dict:
@@ -325,7 +325,7 @@ class TestAWeekRebuiltOverBlocksThatExist:
             json={"name": OTHER, "hourly_rate": 30, "currency": "EUR"},
         ).json()["id"]
         run("project", "new", "Other Reviews", "--source", OTHER, "--from", "2024-01-01")
-        run("task", "new", "other task", "--project", "Other Reviews")
+        run("task", "new", "other task", "--project", "Other Reviews", "--from", "2024-01-01T00:00")
         assert other
         block = _timed(base_url, MON, "10:00", "11:00")
         r = run("task", "adopt", f"b{block}", "other task", check=False)
@@ -414,7 +414,7 @@ class TestRepeatingAWriteDoesNotDouble:
     def test_a_cut_refused_by_my_running_time_writes_nothing(self, run, desk, base_url):
         """My running time is refused by the server, which writes the whole span in one
         transaction: the first day's block does not stay."""
-        today = datetime.date.today()
+        today = datetime.date.today() - datetime.timedelta(days=1)  # the span stays in the past
         yesterday = (today - datetime.timedelta(days=1)).isoformat()
         run("task", "here", "cli task B", "--at", f"{today.isoformat()}T00:01")
         cut = run(
@@ -780,14 +780,36 @@ class TestWhatTheGuideSaysIsTrue:
         assert future.returncode == 1 and "has not happened yet" in future.stderr
         run("task", "leave", "--at", f"{YESTERDAY}T10:30")
 
-    def test_a_block_of_mine_dated_ahead_is_stored_as_typed(self, run, desk):
-        """The guide says so: only machine spans and my running time are held to the clock."""
+    def test_a_block_of_mine_dated_ahead_is_held_to_its_task_and_stored_without_one(
+        self, run, desk, base_url
+    ):
+        """The guide says so: time on a task lies in the task's range, a block with no task is
+        stored as typed."""
         tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
         r = run(
             "task", "span", "add", "cli task B", "--from", f"{tomorrow}T10:00",
-            "--to", f"{tomorrow}T11:00",
+            "--to", f"{tomorrow}T11:00", check=False,
         )  # fmt: skip
-        assert f"cli task B · {tomorrow} 10:00-11:00 · 1:00" in r.stdout
+        assert r.returncode == 1
+        assert (
+            f"kronos: nothing was written: 'cli task B' is still open: {tomorrow} 11:00 "
+            "has not happened yet"
+        ) in r.stderr
+        source = next(
+            s["id"]
+            for s in httpx.get(f"{base_url}/api/freelance/sources").json()
+            if s["name"] == SOURCE
+        )
+        made = httpx.post(
+            f"{base_url}/api/freelance/blocks",
+            json={
+                "date": tomorrow,
+                "source_id": source,
+                "start_time": "10:00",
+                "end_time": "11:00",
+            },
+        )
+        assert made.status_code == 201, made.text
 
     def test_a_span_with_no_minute_to_keep_is_a_usage_error(self, run, desk):
         r = run(
@@ -851,7 +873,7 @@ class TestWhatTheGuideSaysIsTrue:
         # The synopsis line is a template, not a command.
         commands = [x for x in lines if "<command>" not in x]
         assert len(lines) - len(commands) == 1
-        assert len(commands) == 35  # counted by hand: a guide that lost a block fails here
+        assert len(commands) == 38  # counted by hand: a guide that lost a block fails here
         funcs = set()
         for line in commands:
             argv = shlex.split(line, comments=True)[2:]
@@ -866,6 +888,9 @@ class TestWhatTheGuideSaysIsTrue:
             cli.cmd_task_day,
             cli.cmd_task_week,
             cli.cmd_task_client,
+            cli.cmd_task_new,
+            cli.cmd_task_start,
+            cli.cmd_task_submit,
         } <= funcs
         spans = [
             x

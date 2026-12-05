@@ -635,7 +635,7 @@ def test_the_palette_and_the_shortcuts_sheet_say_the_new_keys(page, base_url):
 def test_no_tooltip_or_help_is_a_paragraph(page, base_url, clean):
     _source(base_url)
     seen = {}
-    for tab in ("dashboard", "plan", "days", "weeks", "year", "freelance", "settings"):
+    for tab in ("dashboard", "plan", "days", "weeks", "year", "tasks", "freelance", "settings"):
         page.goto(f"{base_url}/#{tab}")
         page.wait_for_selector("main .page-head")
         settled(page)

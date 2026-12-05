@@ -125,7 +125,7 @@ class TestHeaderLayout:
         page.wait_for_load_state("networkidle")
 
         tabs = page.locator("nav[role='tablist'] a[role='tab']")
-        assert tabs.count() == 5  # Dashboard · Plan · Log · Days · Analytics (Settings is the gear)
+        assert tabs.count() == 6  # Dashboard, Plan, Days, Weeks, Year, Tasks (Settings is the gear)
         for i in range(tabs.count()):
             assert tabs.nth(i).is_visible(), f"tab {i} not visible on mobile"
 

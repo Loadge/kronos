@@ -78,11 +78,11 @@ MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 
 
 class TestOffUntilASourceExists:
-    def test_five_tabs_no_card_no_panel(self, page, base_url):
+    def test_six_tabs_no_card_no_panel(self, page, base_url):
         page.goto(f"{base_url}/#dashboard")
         page.wait_for_selector(".hero-num", timeout=5000)
         tabs = page.locator("nav[role='tablist'] a[role='tab']")
-        assert tabs.all_inner_texts() == ["Dashboard", "Plan", "Days", "Weeks", "Year"]
+        assert tabs.all_inner_texts() == ["Dashboard", "Plan", "Days", "Weeks", "Year", "Tasks"]
         assert page.locator("[data-testid='freelance-card']").count() == 0
         page.goto(f"{base_url}/#days")
         page.wait_for_selector(".log-cal-day:not(.log-cal-pad)", timeout=5000)
@@ -111,7 +111,7 @@ class TestOffUntilASourceExists:
         row = page.locator(".src-item").first.inner_text()
         assert "Northwind" in row and "$95.00/h" in row and "default" in row.lower()
         page.wait_for_selector("a.tab-freelance", timeout=3000)
-        assert page.locator("nav[role='tablist'] a[role='tab']").count() == 6
+        assert page.locator("nav[role='tablist'] a[role='tab']").count() == 7
 
 
 # ── the Log panel ─────────────────────────────────────────────────────────────

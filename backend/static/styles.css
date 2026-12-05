@@ -5216,6 +5216,8 @@ html.yd-lock, html.yd-lock body { overflow: hidden; }
   }
   .tab-label { white-space: nowrap; }
   .tabs a .tab-key { color: inherit; } /* the shortcut letters are for a keyboard */
+  /* seven columns of a 320px screen are 45px: "Dashboard" is 49px at the size above */
+  @media (max-width: 359px) { .tabs a { font-size: 0.54rem; padding-left: 0; padding-right: 0; } }
   .tab-ic {
     display: block;
     flex: none;
@@ -6106,8 +6108,7 @@ body.dragging-acct .slot.over {
 .bn-c4 { --bn-c: var(--k-deficit); }
 .bn-cnone { --bn-c: var(--k-muted); }
 
-.bn-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin-bottom: 0.9rem; }
-.bn-title { margin: 0; font-size: 1.1rem; font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-text); }
+.bn-status { margin: 0 0 0.9rem; }
 .bn-step { display: inline-flex; align-items: stretch; height: 2rem; border: 1px solid var(--k-border-strong); border-radius: 999px; overflow: hidden; flex-shrink: 0; }
 .bn-step button { width: 2rem; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--k-muted); font-size: 1.05rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), background var(--k-transition-fast), transform 0.12s ease-out; }
 .bn-step button:hover:not(:disabled), .bn-step button:focus-visible { color: var(--k-brass); background: color-mix(in srgb, var(--k-brass) 10%, transparent); }
@@ -6118,6 +6119,7 @@ body.dragging-acct .slot.over {
 .bn-chip.is-on { color: var(--k-brass); border-color: color-mix(in srgb, var(--k-brass) 55%, transparent); }
 .bn-chip.is-wait { color: var(--k-deficit); border-color: color-mix(in srgb, var(--k-deficit) 55%, transparent); }
 .bn-new { margin: 0; }
+.page-head-controls .bn-new { width: auto; }
 .bn-empty { margin: 0.25rem 0 0; color: var(--k-muted); }
 
 /* the one look of a bench button: an outline that lifts, presses and, when it is on, fills with brass */
@@ -6145,6 +6147,10 @@ body.dragging-acct .slot.over {
 .bn-state { flex: none; font-size: 0.72rem; color: var(--k-muted); border: 1px solid var(--k-border-strong); border-radius: 999px; padding: 0 0.5rem; white-space: nowrap; }
 .bn-hrs { font-size: 1.15rem; font-weight: 700; white-space: nowrap; }
 .bn-of { color: var(--k-muted); font-size: 0.85rem; white-space: nowrap; }
+.bn-when { margin: 0.1rem 0 0 1.2rem; }
+.bn .bn-from { display: inline-flex; align-items: center; width: auto; min-height: 1.6rem; margin: 0; padding: 0 0.3rem; margin-left: -0.3rem; border: 0; border-radius: 4px; background: transparent; color: var(--k-muted); font-size: 0.78rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), background var(--k-transition-fast), transform 0.12s ease-out; }
+.bn .bn-from:hover, .bn .bn-from:focus-visible, .bn .bn-from[aria-expanded="true"] { background: color-mix(in srgb, var(--k-brass) 10%, transparent); color: var(--k-brass); box-shadow: none; }
+.bn .bn-from:active { transform: scale(0.96); }
 
 .bn-gauge { position: relative; height: 8px; margin: 0.6rem 0 0.55rem; background: var(--k-bg); border: 1px solid var(--k-border); border-radius: 4px; }
 .bn-gfill { height: 100%; border-radius: 3px; background: var(--bn-c); transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -6153,15 +6159,25 @@ body.dragging-acct .slot.over {
 .bn-flag { position: absolute; top: -6px; bottom: -3px; right: -1px; width: 1px; background: var(--k-muted); }
 .bn-flag::after { content: ""; position: absolute; top: 0; right: 1px; border: 4px solid transparent; border-right-color: var(--k-muted); border-top-color: var(--k-muted); }
 
-.bn-lane { position: relative; height: 30px; background: var(--k-bg); border: 1px solid var(--k-border); border-radius: 4px; --bn-in: 5px; }
+.bn-lane { position: relative; height: 30px; margin: 1.3rem 0 1.1rem; background: var(--k-bg); border: 1px solid var(--k-border); border-radius: 4px; --bn-in: 5px; touch-action: manipulation; }
+.bn-lane[tabindex]:focus-visible { outline: 2px solid var(--k-brass); outline-offset: 2px; }
+/* the shared axis: the days alternate as bands, a dashed line names each midnight, a hatched strip is a stretch with nothing in it */
+.bn-band { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--k-text) 9%, transparent); pointer-events: none; }
+.bn-fold { position: absolute; top: 0; bottom: 0; z-index: 1; background: repeating-linear-gradient(135deg, var(--k-surface) 0 4px, color-mix(in srgb, var(--k-text) 12%, var(--k-surface)) 4px 8px); border-left: 1px solid var(--k-border); border-right: 1px solid var(--k-border); pointer-events: none; }
+.bn-fold b { position: absolute; top: 100%; left: 50%; margin-top: 3px; transform: translateX(-50%); font-size: 0.68rem; font-weight: 400; color: var(--k-muted); white-space: nowrap; }
+.bn-mid { position: absolute; top: -1.15rem; bottom: 0; width: 0; z-index: 1; border-left: 1px dashed var(--k-brass); pointer-events: none; }
+.bn-mid b { position: absolute; top: 0; left: 4px; font-size: 0.68rem; font-weight: 400; color: var(--k-brass); white-space: nowrap; }
+.bn-mid.is-end b { left: auto; right: 4px; }
+/* before its task began a lane is plain and darker, closed by a line in the task's colour */
+.bn-pre { position: absolute; top: 0; bottom: 0; left: 0; z-index: 1; background: color-mix(in srgb, var(--k-border) 55%, var(--k-bg)); border-right: 2px solid var(--bn-c); border-radius: 3px 0 0 3px; pointer-events: none; }
 .bn-sp { position: absolute; display: block; min-width: 2px; transition: left 0.35s ease, width 0.35s ease, outline-color 0.2s ease, outline-offset 0.2s ease; transform-origin: left center; animation: bn-grow 0.4s ease-out both; outline: 1px solid transparent; outline-offset: 0; }
 .bn-sp[data-kind="me"] { top: var(--bn-in); bottom: var(--bn-in); border-radius: 2px; background: var(--bn-c, var(--k-muted)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-bg) 40%, transparent); z-index: 2; }
 .bn-sp[data-kind="machine"] { top: 0; bottom: 0; background: color-mix(in srgb, var(--bn-c) 38%, transparent); z-index: 1; }
 @keyframes bn-grow { from { transform: scaleX(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
 .bn-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--k-text); transition: left 0.35s ease; z-index: 3; pointer-events: none; }
 /* role="group" brings Pico's button-group look (inline flex, full width, a bottom margin, a focus ring): undone */
-.bn .bn-lane[role="group"] { display: block; width: auto; margin: 0; box-shadow: none; transition: none; vertical-align: baseline; }
-.bn .bn-lane[role="group"] > * { margin: 0; }
+.bn .bn-lane[role="group"] { display: block; width: auto; margin: 1.3rem 0 1.1rem; box-shadow: none; transition: none; vertical-align: baseline; }
+.bn .bn-lane[role="group"] > *:not(.bn-fold):not(.bn-mid) { margin: 0; }
 .bn .bn-lane .bn-sp-b { margin: 0; }
 /* a span of a task lane is a button over its whole box; the selected one is outlined and shows its handles */
 /* the button is centred on the span and never smaller than a finger's 24px, so a span of a few minutes can still be hit */
@@ -6191,7 +6207,12 @@ body.dragging-acct .slot.over {
 .bn-left { margin-left: auto; font-size: 0.8rem; white-space: nowrap; }
 .bn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.5rem; margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px dashed var(--k-border); font-size: 0.85rem; animation: bn-in 0.25s ease-out both; }
 .bn .bn-time { width: 6.4rem; flex: none; height: 1.8rem; font-size: 0.85rem; }
-.bn-who { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); }
+.bn .bn-time--dt { width: 11.5rem; }
+.bn-times { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; min-width: 0; }
+/* role="group" brings Pico's button-group look here too: undone */
+.bn .bn-kind[role="group"] { display: inline-flex; width: auto; margin: 0; gap: 0.3rem; box-shadow: none; vertical-align: baseline; }
+.bn .bn-kind[role="group"] > * { margin: 0; width: auto; }
+.bn-kind .bn-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .bn-to, .bn-etext { color: var(--k-muted); }
 .bn-edit .bn-time { color: var(--k-text); }
 
@@ -6211,10 +6232,13 @@ body.dragging-acct .slot.over {
 
 .bn-youwrap { margin-top: 1.1rem; }
 .bn-youname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); font-size: 0.82rem; margin-bottom: 0.25rem; }
-.bn-ticks { position: relative; height: 1rem; margin-top: 3px; font-size: 0.68rem; color: var(--k-muted); }
-.bn-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
-.bn-ticks span:first-child { transform: none; }
-.bn-ticks span:last-child { transform: translateX(-100%); }
+.bn-ticks { position: relative; height: 1rem; margin-top: -0.2rem; font-size: 0.68rem; color: var(--k-muted); }
+.bn-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.bn-ticks span:first-of-type { transform: none; }
+.bn-ctblock { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 1.25rem; margin-top: 0.8rem; }
+.bn-ctrows { flex: 1 1 20rem; min-width: 0; }
+.bn-ctrows .bn-ct { margin-top: 0; }
+.bn-ctrows .bn-ct + .bn-ct { margin-top: 0.5rem; }
 .bn-ct { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 1rem; margin-top: 0.8rem; font-size: 0.85rem; }
 .bn-ctname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-muted); }
 .bn-ctl { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--k-muted); font-size: 0.85rem; }
@@ -6225,11 +6249,10 @@ body.dragging-acct .slot.over {
 .bn-subtext { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
-  .bn-head .bn-spacer { display: none; }
-  .bn-title { order: 0; flex: 1 1 auto; }
-  .bn-new { order: 1; }
-  .bn-step { order: 2; }
-  .bn-chip { order: 3; white-space: normal; }
+  .bn-chip { white-space: normal; }
+  .bn .bn-from { min-height: 2.5rem; }
+  .bn .bn-time--dt { flex: 1 1 10rem; width: auto; min-width: 0; }
+  .bn-times:has(.bn-time--dt) { flex: 1 1 100%; }
   .bn-actions .bn-btn { flex: 1 1 0; min-width: 0; height: 2.75rem; padding: 0 0.4rem; }
   .bn-left { flex: 1 0 100%; margin-left: 0; text-align: right; }
   .bn-row .bn-btn, .bn-still .bn-btn, .bn-subrow .bn-btn { height: 2.5rem; }

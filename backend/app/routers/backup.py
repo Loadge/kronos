@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 10):
+The backup format is intentionally simple (version 11):
 {
-  "version": 10,
+  "version": 11,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -24,11 +24,20 @@ The backup format is intentionally simple (version 10):
   "freelance_tax_years": [ { "year": 2026, "salary_annual": 55000.0, ... } ],
   "freelance_payouts": [ { "source_id": 1, "week_start": "2026-03-02", "amount": 900.0, ... } ],
   "freelance_projects": [ { "id": 1, "source_id": 1, "name": "Reviews", "rules": [ ... ] } ],
-  "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "task A", "submitted_on": null, ... } ],
+  "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "task A",
+                         "started_at": "2026-03-02T09:00:00", "submitted_at": null, ... } ],
   "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00", ... } ],
   "freelance_timers": [ { "task_id": 1, "started_at": "2026-03-02T21:00:00" } ],
   "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
 }
+
+Version 11 gives a task its range: ``started_at`` (when it began) and ``submitted_at`` (the moment
+it was submitted; ``submitted_on`` stays and is always its date). A file of version 10 or older
+restores with the rule the migration used: ``started_at`` is the earliest of the task's timed
+blocks, machine spans and running time and the 00:00 of its blocks entered as hours, else 00:00
+of the day of the restore; a ``submitted_on`` without a time is 23:59. A ``submitted_at`` that is
+not on its ``submitted_on`` is a 422. Time already in a file is not checked against the range:
+a restore gives back what was saved.
 
 Version 10 is shared time: a block carries ``also_task_ids``, the other tasks it is shared with
 besides its ``task_id`` (the first one), and my running time is a list, ``freelance_timers``, one
@@ -89,7 +98,7 @@ rather than silently dropping what it does not know.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from datetime import date as date_
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -126,6 +135,7 @@ from app.schemas import (
     RestoreIn,
 )
 from app.services import chains, countries, numbers
+from app.services.clock import local_today
 from app.services.computations import DailyTargetSchedule
 from app.services.settings import (
     PROFILE_EMPLOYER,
@@ -155,6 +165,29 @@ router = APIRouter(prefix="/api", tags=["backup"])
 
 def _refuse(message: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
+
+
+def _earliest_by_task(payload, timers) -> dict[int, datetime]:
+    """For a file that says no start for a task (version 10 or older): the earliest moment written
+    on it, by the rule of migration 0019. A timed block counts from its start, a block entered as
+    hours from 00:00 of its day; machine spans and my running time from their start."""
+    found: dict[int, datetime] = {}
+
+    def note(task_id: int, moment: datetime) -> None:
+        if task_id not in found or moment < found[task_id]:
+            found[task_id] = moment
+
+    for b in payload.freelance_blocks:
+        moment = datetime.combine(b.date, time(0, 0))
+        if b.start_time and b.end_time:
+            moment = moment.replace(hour=int(b.start_time[:2]), minute=int(b.start_time[3:5]))
+        for task_id in ([] if b.task_id is None else [b.task_id]) + list(b.also_task_ids):
+            note(task_id, moment)
+    for m in payload.freelance_machine_spans:
+        note(m.task_id, m.started_at)
+    for t in timers:
+        note(t.task_id, t.started_at)
+    return found
 
 
 def _positions(rows: list[tuple[int, bool, int | None]]) -> dict[int, int]:
@@ -324,7 +357,9 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             "id": t.id,
             "project_id": t.project_id,
             "name": t.name,
+            "started_at": t.started_at.isoformat(),
             "submitted_on": None if t.submitted_on is None else t.submitted_on.isoformat(),
+            "submitted_at": None if t.submitted_at is None else t.submitted_at.isoformat(),
             "verdict": t.verdict,
             "verdict_on": None if t.verdict_on is None else t.verdict_on.isoformat(),
             "position": t.position,
@@ -696,13 +731,29 @@ def restore_backup(
             )
         )
     session.flush()
+    earliest = _earliest_by_task(payload, timers)
+    restore_day = datetime.combine(local_today(), time(0, 0))
     for t in payload.freelance_tasks:
+        submitted_at, submitted_on = t.submitted_at, t.submitted_on
+        if submitted_at is not None and submitted_on not in (None, submitted_at.date()):
+            raise _refuse(f"task {t.name!r} was submitted at a moment that is not on its day")
+        if submitted_at is None and submitted_on is not None:
+            submitted_at = datetime.combine(submitted_on, time(23, 59))
+        if submitted_at is not None:
+            submitted_on = submitted_at.date()
+        # As the migration: with no time written on it, a task starts today, or at 00:00 of the
+        # day it was submitted when that is earlier, so that its range never ends before it begins.
+        fallback = restore_day
+        if submitted_on is not None:
+            fallback = min(restore_day, datetime.combine(submitted_on, time(0, 0)))
         session.add(
             FreelanceTask(
                 id=t.id,
                 project_id=t.project_id,
                 name=t.name,
-                submitted_on=t.submitted_on,
+                started_at=t.started_at or earliest.get(t.id, fallback),
+                submitted_on=submitted_on,
+                submitted_at=submitted_at,
                 verdict=t.verdict,
                 verdict_on=t.verdict_on,
                 position=t.position,

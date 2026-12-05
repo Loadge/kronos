@@ -26,7 +26,7 @@ bot in another zone and the browser agree on when something started.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
@@ -85,19 +85,14 @@ from app.schemas import (
     TimerTaskOut,
     VerdictIn,
 )
-from app.services import currencies, freelance
+from app.services import currencies, freelance, task_range
 from app.services import tasks as task_figures
-from app.services.clock import local_now
 
 router = APIRouter(prefix="/api/freelance", tags=["tasks"])
 
 # A moment may run a little ahead of the server's clock (a phone a minute fast), not more.
-FUTURE_SLACK = timedelta(minutes=2)
-
-
-def _now() -> datetime:
-    """Now as Kronos stores it: local wall clock, to the minute, no zone."""
-    return local_now().replace(tzinfo=None, second=0, microsecond=0)
+FUTURE_SLACK = task_range.SLACK
+_now = task_range.now_minute
 
 
 def _conflict(message: str) -> HTTPException:
@@ -391,6 +386,8 @@ def task_out(
         source_name=project.source.name,
         name=task.name,
         state=task.state,
+        started_at=task.started_at,
+        submitted_at=task.submitted_at,
         submitted_on=task.submitted_on,
         verdict=task.verdict,
         verdict_on=task.verdict_on,
@@ -502,7 +499,14 @@ def create_task(body: FreelanceTaskIn, session: Session = Depends(get_session)) 
     last = session.scalar(
         select(func.max(FreelanceTask.position)).where(FreelanceTask.project_id == project.id)
     )
-    task = FreelanceTask(project_id=project.id, name=name, position=0 if last is None else last + 1)
+    now = _now()
+    started = _moment(body.started_at, now)
+    task = FreelanceTask(
+        project_id=project.id,
+        name=name,
+        position=0 if last is None else last + 1,
+        started_at=started,
+    )
     session.add(task)
     session.commit()
     session.refresh(task)
@@ -518,12 +522,20 @@ def get_task(task_id: int, session: Session = Depends(get_session)) -> Freelance
 def rename_task(
     task_id: int, body: FreelanceTaskUpdate, session: Session = Depends(get_session)
 ) -> FreelanceTaskOut:
+    """Rename the task and/or move the start of its range. Earlier is always fine; later than the
+    earliest thing written on the task is a 422."""
     task = _task_or_404(session, task_id)
-    name = body.name.strip()
-    if not name:
-        raise _refuse("a task needs a name")
-    _refuse_duplicate_task(session, task.project_id, name, own_id=task.id)
-    task.name = name
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise _refuse("a task needs a name")
+        _refuse_duplicate_task(session, task.project_id, name, own_id=task.id)
+    if body.started_at is not None and body.started_at != task.started_at:
+        timer = next((t for t in _timers(session) if t.task_id == task.id), None)
+        task_range.refuse_start(task, body.started_at, timer, _now())
+        task.started_at = body.started_at
+    if body.name is not None:
+        task.name = name
     session.commit()
     session.refresh(task)
     return task_out(session, task)
@@ -561,6 +573,8 @@ def _stretch_blocks(
         )
     task = timers[0].task
     source = task.project.source
+    for t in timers:  # the stretch is time on every task I was on: it must fit each range
+        task_range.refuse_outside(t.task, began, at)
     blocks = []
     for day, start, end, minutes in task_figures.split_at_midnight(began, at):
         other = overlapping_block(session, day, start, end)
@@ -643,6 +657,7 @@ def here(task_id: int, body: HereIn, session: Session = Depends(get_session)) ->
     if task.state != "open":
         raise _conflict(f"{task.name!r} is {task.state.replace('_', ' ')}; reopen it first")
     at = _moment(body.at, now)
+    task_range.refuse_outside(task, at, at, now)
     if body.also and timers and timers[0].task.project.source_id != task.project.source_id:
         raise _conflict(
             f"{task.name!r} belongs to another income source than the tasks I am on "
@@ -812,6 +827,7 @@ def my_time(
     covers becomes new blocks of this task. Repeating the call changes nothing. Answers the blocks
     that now cover the span, oldest first."""
     task = _task_or_404(session, task_id)
+    task_range.refuse_outside(task, body.start, body.end)
     written: list[tuple[FreelanceBlock, str, list[FreelanceBlock]]] = []
     try:
         for day, start, end, _ in task_figures.split_at_midnight(body.start, body.end):
@@ -868,7 +884,9 @@ def machine_start(
             f"a machine {'labelled ' + repr(label) + ' ' if label else ''}"
             f"is already running on {task.name!r}"
         )
-    span = MachineSpan(task_id=task.id, started_at=_moment(body.at, now), label=label)
+    began = _moment(body.at, now)
+    task_range.refuse_outside(task, began, None, now)
+    span = MachineSpan(task_id=task.id, started_at=began, label=label)
     session.add(span)
     session.commit()
     session.refresh(span)
@@ -917,6 +935,7 @@ def machine_end(
         ended = _moment(body.at, now)
     if ended < span.started_at:
         raise _refuse("it cannot end before it started")
+    task_range.refuse_outside(task, span.started_at, ended, now)
     span.ended_at = ended
     span.end_source = body.source
     span.noticed_at = _moment(body.noticed_at, now)
@@ -943,6 +962,7 @@ def create_span(
     for moment in (body.started_at, body.ended_at, body.last_seen_at, body.noticed_at):
         _moment(moment, now)
     label = (body.label or "").strip() or None
+    task_range.refuse_outside(task, body.started_at, body.ended_at, now)
     if any(m.started_at == body.started_at and m.label == label for m in task.machine_spans):
         which = f" labelled {label!r}" if label else ""
         raise _conflict(
@@ -1040,6 +1060,9 @@ def update_span(
     now = _now()
     for moment in (body.started_at, body.ended_at, body.last_seen_at, body.noticed_at):
         _moment(moment, now)
+    # Only a span that moves is checked, so a label can still be fixed on an older one.
+    if (body.started_at, body.ended_at) != (span.started_at, span.ended_at):
+        task_range.refuse_outside(span.task, body.started_at, body.ended_at, now)
     span.started_at = body.started_at
     span.ended_at = body.ended_at
     span.end_source = body.end_source
@@ -1074,15 +1097,36 @@ def _leave_if_here(session: Session, task: FreelanceTask, now: datetime) -> None
 def submit_task(
     task_id: int, body: SubmitIn, session: Session = Depends(get_session)
 ) -> FreelanceTaskOut:
-    """Mark the task as submitted, today or on ``on``. My running time on it stops first. A task
-    under its minimum is submitted all the same: the answer says so in ``under_minimum``."""
+    """Mark the task as submitted at ``at``, or on ``on`` (today: now; another day: that day at
+    23:59), or now. It cannot be submitted before its last span ends, nor in the future. My running
+    time on it stops at that moment. A task under its minimum is submitted all the same: the answer
+    says so in ``under_minimum``."""
     task = _task_or_404(session, task_id)
     if task.state != "open":
         raise _conflict(f"{task.name!r} is already {task.state.replace('_', ' ')}")
     _refuse_running_machine(task)
     now = _now()
-    _leave_if_here(session, task, now)
-    task.submitted_on = body.on or now.date()
+    if body.at is not None:
+        at = body.at
+    elif body.on is not None and body.on != now.date():
+        at = datetime.combine(body.on, time(23, 59))
+    else:
+        at = now
+    at = _moment(at, now)
+    last = task_range.last_span_end(task)
+    if last is not None and at < last:
+        raise _refuse(
+            f"{task.name!r} has time until {task_range.text(last)}: "
+            "it cannot be submitted before that"
+        )
+    if at < task.started_at:
+        raise _refuse(
+            f"{task.name!r} starts at {task_range.text(task.started_at)}: "
+            "it cannot be submitted before that"
+        )
+    _leave(session, {task.id}, at)
+    task.submitted_at = at
+    task.submitted_on = at.date()
     session.commit()
     session.refresh(task)
     return task_out(session, task, now)
@@ -1117,6 +1161,7 @@ def reopen_task(task_id: int, session: Session = Depends(get_session)) -> Freela
         task.verdict_on = None
     elif task.submitted_on:
         task.submitted_on = None
+        task.submitted_at = None
     else:
         raise _conflict(f"{task.name!r} is open already")
     session.commit()
@@ -1288,11 +1333,20 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
             )
         )
     )
-    blocks = session.scalars(
-        select(FreelanceBlock)
-        .where(FreelanceBlock.date == day)
-        .order_by(FreelanceBlock.start_time, FreelanceBlock.id)
+    first = min((t.started_at for t in tasks), default=None)
+    # My lane for the whole range: every block from the day the earliest task began to today,
+    # whatever its task (none included), so the page can lay out days of it.
+    stmt = select(FreelanceBlock).order_by(
+        FreelanceBlock.date, FreelanceBlock.start_time, FreelanceBlock.id
     )
+    if first is None:  # no task to start a range: the day asked for, as before
+        blocks = list(session.scalars(stmt.where(FreelanceBlock.date == day)))
+    else:
+        blocks = list(
+            session.scalars(
+                stmt.where(FreelanceBlock.date >= first.date(), FreelanceBlock.date <= now.date())
+            )
+        )
     sources: dict[int, IncomeSource] = {}
     for p in projects:
         if not p.archived:
@@ -1300,6 +1354,7 @@ def bench(day: date | None = None, session: Session = Depends(get_session)) -> B
     return BenchOut(
         now=now,
         day=day,
+        from_=first,
         timer=None if not timers else _timer_out(timers, now),
         tasks=[task_out(session, t, now) for t in tasks],
         blocks=[

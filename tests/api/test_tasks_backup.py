@@ -56,7 +56,9 @@ def full(client, monkeypatch):
     )
     ids = {}
     for name in ("task A", "task B", "task C", "task D"):
-        ids[name] = post("/tasks", {"project_id": pid, "name": name}, 201)["id"]
+        ids[name] = post(
+            "/tasks", {"project_id": pid, "name": name, "started_at": "2026-12-01T00:00"}, 201
+        )["id"]
     a, b, c, d = ids.values()
     post(f"/tasks/{a}/here", {"at": "2026-12-02T23:10"})
     post("/timer/stop", {"at": "2026-12-03T00:40"})  # two blocks, cut at midnight
@@ -76,7 +78,7 @@ def full(client, monkeypatch):
 class TestTheRoundTrip:
     def test_backup_restore_backup_is_identical(self, client, full):
         first = client.get("/api/backup").json()
-        assert first["version"] == 10
+        assert first["version"] == 11
         assert len(first["freelance_projects"]) == 1 and len(first["freelance_tasks"]) == 4
         assert len(first["freelance_projects"][0]["rules"]) == 2
         assert len(first["freelance_machine_spans"]) == 3
@@ -139,7 +141,9 @@ class TestTheRoundTrip:
             "id",
             "project_id",
             "name",
+            "started_at",
             "submitted_on",
+            "submitted_at",
             "verdict",
             "verdict_on",
             "position",

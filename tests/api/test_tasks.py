@@ -42,8 +42,14 @@ def desk(client, monkeypatch):
     )
     assert project.status_code == 201, project.text
     pid = project.json()["id"]
-    a = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task A"})
-    b = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task B"})
+    a = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task A", "started_at": "2026-01-01T00:00"},
+    )
+    b = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task B", "started_at": "2026-01-01T00:00"},
+    )
     assert a.status_code == 201 and b.status_code == 201
     return {"source": source, "project": pid, "a": a.json()["id"], "b": b.json()["id"]}
 
@@ -301,8 +307,9 @@ class TestWhatHappensToATask:
         r = client.post(f"/api/freelance/tasks/{a}/submit", json={})
         assert r.status_code == 409 and "end it first" in r.text
 
-    def test_verdicts_and_one_step_back(self, client, desk):
+    def test_verdicts_and_one_step_back(self, client, desk, monkeypatch):
         a, b = desk["a"], desk["b"]
+        at(monkeypatch, "2026-12-08T12:00")
         r = client.post(f"/api/freelance/tasks/{a}/verdict", json={"verdict": "accepted"})
         assert r.status_code == 409 and "not been submitted" in r.text
         post(client, f"/tasks/{a}/submit", {"on": "2026-12-04"})
@@ -326,6 +333,7 @@ class TestWhatHappensToATask:
             f"/projects/{desk['project']}/rules",
             {"valid_from": "2026-12-10", "counts_machine": False, "min_hours": 1},
         )
+        at(monkeypatch, "2026-12-12T12:00")
         post(client, f"/tasks/{a}/submit", {"on": "2026-12-05"})
         post(client, f"/tasks/{b}/submit", {"on": "2026-12-11"})
         assert figures(task(client, a)) == (30, 60, 90)  # the old rule: mine plus the machine

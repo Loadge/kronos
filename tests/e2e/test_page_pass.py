@@ -21,7 +21,7 @@ from .conftest import DEMO_NOW, HASH_OF, settled
 
 pytestmark = pytest.mark.e2e
 
-TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"]
+TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "settings"]
 DESKTOP = (1280, 900)
 PHONE = (375, 800)
 BRASS = "rgb(224, 179, 65)"

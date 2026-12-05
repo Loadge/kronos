@@ -21,7 +21,7 @@ from .conftest import DEMO_NOW, HASH_OF, settled
 
 pytestmark = pytest.mark.e2e
 
-TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"]
+TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "settings"]
 VIEWPORTS = [(1280, 900), (375, 800)]
 BLOCKING = {"serious", "critical"}
 KNOWN_FILE = Path(__file__).with_name("a11y_known.json")

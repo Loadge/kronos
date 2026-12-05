@@ -87,7 +87,7 @@ def run(base_url, tmp_path):
 def desk(run):
     run("project", "new", "CLI Reviews", "--source", SOURCE, "--from", "2024-01-01")
     for name in ("cli task A", "cli task B", "cli task C"):
-        run("task", "new", name, "--project", "CLI Reviews")
+        run("task", "new", name, "--project", "CLI Reviews", "--from", "2024-01-01T00:00")
 
 
 def _spans(base_url: str, first: str = MON, last: str = TUE) -> list[dict]:

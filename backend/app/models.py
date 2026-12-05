@@ -485,6 +485,13 @@ class FreelanceProjectRule(Base):
     project: Mapped[FreelanceProject] = relationship(back_populates="rules")
 
 
+def _now_minute() -> datetime:
+    """Now as a task's range stores it: local wall clock, to the minute, no zone."""
+    from app.services.clock import local_now
+
+    return local_now().replace(tzinfo=None, second=0, microsecond=0)
+
+
 class FreelanceTask(Base):
     """A task of a project: the thing the hours are for.
 
@@ -513,7 +520,12 @@ class FreelanceTask(Base):
         index=True,
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # The range of the task: it began at ``started_at`` and ends when it was submitted
+    # (``submitted_at``), or now while it is open. ``submitted_on`` is always the date of
+    # ``submitted_at``. Both are the local wall clock to the minute.
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now_minute)
     submitted_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     verdict: Mapped[str | None] = mapped_column(String(10), nullable=True)
     verdict_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

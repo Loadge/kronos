@@ -33,11 +33,13 @@ Usage
 
     task [--all]                            the tasks, with their hours
     task show NAME | task log NAME          one task and its spans; its log as a table
-    task new NAME --project P               a task in a project
+    task new NAME --project P [--from T]    a task in a project, begun at T (default: now)
+    task start NAME --at T                  move the start of the task's range
     task here NAME [--at T]                 I am on it from now; the one I was on stops
     task leave [--at T]                     I left the task I was on
     task machine start|seen|end NAME [--at T] [--label L] [--source typed|file|seen]
-    task submit NAME [--on DATE] | task verdict NAME accepted|rejected|given_up | task reopen NAME
+    task submit NAME [--at T | --on DATE]   it was submitted then (default: now)
+    task verdict NAME accepted|rejected|given_up | task reopen NAME
     project                                 the projects and their rules
     project new NAME --source S [--machine] [--min-hours H] [--target-hours H] [--from DATE]
     project rule NAME --from DATE [--machine | --no-machine] [--min-hours H] [--target-hours H]
@@ -1290,6 +1292,15 @@ def block_tasks(item: dict) -> str:
     return " + ".join(names)
 
 
+def range_text(t: dict) -> str:
+    """The range of a task as its lines say it: ``from 2026-12-02 19:07``, and once it was
+    submitted ``from 2026-12-02 19:07 to 2026-12-04 17:30``."""
+    text = f"from {t['started_at'][:10]} {t['started_at'][11:16]}"
+    if t.get("submitted_at"):
+        text += f" to {t['submitted_at'][:10]} {t['submitted_at'][11:16]}"
+    return text
+
+
 def task_line(t: dict) -> str:
     left = ""
     if t["left_to_min"]:
@@ -1308,6 +1319,7 @@ def task_line(t: dict) -> str:
     return (
         f"{t['name']}  [{t['state'].replace('_', ' ')}]  task {fmt_minutes(t['task_minutes'])}"
         f" (mine {fmt_minutes(t['my_minutes'])}, machine {fmt_minutes(t['machine_minutes'])})"
+        f" · {range_text(t)}"
         f"{left}" + (f" · {', '.join(doing)}" if doing else "") + pay_text(t.get("pay"))
     )
 
@@ -1415,10 +1427,22 @@ def _moment_body(args) -> dict:
 def cmd_task_new(ctx: Ctx, args) -> int:
     project = find_project(ctx, args.project, args.source)
     body = {"project_id": project["id"], "name": args.name}
+    if args.start:
+        body["started_at"] = parse_moment(args.start)
     t = _write(ctx, "POST", "/api/freelance/tasks", body, "task new", adds=True)
     if t is not None:
         ctx.emit({"action": "task new", "task": t})
-        ctx.say(f"new task  {project['name']} / {t['name']}")
+        ctx.say(f"new task  {project['name']} / {t['name']} · {range_text(t)}")
+    return EXIT_OK
+
+
+def cmd_task_start(ctx: Ctx, args) -> int:
+    body = {"started_at": parse_moment(args.at)}
+    t = find_task(ctx, args.name, args.project)
+    out = _write(ctx, "PUT", f"/api/freelance/tasks/{t['id']}", body, "task start")
+    if out is not None:
+        ctx.emit({"action": "task start", "task": out})
+        ctx.say(f"start     {task_line(out)}")
     return EXIT_OK
 
 
@@ -1481,8 +1505,14 @@ def cmd_task_machine(ctx: Ctx, args) -> int:
 
 
 def cmd_task_submit(ctx: Ctx, args) -> int:
+    if args.at and args.on:
+        raise Fail("give --at or --on, not both", EXIT_USAGE)
+    body = {}
+    if args.at:
+        body["at"] = parse_moment(args.at)
+    elif args.on:
+        body["on"] = parse_date(args.on).isoformat()
     t = find_task(ctx, args.name, args.project)
-    body = {"on": parse_date(args.on).isoformat()} if args.on else {}
     out = _write(ctx, "POST", f"/api/freelance/tasks/{t['id']}/submit", body, "task submit")
     if out is not None:
         ctx.emit({"action": "task submit", "task": out})
@@ -2193,7 +2223,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     task = sub.add_parser(
         "task",
-        help="tasks: list, show, here, leave, machine, submit, verdict, span, adopt, day, week",
+        help="tasks: list, show, new, start, here, leave, machine, submit, verdict, span,"
+        " adopt, day, week",
         description="Tasks.",
     )
     _common(task, write=True)
@@ -2216,6 +2247,14 @@ def build_parser() -> argparse.ArgumentParser:
     tn.add_argument("name", metavar="NAME")
     tn.add_argument("--project", required=True)
     tn.add_argument("--source", help="when two sources have a project of that name")
+    tn.add_argument(
+        "--from",
+        dest="start",
+        metavar="T",
+        help="when it began: 20:28 or 2026-12-02T20:28 (default: now)",
+    )
+    tst = tadd("start", cmd_task_start, "move the start of the task's range")
+    tst.add_argument("--at", metavar="T", required=True, help="20:28 or 2026-12-02T20:28")
     th = tadd(
         "here",
         cmd_task_here,
@@ -2240,7 +2279,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="(end) where the end comes from: typed, the last file written, the last time seen",
     )
     ts = tadd("submit", cmd_task_submit, "the task was submitted")
-    ts.add_argument("--on", metavar="DATE", help="default: today")
+    ts.add_argument("--at", metavar="T", help="20:28 or 2026-12-02T20:28 (default: now)")
+    ts.add_argument("--on", metavar="DATE", help="that day at 23:59 (today: now)")
     tv = tadd("verdict", cmd_task_verdict, "accepted, rejected or given up", named=False)
     tv.add_argument("name", metavar="NAME")
     tv.add_argument("verdict", choices=("accepted", "rejected", "given_up"))

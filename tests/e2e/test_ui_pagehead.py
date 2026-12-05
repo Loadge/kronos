@@ -14,7 +14,7 @@ from .conftest import HASH_OF
 
 pytestmark = pytest.mark.e2e
 
-TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"]
+TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "settings"]
 # the tabs that carry the pill (both sides of the app on one page)
 PILL_TABS = ["days", "analytics"]
 # the tabs whose head ends with the year selector

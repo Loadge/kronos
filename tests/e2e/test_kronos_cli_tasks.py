@@ -103,8 +103,8 @@ def desk(run):
         "--from",
         "2024-01-01",
     )
-    run("task", "new", "cli task A", "--project", "CLI Reviews")
-    run("task", "new", "cli task B", "--project", "CLI Reviews")
+    run("task", "new", "cli task A", "--project", "CLI Reviews", "--from", "2024-01-01T00:00")
+    run("task", "new", "cli task B", "--project", "CLI Reviews", "--from", "2024-01-01T00:00")
 
 
 def _task(run, name: str) -> dict:
@@ -138,7 +138,10 @@ class TestADayOfTasks:
         assert (block["minutes"], block["task_name"], block["amount"]) == (60, "cli task A", 50.0)
 
         shown = run("task", "show", "cli task A").stdout
-        assert "task 2:00 (mine 1:00, machine 1:30) · 1:00 to the target" in shown
+        assert (
+            "task 2:00 (mine 1:00, machine 1:30) · from 2024-01-01 00:00 · 1:00 to the target"
+            in shown
+        )
         assert f"| {YESTERDAY} | 10:00 | 11:00 | me | 60 |  |" in shown
         assert f"| {YESTERDAY} | 10:30 | 12:00 | machine | 90 | 1A |" in shown
 
@@ -187,7 +190,7 @@ class TestDryRunAndSafety:
         run("--target", "prod", "task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
         (snapshot,) = prod.glob("kronos_backup_*.json")
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["version"] == 10 and before["freelance_timers"] == []  # taken before
+        assert before["version"] == 11 and before["freelance_timers"] == []  # taken before
         run("--target", "int", "task", "leave", "--at", f"{YESTERDAY}T10:05")
         assert not (run.backups / "int").exists()
 
@@ -242,7 +245,7 @@ class TestMoney:
 
     def test_a_task_shows_what_it_has_earned_as_it_goes(self, run):
         self._project(run, "CLI Pay", "--per-task", "--on-submit", "100", "--on-accept", "400")
-        run("task", "new", "pay A", "--project", "CLI Pay")
+        run("task", "new", "pay A", "--project", "CLI Pay", "--from", "2024-01-01T00:00")
         run(
             "task",
             "span",
@@ -276,7 +279,7 @@ class TestMoney:
             run, "CLI Hourly", "--per-task", "--on-submit", "200", "--hourly-rate", "50",
             "--hourly-from", "6", "--hourly-cap", "8",
         )  # fmt: skip
-        run("task", "new", "hour A", "--project", "CLI Hourly")
+        run("task", "new", "hour A", "--project", "CLI Hourly", "--from", "2024-01-01T00:00")
         run("task", "span", "add", "hour A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T15:00")
         out = run("task", "submit", "hour A", "--on", DAY3).stdout
         # 7 h: 200 on submit + 50 * (7 - 6) = 250
@@ -284,7 +287,7 @@ class TestMoney:
 
     def test_a_task_under_the_minimum_is_unpaid(self, run):
         self._project(run, "CLI Min", "--per-task", "--on-submit", "100", "--min-hours", "4")
-        run("task", "new", "short A", "--project", "CLI Min")
+        run("task", "new", "short A", "--project", "CLI Min", "--from", "2024-01-01T00:00")
         run("task", "span", "add", "short A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T11:00")
         out = run("task", "submit", "short A", "--on", DAY3).stdout
         assert out.splitlines()[0].endswith("· 1:00 to the minimum · unpaid: under the minimum")
@@ -292,7 +295,7 @@ class TestMoney:
 
     def test_a_task_of_a_rule_by_the_hour_says_nothing_of_money(self, run):
         self._project(run, "CLI Hour")
-        run("task", "new", "hr A", "--project", "CLI Hour")
+        run("task", "new", "hr A", "--project", "CLI Hour", "--from", "2024-01-01T00:00")
         run("task", "span", "add", "hr A", "--from", f"{DAY3}T08:00", "--to", f"{DAY3}T09:00")
         out = run("task", "submit", "hr A", "--on", DAY3).stdout
         assert "earned" not in out and "unpaid" not in out
@@ -322,3 +325,109 @@ class TestMoney:
         body = out["request"]["body"]["rule"]
         assert body["pay_per_task"] is True and body["on_accept"] == 400.0
         assert "CLI Dry" not in run("project").stdout
+
+
+class TestTheRangeOfATask:
+    """A task begins at a moment and ends when it was submitted; its time lies in between."""
+
+    @pytest.fixture
+    def ranged(self, run, desk):
+        run("task", "new", "range A", "--project", "CLI Reviews", "--from", f"{YESTERDAY}T09:00")
+        run("task", "here", "range A", "--at", f"{YESTERDAY}T10:00")
+        run("task", "leave", "--at", f"{YESTERDAY}T11:00")
+
+    def test_new_from_says_where_it_began(self, run, desk):
+        out = run(
+            "task", "new", "range A", "--project", "CLI Reviews", "--from", f"{YESTERDAY}T09:00"
+        ).stdout
+        assert f"new task  CLI Reviews / range A · from {YESTERDAY} 09:00" in out
+        shown = run("task", "show", "range A").stdout
+        assert f"[open]  task 0:00 (mine 0:00, machine 0:00) · from {YESTERDAY} 09:00" in shown
+        assert f" to {YESTERDAY}" not in shown.splitlines()[0]  # an open task has no end
+
+    def test_start_moves_earlier_and_is_refused_later_than_the_first_span(self, run, ranged):
+        out = run("task", "start", "range A", "--at", f"{YESTERDAY}T08:15").stdout
+        assert "start     range A  [open]" in out and f"from {YESTERDAY} 08:15" in out
+        late = run("task", "start", "range A", "--at", f"{YESTERDAY}T10:30", check=False)
+        assert late.returncode == 1
+        assert (
+            f"'range A' has time from {YESTERDAY} 10:00: it cannot start after that" in late.stderr
+        )
+        assert f"from {YESTERDAY} 08:15" in run("task", "show", "range A").stdout
+
+    def test_submit_at_ends_the_range_and_nothing_can_be_written_after_it(
+        self, run, ranged, base_url
+    ):
+        early = run("task", "submit", "range A", "--at", f"{YESTERDAY}T10:59", check=False)
+        assert early.returncode == 1
+        assert (
+            f"'range A' has time until {YESTERDAY} 11:00: it cannot be submitted before that"
+            in early.stderr
+        )
+        out = run("task", "submit", "range A", "--at", f"{YESTERDAY}T17:30").stdout
+        assert f"from {YESTERDAY} 09:00 to {YESTERDAY} 17:30" in out
+        t = _task(run, "range A")
+        assert (t["submitted_on"], t["submitted_at"]) == (YESTERDAY, f"{YESTERDAY}T17:30:00")
+        late = run(
+            "task", "span", "add", "range A", "--from", f"{YESTERDAY}T18:00",
+            "--to", f"{YESTERDAY}T18:30", check=False,
+        )  # fmt: skip
+        assert late.returncode == 1
+        assert (
+            f"nothing was written: 'range A' was submitted at {YESTERDAY} 17:30: this is after it"
+            in late.stderr
+        )
+        before = run("task", "span", "add", "cli task A", "--from", f"{YESTERDAY}T08:00",
+                     "--to", f"{YESTERDAY}T08:30")  # fmt: skip
+        assert "cli task A" in before.stdout  # another task, begun in 2024, is not in the way
+
+    def test_the_time_before_the_start_is_refused_and_writes_nothing(self, run, ranged, base_url):
+        r = run(
+            "task", "span", "add", "range A", "--from", f"{YESTERDAY}T08:00",
+            "--to", f"{YESTERDAY}T08:30", check=False,
+        )  # fmt: skip
+        assert r.returncode == 1
+        assert (
+            f"nothing was written: 'range A' starts at {YESTERDAY} 09:00: this is before it"
+            in r.stderr
+        )
+        blocks = httpx.get(f"{base_url}/api/freelance/blocks?from={YESTERDAY}").json()
+        assert [b["start_time"] for b in blocks] == ["10:00"]
+
+    def test_at_and_on_together_exit_2_before_any_request(self, run, ranged):
+        r = run(
+            "task", "submit", "range A", "--at", f"{YESTERDAY}T12:00", "--on", YESTERDAY,
+            check=False,
+        )  # fmt: skip
+        assert r.returncode == 2 and "give --at or --on, not both" in r.stderr
+        assert _task(run, "range A")["state"] == "open"
+
+    def test_submit_on_a_day_is_the_last_minute_of_it(self, run, ranged):
+        run("task", "submit", "range A", "--on", YESTERDAY)
+        t = _task(run, "range A")
+        assert t["submitted_at"] == f"{YESTERDAY}T23:59:00"
+
+    def test_dry_run_prints_the_three_requests_and_changes_nothing(self, run, ranged):
+        new = json.loads(
+            run(
+                "--json", "task", "new", "ghost", "--project", "CLI Reviews",
+                "--from", f"{YESTERDAY}T09:30", "--dry-run",
+            ).stdout
+        )  # fmt: skip
+        assert new["request"]["body"]["started_at"] == f"{YESTERDAY}T09:30"
+        start = json.loads(
+            run(
+                "--json", "task", "start", "range A", "--at", f"{YESTERDAY}T08:00", "--dry-run"
+            ).stdout
+        )
+        assert start["request"]["method"] == "PUT"
+        assert start["request"]["body"] == {"started_at": f"{YESTERDAY}T08:00"}
+        sent = json.loads(
+            run(
+                "--json", "task", "submit", "range A", "--at", f"{YESTERDAY}T12:00", "--dry-run"
+            ).stdout
+        )
+        assert sent["request"]["body"] == {"at": f"{YESTERDAY}T12:00"}
+        t = _task(run, "range A")
+        assert (t["started_at"], t["state"]) == (f"{YESTERDAY}T09:00:00", "open")
+        assert "ghost" not in run("task", "--all").stdout

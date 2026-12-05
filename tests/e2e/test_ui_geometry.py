@@ -16,6 +16,9 @@ import pytest
 from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
 from .test_bench import (  # noqa: F401  (a server whose clock is frozen: the bench has a known day)
     DAY,
+    _three_day_task,
+    _write_machine,
+    _write_mine,
     at,
     bench_url,
     make_tasks,
@@ -30,7 +33,7 @@ from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a pa
 
 pytestmark = pytest.mark.e2e
 
-TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"]
+TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "settings"]
 
 # Controls whose text must sit in the middle of the box and on a single line.
 CENTRED = (
@@ -45,7 +48,7 @@ ONE_LINE = (
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
     ".fl-wait-save, "
     ".fx-chip, .dial-tile-day, .dial-tile-sub, .dial-tile-go, .calc-p .fl-lbl, .q-tip li, "
-    ".bn-btn, .bn-state, .bn-hrs, .bn-left, .bn-step-v, .bn-title"
+    ".bn-btn, .bn-state, .bn-hrs, .bn-left, .bn-step-v, .bn-from, .bn-fold b, .bn-mid b"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
 VIEWPORTS = [(1280, 900), (375, 800)]
@@ -1426,11 +1429,12 @@ def test_the_bench_fits_at_every_width(page, bench_with_both_spans, width, heigh
     # and the row of a selected span, a block of mine and then a machine's
     for kind in ("me", "machine"):
         span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").first
-        span.click()
+        # the middle of the machine's span is the edge of my block: press the button itself
+        span.evaluate("e => e.click()")
         page.wait_for_selector("[data-testid=bn-edit]")
         settled(page, "[data-testid=bench]")
         assert not (found := _problems(page)), "\n".join(map(str, found))
-        span.click()  # the same span again closes the row, and its handles stop covering the next span
+        span.evaluate("e => e.click()")  # the same span again closes the row
         page.wait_for_selector("[data-testid=bn-edit]", state="detached")
 
 
@@ -1509,3 +1513,103 @@ def test_the_also_button_is_in_the_audit(page, bench_on_two_tasks):
     )
     kinds = {p[0] for p in _problems(page)}
     assert {"off-centre", "clipped"} <= kinds, kinds
+
+
+# ── the tasks page, with a task of three days ─────────────────────────────────────────────────
+
+# What the shared axis draws must stay on the screen and apart: a fold's length under its strip and a
+# day above its line, in every lane, and nothing may reach past the edge of the screen.
+AXIS = """
+() => {
+  const bad = [], vw = window.innerWidth;
+  for (const lane of document.querySelectorAll('[data-testid=bn-lane]')) {
+    const lb = lane.getBoundingClientRect();
+    for (const sel of ['.bn-fold b', '.bn-mid b']) {
+      const boxes = [...lane.querySelectorAll(sel)].map(e => e.getBoundingClientRect());
+      boxes.forEach((r, i) => {
+        if (r.left < 0 || r.right > vw) bad.push(['off-screen', sel, Math.round(r.left), Math.round(r.right)]);
+        if (boxes[i + 1] && boxes[i + 1].left < r.right) bad.push(['overlap', sel, i]);
+        if (sel === '.bn-fold b' && r.top < lb.bottom - 1) bad.push(['fold-label-not-under', i]);
+        if (sel === '.bn-mid b' && r.bottom > lb.top + 1) bad.push(['day-not-above', i]);
+      });
+    }
+  }
+  return bad;
+}
+"""
+
+
+@pytest.fixture
+def bench_three_days(bench_url):
+    """A task of three days with its folds and its midnights, a second one that began on the last
+    day (a lane that is plain before it), a typed client timer: the whole Tasks page."""
+    source = bench_reset(bench_url)
+    _three_day_task(bench_url)
+    project = bench_api(bench_url, "GET", "/api/freelance/projects")[0]["id"]
+    b = bench_api(
+        bench_url,
+        "POST",
+        "/api/freelance/tasks",
+        {"project_id": project, "name": "task B", "started_at": "2026-11-10T07:00"},
+    )["id"]
+    _write_mine(bench_url, b, "2026-11-10T09:00", "2026-11-10T09:30")
+    _write_machine(bench_url, b, "2026-11-10T09:35", "2026-11-10T09:55")
+    bench_api(
+        bench_url,
+        "PUT",
+        "/api/freelance/client-timer",
+        {"source_id": source, "date": DAY, "minutes": 120},
+    )
+    yield bench_url
+    bench_reset(bench_url)
+
+
+def _axis_problems(page):
+    return page.evaluate(AXIS)
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_tasks_page_fits_with_folds_midnights_and_every_row_open(
+    page, bench_three_days, width, height
+):
+    page.set_viewport_size({"width": width, "height": height})
+    open_bench(page, bench_three_days)
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=bn-fold]').length >= 6")
+    settled(page, "[data-testid=bench]")
+    assert page.locator("[data-testid=bn-mid]").count() >= 4
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    assert not (found := _axis_problems(page)), found
+    # the row of a block of mine (on today: time fields), then of a machine span of another day
+    # (date-time fields), then the start of the task
+    for index, kind in ((3, "me"), (0, "machine")):
+        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").nth(index)
+        span.evaluate("e => e.click()")  # a handle may cover the middle of a short span
+        page.wait_for_selector("[data-testid=bn-edit]")
+        settled(page, "[data-testid=bench]")
+        assert (
+            page.get_by_test_id("bn-edit").first.locator("button").count() == 3
+        )  # kind, kind, Delete
+        assert not (found := _problems(page)), "\n".join(map(str, found))
+        assert not (found := _axis_problems(page)), found
+        span.evaluate("e => e.click()")
+        page.wait_for_selector("[data-testid=bn-edit]", state="detached")
+    page.get_by_test_id("bn-from").first.click()
+    page.wait_for_selector("[data-testid=bn-start]")
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    assert not (found := _axis_problems(page)), found
+
+
+def test_the_axis_audit_can_fail(page, bench_three_days):
+    """A positive control: fold lengths that run into each other, and a day pushed past the edge of
+    the screen, must be reported."""
+    page.set_viewport_size({"width": 375, "height": 800})
+    open_bench(page, bench_three_days)
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=bn-fold]').length >= 6")
+    settled(page, "[data-testid=bench]")
+    assert _axis_problems(page) == []
+    page.add_style_tag(
+        content=".bn-fold b { font-size: 40px !important; } .bn-mid b { margin-left: 400px; }"
+    )
+    kinds = {p[0] for p in _axis_problems(page)}
+    assert {"overlap", "off-screen"} <= kinds, kinds

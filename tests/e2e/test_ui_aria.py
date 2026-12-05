@@ -41,6 +41,7 @@ HEADER = """
   - tab "Days"
   - tab "Weeks"
   - tab "Year"
+  - tab "Tasks"
   - tab "Freelance"
 - button "Keyboard shortcuts"
 - button "Settings"
@@ -89,6 +90,11 @@ HEADS = {
   - radio "Freelance"
 """
     + YEAR_PAGE,
+    "tasks": """
+- /children: equal
+- heading "Tasks" [level=2]
+- button "+ New task"
+""",
     "freelance": """
 - /children: equal
 - heading "Freelance" [level=2]
@@ -106,7 +112,7 @@ HEADS = {
 
 @pytest.fixture(autouse=True)
 def _freelance_source(base_url):
-    """The pill, the freelance buttons and the sixth tab exist once an income source does."""
+    """The pill, the freelance buttons and the Freelance tab exist once an income source does."""
     with httpx.Client(base_url=base_url) as c:
         c.delete("/api/data")
         r = c.post(

@@ -62,5 +62,11 @@
   ],
   "settings@375": [
     "color-contrast .brand-ver"
+  ],
+  "tasks@1280": [
+    "color-contrast .brand-ver"
+  ],
+  "tasks@375": [
+    "color-contrast .brand-ver"
   ]
 }

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.e2e
 FIXED_NOW = "2026-11-04T10:00:00"
 TODAY = "2026-11-04"
 MAIN = "Alpine.$data(document.querySelector('main'))"
-NAMES = ["Dashboard", "Plan", "Days", "Weeks", "Year", "Freelance"]
+NAMES = ["Dashboard", "Plan", "Days", "Weeks", "Year", "Tasks", "Freelance"]
 TABS = ["dashboard", "plan", "log", "days", "analytics", "freelance", "settings"]
 MINUS = "−"
 
@@ -166,7 +166,7 @@ def test_the_tabs_are_a_bar_at_the_bottom_of_the_screen(phone, base_url, width):
     # the names did not change: icons are decoration
     for name in NAMES:
         assert page.get_by_role("tab", name=name, exact=True).count() == 1, name
-    assert page.get_by_role("tablist").locator("[role=tab]").count() == 6
+    assert page.get_by_role("tablist").locator("[role=tab]").count() == 7
 
 
 def test_from_641px_the_tabs_are_in_the_header_and_have_no_icons(phone, base_url):
@@ -340,20 +340,20 @@ def test_with_settings_open_the_ink_is_gone(phone, base_url, width, height, touc
 
 
 def test_the_ink_finds_the_freelance_tab_when_it_appears(phone, base_url):
-    """Six columns are narrower than five: the line must follow the tab when one is added."""
+    """Seven columns are narrower than six: the line must follow the tab when one is added."""
     with httpx.Client(base_url=base_url) as c:
         for s in c.get("/api/freelance/sources").json():
             c.delete(f"/api/freelance/sources/{s['id']}")
     page = phone(375, 800)
     _open(page, base_url, "log")
     _wait_ink(page, True)
-    assert page.locator(".tabs [role=tab]").count() == 5
+    assert page.locator(".tabs [role=tab]").count() == 6
     with httpx.Client(base_url=base_url) as c:
         c.post(
             "/api/freelance/sources", json={"name": "Late", "hourly_rate": 50, "currency": "EUR"}
         )
     page.evaluate(f"() => {MAIN}.loadSources()")
-    page.wait_for_function("() => document.querySelectorAll('.tabs [role=tab]').length === 6")
+    page.wait_for_function("() => document.querySelectorAll('.tabs [role=tab]').length === 7")
     _wait_ink(page, True)
 
 
@@ -641,9 +641,9 @@ def test_the_palette_has_no_empty_key_no_blank_band_and_fits_the_screen(phone, b
     page.keyboard.press(".")
     page.wait_for_selector(".palette li[role=option]")
     s = page.evaluate(PALETTE)
-    assert s["rows"] == 10, s
+    assert s["rows"] == 11, s
     assert all(s["kbds"]), s["kbds"]  # no key chip without a key
-    assert len(s["kbds"]) == 8, s["kbds"]  # PDF timesheet and Rate calculator have none
+    assert len(s["kbds"]) == 9, s["kbds"]  # PDF timesheet and Rate calculator have none
     assert s["band"] <= 6, s  # the list starts right under the field
     assert s["top"] >= 0 and s["bottom"] <= s["h"], s  # the panel is inside the visible screen
     if size[1] < 600:

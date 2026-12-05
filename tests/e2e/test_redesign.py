@@ -71,9 +71,9 @@ class TestNavigation:
         page.goto(f"{base_url}/#dashboard")
         page.wait_for_load_state("networkidle")
         tabs = page.locator("nav[role='tablist'] a[role='tab']")
-        assert tabs.all_inner_texts() == ["Dashboard", "Plan", "Days", "Weeks", "Year"]
+        assert tabs.all_inner_texts() == ["Dashboard", "Plan", "Days", "Weeks", "Year", "Tasks"]
         # The accented first letter is the tab's shortcut; Dashboard has none (Escape goes there).
-        assert page.locator(".tabs .tab-key").all_inner_texts() == ["P", "D", "W", "Y"]
+        assert page.locator(".tabs .tab-key").all_inner_texts() == ["P", "D", "W", "Y", "T"]
         assert tabs.nth(0).locator(".tab-key").count() == 0
 
         gear = page.get_by_role("button", name="Settings")

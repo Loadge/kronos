@@ -1,4 +1,4 @@
-"""E2E: the bench, the screen where tasks that run in parallel are seen and driven.
+"""E2E: the Tasks tab, where tasks that run in parallel are seen and driven.
 
 It runs against a server of its own whose clock is frozen at 10:00 on 2026-11-10, so the minutes a
 block gets are known. Every test waits for what the page shows, never for a time.
@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -111,7 +112,12 @@ def make_tasks(url: str, rule: dict | None = None, names=("task A", "task B")) -
         {"source_id": source, "name": "Reviews", "rule": rule},
     )
     return [
-        api(url, "POST", "/api/freelance/tasks", {"project_id": project["id"], "name": n})["id"]
+        api(
+            url,
+            "POST",
+            "/api/freelance/tasks",
+            {"project_id": project["id"], "name": n, "started_at": "2026-11-01T00:00"},
+        )["id"]
         for n in names
     ]
 
@@ -125,7 +131,7 @@ def task_of(url: str, task_id: int) -> dict:
 
 
 def open_bench(page, url: str):
-    page.goto(f"{url}/#freelance")
+    page.goto(f"{url}/#tasks")
     expect(page.get_by_test_id("bench")).to_be_visible()
 
 
@@ -308,7 +314,7 @@ def test_submit_under_the_minimum_warns_then_goes_ahead_and_a_verdict_folds_it_a
     expect(card(page, a)).to_have_count(0)
     row = page.get_by_test_id("bn-submitted")
     expect(row).to_have_count(1)
-    expect(row).to_contain_text("task A · 1:00 · submitted 10 Nov")
+    expect(row).to_contain_text("task A · 1:00 · submitted Tue 10 10:00")
     assert task_of(bench_url, a)["state"] == "submitted"
 
     # Accepted folds it away; Reopen of the other brings it back
@@ -442,10 +448,10 @@ def test_the_rule_card_adds_a_rule_from_today_and_the_line_changes(page, bench_u
     assert sorted(r["valid_from"] for r in rules) == ["2026-11-01", DAY]
 
 
-# ── the day stepper, the gauge and the lanes ──────────────────────────────────────────────────
+# ── the gauge, the client timer's day and the lanes ───────────────────────────────────────────
 
 
-def test_the_day_stepper_and_the_gauge(page, bench_url):
+def test_the_gauge_and_the_client_timers_own_day_stepper(page, bench_url):
     a, _ = make_tasks(bench_url)
     _block(bench_url, a, "05:00", "09:00")  # four hours: the minimum, not the target
     open_bench(page, bench_url)
@@ -454,15 +460,31 @@ def test_the_day_stepper_and_the_gauge(page, bench_url):
     expect(c.get_by_test_id("bn-left")).to_have_text("2:00 to the target")
     expect(c.locator(".bn-notch")).to_have_class("bn-notch is-met")
 
+    # the head has no day stepper: the day belongs to the client timer line, a lane has no day
+    expect(
+        page.locator("main .page-head").get_by_role("button", name="Previous day")
+    ).to_have_count(0)
     nxt = page.get_by_role("button", name="Next day")
-    expect(nxt).to_be_disabled()
+    expect(page.get_by_test_id("bn-day")).to_have_text("Tue, Nov 10")  # today by default
+    expect(nxt).to_be_disabled()  # never past today
+    row = page.get_by_test_id("bn-ct")
+    expect(row).to_contain_text("Your clock 4:00")
     page.get_by_role("button", name="Previous day").click()
-    expect(page.get_by_test_id("bn-day")).to_contain_text("Mon, Nov 9")
+    expect(page.get_by_test_id("bn-day")).to_have_text("Mon, Nov 9")
     expect(nxt).to_be_enabled()
-    expect(c.locator(".bn-sp")).to_have_count(0)  # nothing of A on that day
+    expect(row).to_contain_text("Your clock 0:00")  # nothing of mine on that day
+    expect(c.locator(".bn-sp[data-kind=me]")).to_have_count(1)  # the lanes did not move
+    box = row.get_by_label("Client timer")
+    box.fill("0:30")
+    box.press("Tab")
+    expect(page.get_by_test_id("bn-gap")).to_have_text("0:30 more on the client timer")
+    assert [
+        (r["date"], r["minutes"]) for r in api(bench_url, "GET", "/api/freelance/client-timer")
+    ] == [("2026-11-09", 30)]
     nxt.click()
-    expect(page.get_by_test_id("bn-day")).to_contain_text("Tue, Nov 10")
-    expect(c.locator(".bn-sp[data-kind=me]")).to_have_count(1)
+    expect(page.get_by_test_id("bn-day")).to_have_text("Tue, Nov 10")
+    expect(row).to_contain_text("Your clock 4:00")
+    expect(box).to_have_value("")
 
 
 def test_the_lanes_have_a_label_and_every_span_says_what_it_is(page, bench_url):
@@ -604,21 +626,22 @@ def test_a_span_of_a_task_is_a_button_and_the_you_lane_stays_a_picture(page, ben
     mine.click()
     edit = _edit(page, a)
     expect(edit).to_have_count(1)
-    expect(edit.locator(".bn-who")).to_have_text("you")
+    expect(edit.get_by_test_id("bn-kind-me")).to_have_attribute("aria-pressed", "true")
+    expect(edit.get_by_test_id("bn-kind-machine")).to_have_attribute("aria-pressed", "false")
     expect(edit.get_by_label("Start time")).to_have_value("07:07")
     expect(edit.get_by_label("End time")).to_have_value("07:16")
     expect(mine).to_have_attribute("aria-pressed", "true")
     # another span moves the row
     lane.get_by_role("button", name="Machine, 08:28 to 09:30, 1:02").click()
     expect(edit).to_have_count(1)
-    expect(edit.locator(".bn-who")).to_have_text("machine")
+    expect(edit.get_by_test_id("bn-kind-machine")).to_have_attribute("aria-pressed", "true")
     expect(edit.get_by_label("Start time")).to_have_value("08:28")
     expect(mine).to_have_attribute("aria-pressed", "false")
     lane.get_by_role("button", name="Machine, 08:28 to 09:30, 1:02").click()
     expect(edit).to_have_count(0)
 
 
-def test_the_ends_of_a_span_that_cross_midnight_or_run_are_text_where_they_cannot_be_typed(
+def test_a_span_off_today_is_typed_with_its_date_and_one_that_runs_has_only_a_start(
     page, bench_url
 ):
     a, b = make_tasks(bench_url)
@@ -636,17 +659,23 @@ def test_the_ends_of_a_span_that_cross_midnight_or_run_are_text_where_they_canno
     )
     api(bench_url, "POST", f"/api/freelance/tasks/{b}/machine/start", {"at": at("09:00")})
     open_bench(page, bench_url)
-    card(page, a).get_by_role("button", name="Machine, 20:28 to 01:12, 4:44").click()
+    card(page, a).get_by_role("button", name="Machine, Mon 9 20:28 to Tue 10 01:12, 4:44").click()
     edit = _edit(page, a)
-    expect(edit).to_contain_text("from 9 Nov 20:28")
-    expect(edit.get_by_label("Start time")).to_have_count(0)
-    expect(edit.get_by_label("End time")).to_have_value("01:12")
-    expect(_grip(page, a, "s", "machine")).to_have_count(0)
-    expect(_grip(page, a, "e", "machine")).to_have_count(1)
+    expect(edit.get_by_label("Start time")).to_have_attribute("type", "datetime-local")
+    expect(edit.get_by_label("Start time")).to_have_value("2026-11-09T20:28")
+    expect(edit.get_by_label("End time")).to_have_value("2026-11-10T01:12")
+    expect(_grip(page, a, "s", "machine")).to_have_attribute("aria-valuetext", "Mon 9 20:28")
+    expect(_grip(page, a, "e", "machine")).to_have_attribute("aria-valuetext", "01:12")
+    # a date and a time typed in one field move the start to another day
+    edit.get_by_label("Start time").fill("2026-11-09T19:45")
+    expect(toast(page)).to_have_text("task A · Mon 9 19:45 to Tue 10 01:12")
+    span = task_of(bench_url, a)["machine_spans"][0]
+    assert (span["started_at"][:16], span["ended_at"][:16]) == ("2026-11-09T19:45", at("01:12"))
 
     # a machine that runs has only its start
     _machine(page, b).click()
     edit = _edit(page, b)
+    expect(edit.get_by_label("Start time")).to_have_attribute("type", "time")
     expect(edit.get_by_label("Start time")).to_have_value("09:00")
     expect(edit.get_by_label("End time")).to_have_count(0)
     expect(edit).to_contain_text("running")
@@ -798,7 +827,7 @@ def test_typed_times_on_a_block_and_on_a_machine_span_keep_what_they_do_not_chan
     # the machine span keeps its label and its last sighting; a moved end that was "seen" is typed
     _machine(page, a).click()
     edit = _edit(page, a)
-    expect(edit.locator(".bn-who")).to_have_text("machine")
+    expect(edit.get_by_test_id("bn-kind-machine")).to_have_attribute("aria-pressed", "true")
     edit.get_by_label("Start time").fill("04:30")
     expect(toast(page)).to_have_text("task A · 04:30 to 06:00")
     span = task_of(bench_url, a)["machine_spans"][0]
@@ -904,7 +933,7 @@ def test_delete_a_machine_span_and_undo_starts_one_with_every_old_field(page, be
     assert {k: after[k] for k in keys} == {k: before[k] for k in keys}
 
 
-def test_a_drag_neither_opens_nor_closes_the_row_and_escape_closes_it_on_freelance(page, bench_url):
+def test_a_drag_neither_opens_nor_closes_the_row_and_escape_closes_it_on_tasks(page, bench_url):
     a, _ = make_tasks(bench_url)
     _block(bench_url, a, "08:00", "09:00")
     open_bench(page, bench_url)
@@ -924,14 +953,14 @@ def test_a_drag_neither_opens_nor_closes_the_row_and_escape_closes_it_on_freelan
 
     page.keyboard.press("Escape")
     expect(_edit(page, a)).to_have_count(0)
-    assert page.evaluate("location.hash") == "#freelance"
+    assert page.evaluate("location.hash") == "#tasks"
     expect(page.get_by_test_id("bench")).to_be_visible()
     # from a handle too: the row closes first
     _mine(page, a).click()
     _grip(page, a, "e").focus()
     _grip(page, a, "e").press("Escape")
     expect(_edit(page, a)).to_have_count(0)
-    assert page.evaluate("location.hash") == "#freelance"
+    assert page.evaluate("location.hash") == "#tasks"
 
 
 def test_a_redraw_in_the_middle_of_a_drag_does_not_undo_it(page, bench_url):
@@ -1033,8 +1062,8 @@ def test_copy_the_log_writes_the_table_the_cli_prints(page, bench_url, tmp_path)
 
     # the submitted line has the same button
     page.get_by_test_id("bn-submitted").get_by_role("button", name="Copy the log of task B").click()
-    expect(toast(page)).to_have_text("Log copied")
-    assert len(page.evaluate("window.__clip")) == 2
+    # the first copy's toast says the same: wait for the second text itself
+    page.wait_for_function("() => window.__clip.length === 2")
 
     # a clipboard that refuses is said, not hidden
     page.evaluate("window.__clipFail = true")
@@ -1163,7 +1192,7 @@ def test_a_task_submitted_then_accepted_shows_its_money_and_leaves(page, bench_u
     row = page.get_by_test_id("bn-submitted")
     # 100 earned on submit, 400 waiting for the acceptance; the euro as the page writes money
     expect(row).to_contain_text(
-        "task A · 2:00 · €100.00 earned · €400.00 on acceptance · submitted 10 Nov"
+        "task A · 2:00 · €100.00 earned · €400.00 on acceptance · submitted Tue 10 10:00"
     )
     pay = task_of(bench_url, a)["pay"]
     assert (pay["earned"], pay["pending"]) == (100, 400)
@@ -1182,7 +1211,9 @@ def test_a_task_under_the_minimum_says_unpaid_on_its_folded_line(page, bench_url
     card(page, a).get_by_test_id("bn-submit").click()
     card(page, a).get_by_role("button", name="Submit anyway").click()
     row = page.get_by_test_id("bn-submitted")
-    expect(row).to_contain_text("task A · 1:00 · Unpaid: under the minimum · submitted 10 Nov")
+    expect(row).to_contain_text(
+        "task A · 1:00 · Unpaid: under the minimum · submitted Tue 10 10:00"
+    )
     assert task_of(bench_url, a)["pay"]["unpaid_reason"] == "under the minimum"
 
 
@@ -1192,7 +1223,7 @@ def test_a_rule_by_the_hour_writes_nothing_about_money_on_the_folded_line(page, 
     open_bench(page, bench_url)
     card(page, a).get_by_test_id("bn-submit").click()
     row = page.get_by_test_id("bn-submitted")
-    expect(row.locator(".bn-subtext")).to_have_text("task A · 5:00 · submitted 10 Nov")
+    expect(row.locator(".bn-subtext")).to_have_text("task A · 5:00 · submitted Tue 10 10:00")
 
 
 def test_the_pages_own_sums_count_what_a_task_earned(page, bench_url):
@@ -1333,7 +1364,7 @@ def test_a_shared_block_is_in_both_lanes_and_once_in_the_you_lane(page, bench_ur
     # each task counts the block whole, my clock counts it once: 0:30 + 1:00
     expect(card(page, a).get_by_test_id("bn-hours")).to_have_text("1:30")
     expect(card(page, b).get_by_test_id("bn-hours")).to_have_text("1:00")
-    expect(you).to_have_attribute("aria-label", "You, 1:30 on Tue, Nov 10")
+    expect(you).to_have_attribute("aria-label", "You, 1:30 since Sun 1 00:00")
 
 
 def test_correcting_a_shared_block_from_either_lane_moves_the_one_block(page, bench_url):
@@ -1387,3 +1418,439 @@ def test_delete_on_a_shared_block_takes_one_task_off_and_undo_puts_it_back(page,
     expect(card(page, a).locator(f".bn-sp[data-kind=me][data-id='{blk}']")).to_have_count(1)
     row = api(bench_url, "GET", f"/api/freelance/blocks/{blk}")
     assert (row["task_name"], [t["task_name"] for t in row["also"]]) == ("task A", ["task B"])
+
+
+# ── the tab, the whole timeline of a task and what it is made of ──────────────────────────────
+
+
+def lane_of(page, task_id: int):
+    return card(page, task_id).get_by_test_id("bn-lane")
+
+
+def _x(page, task_id: int, moment: str) -> float:
+    """Where `moment` ("2026-11-10T08:06") is on a task's lane, in pixels from the left of its
+    padding box (where a click's position counts from): the page's own axis says it, so a click
+    lands on a time and not on a guessed pixel."""
+    return page.evaluate(
+        """([id, moment]) => {
+          const app = Alpine.$data(document.querySelector('main'));
+          const x = benchX(app.benchV.axis.map, benchMin(moment));
+          const lane = document.querySelector(
+            `[data-testid=bn-task][data-task='${id}'] [data-testid=bn-lane]`);
+          return (x / 100) * lane.clientWidth;
+        }""",
+        [task_id, moment],
+    )
+
+
+def _begin_at(url: str, hhmm: str, *task_ids: int) -> None:
+    """The tasks began today at `hhmm`: a short range, with no fold in it when there is time all
+    along it, so a click lands in real time."""
+    for t in task_ids:
+        api(url, "PUT", f"/api/freelance/tasks/{t}", {"started_at": at(hhmm)})
+
+
+def _dblclick_at(page, task_id: int, moment: str) -> None:
+    lane_of(page, task_id).dblclick(position={"x": _x(page, task_id, moment), "y": 15})
+
+
+def _write_mine(url: str, task_id: int, start: str, end: str) -> list[dict]:
+    return api(url, "POST", f"/api/freelance/tasks/{task_id}/my-time", {"start": start, "end": end})
+
+
+def _write_machine(url: str, task_id: int, start: str, end: str) -> dict:
+    return api(
+        url,
+        "POST",
+        f"/api/freelance/tasks/{task_id}/machine-spans",
+        {"started_at": start, "ended_at": end, "end_source": "typed"},
+    )
+
+
+def _span_times(blocks: list[dict]) -> list[tuple[str, str]]:
+    return sorted((b["start_time"], b["end_time"]) for b in blocks)
+
+
+def _three_day_task(url: str) -> int:
+    """A task that began on Sun 8 at 19:00, with time on the three days up to the frozen now
+    (Tue 10, 10:00): the quiet stretches between are 3:20, 13:00 and 16:20 long."""
+    (a,) = make_tasks(url, names=("task A",))
+    api(url, "PUT", f"/api/freelance/tasks/{a}", {"started_at": "2026-11-08T19:00"})
+    _write_mine(url, a, "2026-11-08T19:10", "2026-11-08T19:40")
+    _write_mine(url, a, "2026-11-08T23:40", "2026-11-09T00:20")  # across midnight: two blocks
+    _write_machine(url, a, "2026-11-09T14:00", "2026-11-09T15:00")
+    _write_mine(url, a, "2026-11-10T08:00", "2026-11-10T08:50")
+    return a
+
+
+def test_tasks_is_a_tab_of_its_own_and_the_freelance_page_has_no_bench(page, bench_url):
+    make_tasks(bench_url)
+    page.goto(f"{bench_url}/#freelance")
+    expect(page.locator("main .page-head h2")).to_contain_text("Freelance")
+    expect(page.get_by_test_id("bench")).to_have_count(0)
+    names = page.locator(".tabs [role=tab] .tab-label").all_inner_texts()
+    assert names == ["Dashboard", "Plan", "Days", "Weeks", "Year", "Tasks", "Freelance"], names
+
+    page.get_by_role("tab", name="Tasks").click()
+    expect(page.get_by_role("tab", name="Tasks")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("main .page-head h2")).to_have_text("Tasks")
+    expect(page.get_by_test_id("bench")).to_be_visible()
+    assert page.evaluate("location.hash") == "#tasks"
+    # the head has the one primary button
+    expect(page.locator("main .page-head").get_by_role("button", name="+ New task")).to_have_count(
+        1
+    )
+    page.goto(f"{bench_url}/#dashboard")
+    page.keyboard.press("t")
+    expect(page.get_by_test_id("bench")).to_be_visible()
+
+
+def test_tasks_shows_without_an_income_source_and_points_to_the_options(page, bench_url):
+    for s in api(bench_url, "GET", "/api/freelance/sources"):
+        api(bench_url, "DELETE", f"/api/freelance/sources/{s['id']}")
+    page.goto(f"{bench_url}/#tasks")
+    expect(page.get_by_test_id("bn-empty")).to_have_text("No tasks yet.")
+    names = page.locator(".tabs [role=tab] .tab-label").all_inner_texts()
+    assert names == ["Dashboard", "Plan", "Days", "Weeks", "Year", "Tasks"], names
+    page.get_by_role("button", name="+ New task").click()
+    expect(
+        page.get_by_test_id("bn-new").get_by_role("link", name="Add an income source")
+    ).to_be_visible()
+
+
+def test_a_task_of_three_days_has_its_midnights_and_its_folds_with_their_lengths(page, bench_url):
+    a = _three_day_task(bench_url)
+    open_bench(page, bench_url)
+    lane = lane_of(page, a)
+    expect(card(page, a).get_by_test_id("bn-from")).to_have_text("from Sun 8 19:00")
+    folds = lane.get_by_test_id("bn-fold")
+    expect(folds.locator("b")).to_have_text(["3:20", "13:00", "16:20"])
+    mids = lane.get_by_test_id("bn-mid")
+    expect(mids.locator("b")).to_have_text(["Mon 9", "Tue 10"])
+
+    # Mon 9 falls in real time, between the two halves of the block cut at midnight; Tue 10 in the
+    # last fold, which is where the page draws it
+    first_mid = mids.nth(0).bounding_box()["x"]
+    cut = lane.locator(".bn-sp[data-kind=me]")
+    expect(cut).to_have_count(4)
+    after = cut.nth(2)
+    _settle(page, after.locator(".bn-sp-b"))
+    assert abs(first_mid - after.bounding_box()["x"]) < 2, (first_mid, after.bounding_box())
+    fold = folds.nth(2).bounding_box()
+    second_mid = mids.nth(1).bounding_box()["x"]
+    assert fold["x"] <= second_mid <= fold["x"] + fold["width"], (second_mid, fold)
+    # every fold has the same fixed width, and real time is wider than a fold
+    widths = [folds.nth(i).bounding_box()["width"] for i in range(3)]
+    assert max(widths) - min(widths) < 1, widths
+    # the days alternate as bands
+    shaded = [d for d in (8, 9, 10) if (date(2026, 11, d) - date(1970, 1, 1)).days % 2 == 0]
+    expect(lane.locator(".bn-band")).to_have_count(len(shaded))
+    # the "you" lane and the other lanes share the axis
+    you = page.get_by_test_id("bn-you")
+    expect(you.get_by_test_id("bn-fold").locator("b")).to_have_text(["3:20", "13:00", "16:20"])
+    expect(you.get_by_test_id("bn-mid").locator("b")).to_have_text(["Mon 9", "Tue 10"])
+    mine = sum(b["minutes"] for b in _blocks(bench_url, a))
+    label = f"You, {mine // 60}:{mine % 60:02d} since Sun 8 19:00"
+    expect(you).to_have_attribute("aria-label", label)
+
+
+def test_two_tasks_share_one_axis_and_a_lane_is_plain_before_its_task_began(page, bench_url):
+    a = _three_day_task(bench_url)
+    project = api(bench_url, "GET", "/api/freelance/projects")[0]["id"]
+    b = api(
+        bench_url,
+        "POST",
+        "/api/freelance/tasks",
+        {"project_id": project, "name": "task B", "started_at": "2026-11-10T07:00"},
+    )["id"]
+    _write_mine(bench_url, b, "2026-11-10T09:00", "2026-11-10T09:30")
+    open_bench(page, bench_url)
+    # the same folds in the same places on both lanes; the later task's lane has its start marked
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=bn-fold]').length >= 6")
+    xs = [
+        lane_of(page, t)
+        .get_by_test_id("bn-fold")
+        .evaluate_all("els => els.map(e => Math.round(e.getBoundingClientRect().left))")
+        for t in (a, b)
+    ]
+    assert xs[0] == xs[1], xs
+    expect(lane_of(page, a).get_by_test_id("bn-pre")).to_have_count(
+        0
+    )  # it began at the axis' start
+    pre = lane_of(page, b).get_by_test_id("bn-pre")
+    expect(pre).to_have_count(1)
+    lane_box = lane_of(page, b).bounding_box()
+    # where B began: the 07:00 of Tue 10, a little before its first real time (08:00 is A's)
+    start_x = lane_box["x"] + _x(page, b, "2026-11-10T07:00")
+    assert abs(pre.bounding_box()["x"] + pre.bounding_box()["width"] - start_x) < 3
+    expect(card(page, b).get_by_test_id("bn-from")).to_have_text("from Tue 10 07:00")
+
+
+def test_a_double_click_on_an_empty_part_of_a_lane_makes_a_block_of_thirty_minutes_there(
+    page, bench_url
+):
+    a, _ = make_tasks(bench_url)
+    _begin_at(bench_url, "04:00", a)
+    _block(bench_url, a, "07:00", "08:00")
+    open_bench(page, bench_url)
+    _dblclick_at(page, a, at("09:06"))  # the middle snaps to 09:05
+    expect(toast(page)).to_have_text("task A · 08:50 to 09:20")
+    assert _span_times(_blocks(bench_url, a)) == [("07:00", "08:00"), ("08:50", "09:20")]
+    # it comes selected: its row and its handles
+    expect(_edit(page, a).get_by_label("Start time")).to_have_value("08:50")
+    expect(_edit(page, a).get_by_label("End time")).to_have_value("09:20")
+    handle = lane_of(page, a).locator(".bn-sp.is-sel .bn-h--e")
+    expect(handle).to_have_count(1)
+    expect(handle).to_have_css("opacity", "1")
+    # and Undo takes it away again
+    page.locator(".ribbon-action").click()
+    expect(lane_of(page, a).locator(".bn-sp[data-kind=me]")).to_have_count(1)
+    assert _span_times(_blocks(bench_url, a)) == [("07:00", "08:00")]
+
+
+def test_a_double_tap_makes_the_block_on_a_touch_screen(browser, bench_url):
+    a, _ = make_tasks(bench_url)
+    _begin_at(bench_url, "04:00", a)
+    _block(bench_url, a, "07:00", "08:00")
+    context = browser.new_context(viewport={"width": 375, "height": 800}, has_touch=True)
+    try:
+        page = context.new_page()
+        open_bench(page, bench_url)
+        lane = lane_of(page, a)
+        lane.scroll_into_view_if_needed()
+        box = lane.bounding_box()
+        x, y = box["x"] + _x(page, a, at("09:06")), box["y"] + 15
+        page.touchscreen.tap(x, y)
+        page.touchscreen.tap(x, y)  # the second one, close to the first in time and in place
+        expect(toast(page)).to_have_text("task A · 08:50 to 09:20")
+        assert _span_times(_blocks(bench_url, a)) == [("07:00", "08:00"), ("08:50", "09:20")]
+        expect(_edit(page, a)).to_have_count(1)
+    finally:
+        context.close()
+
+
+def test_a_double_click_does_not_make_a_block_on_a_span(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _begin_at(bench_url, "04:00", a)
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    _dblclick_at(page, a, at("08:30"))  # on the block: nothing
+    _dblclick_at(page, a, at("09:36"))  # on an empty part: this one does, and it is the only one
+    expect(toast(page)).to_have_text("task A · 09:20 to 09:50")
+    assert _span_times(_blocks(bench_url, a)) == [("08:00", "09:00"), ("09:20", "09:50")]
+
+
+def test_a_double_click_near_now_is_cut_at_now_and_before_the_task_began_at_its_start(
+    page, bench_url
+):
+    a, b = make_tasks(bench_url)
+    _begin_at(bench_url, "04:00", a)
+    _begin_at(bench_url, "06:00", b)
+    _block(bench_url, a, "07:00", "08:00")  # time all along the range: no fold to click in
+    open_bench(page, bench_url)
+    # the lane before its task began is plain: a click there still lands inside the task's range
+    expect(lane_of(page, b).get_by_test_id("bn-pre")).to_have_count(1)
+    _dblclick_at(page, b, at("05:00"))
+    expect(toast(page)).to_have_text("task B · 06:00 to 06:30")
+    assert _span_times(_blocks(bench_url, b)) == [("06:00", "06:30")]
+    expect(_edit(page, b).get_by_label("Start time")).to_have_value("06:00")
+    # and one at now ends at now
+    _dblclick_at(page, a, at("09:59"))
+    expect(toast(page)).to_have_text("task A · 09:30 to 10:00")
+    assert _span_times(_blocks(bench_url, a)) == [("07:00", "08:00"), ("09:30", "10:00")]
+
+
+def test_a_refused_double_click_is_the_toast_and_draws_nothing(page, bench_url):
+    a, b = make_tasks(bench_url)
+    _begin_at(bench_url, "04:00", a, b)
+    # mine, on the other task: the API does not allow two of mine at once
+    _block(bench_url, b, "08:00", "09:00")
+    open_bench(page, bench_url)
+    _dblclick_at(page, a, at("08:30"))
+    expect(toast(page)).to_contain_text("overlaps the block of 08:00-09:00 on 'task B'")
+    assert _blocks(bench_url, a) == []
+    expect(lane_of(page, a).locator(".bn-sp")).to_have_count(0)
+    expect(_edit(page, a)).to_have_count(0)
+
+
+def test_enter_or_plus_on_a_focused_lane_adds_a_block_that_ends_now(page, bench_url):
+    a, b = make_tasks(bench_url)
+    _block(bench_url, a, "09:00", "09:40")
+    open_bench(page, bench_url)
+    # from the end of the last span of mine, which is closer than half an hour
+    lane_of(page, a).focus()
+    lane_of(page, a).press("Enter")
+    expect(_edit(page, a)).to_have_count(1)
+    assert _span_times(_blocks(bench_url, a)) == [("09:00", "09:40"), ("09:40", "10:00")]
+    # with nowhere left before now it says so, and writes nothing
+    lane_of(page, a).focus()
+    lane_of(page, a).press("+")
+    expect(toast(page)).to_have_text("No room before now")
+    assert len(_blocks(bench_url, a)) == 2
+    # a keypress inside a handle or a button is not the lane's
+    _mine(page, a).click()
+    _grip(page, a, "e").press("Enter")
+    assert len(_blocks(bench_url, a)) == 2
+    assert _blocks(bench_url, b) == []
+
+
+def test_plus_adds_thirty_minutes_ending_now_when_nothing_is_closer(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    open_bench(page, bench_url)
+    lane_of(page, a).focus()
+    lane_of(page, a).press("+")
+    expect(_edit(page, a)).to_have_count(1)
+    assert _span_times(_blocks(bench_url, a)) == [("09:30", "10:00")]
+
+
+def test_the_kind_switch_turns_a_span_into_the_other_kind_and_undo_turns_it_back(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    _mine(page, a).click()
+    edit = _edit(page, a)
+    edit.get_by_test_id("bn-kind-machine").click()
+    expect(toast(page)).to_have_text("task A · 08:00 to 09:00 is the machine's")
+    expect(edit.get_by_test_id("bn-kind-machine")).to_have_attribute("aria-pressed", "true")
+    expect(edit.get_by_test_id("bn-kind-me")).to_have_attribute("aria-pressed", "false")
+    (span,) = task_of(bench_url, a)["machine_spans"]
+    assert (span["started_at"][:16], span["ended_at"][:16], span["end_source"]) == (
+        at("08:00"),
+        at("09:00"),
+        "typed",
+    )
+    assert _blocks(bench_url, a) == []
+    expect(lane_of(page, a).locator(".bn-sp[data-kind=me]")).to_have_count(0)
+    expect(lane_of(page, a).locator(".bn-sp[data-kind=machine]")).to_have_count(1)
+
+    page.locator(".ribbon-action").click()  # Undo
+    expect(lane_of(page, a).locator(".bn-sp[data-kind=me]")).to_have_count(1)
+    assert task_of(bench_url, a)["machine_spans"] == []
+    assert _span_times(_blocks(bench_url, a)) == [("08:00", "09:00")]
+
+    # and the other way, from a machine span that was seen: Undo gives back its source
+    _write_machine(bench_url, a, at("05:00"), at("06:00"))
+    page.reload()
+    expect(page.get_by_test_id("bench")).to_be_visible()
+    _machine(page, a).click()
+    _edit(page, a).get_by_test_id("bn-kind-me").click()
+    expect(toast(page)).to_have_text("task A · 05:00 to 06:00 is yours")
+    assert task_of(bench_url, a)["machine_spans"] == []
+    assert _span_times(_blocks(bench_url, a)) == [("05:00", "06:00"), ("08:00", "09:00")]
+    expect(_edit(page, a).get_by_test_id("bn-kind-me")).to_have_attribute("aria-pressed", "true")
+    page.locator(".ribbon-action").click()
+    expect(lane_of(page, a).locator(".bn-sp[data-kind=machine]")).to_have_count(1)
+    assert _span_times(_blocks(bench_url, a)) == [("08:00", "09:00")]
+    (span,) = task_of(bench_url, a)["machine_spans"]
+    assert (span["started_at"][:16], span["ended_at"][:16], span["end_source"]) == (
+        at("05:00"),
+        at("06:00"),
+        "typed",
+    )
+
+
+def test_a_refused_switch_loses_nothing(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _write_machine(bench_url, a, at("08:00"), at("09:00"))
+    open_bench(page, bench_url)
+    # a block of mine sits there on the server behind the page's back: the new block is refused
+    _block(bench_url, a, "08:30", "08:45")
+    _machine(page, a).click()
+    _edit(page, a).get_by_test_id("bn-kind-me").click()
+    expect(toast(page)).to_contain_text("overlaps")
+    assert len(task_of(bench_url, a)["machine_spans"]) == 1
+    assert _span_times(_blocks(bench_url, a)) == [("08:30", "08:45")]
+
+
+def test_the_switch_is_off_on_a_shared_block_and_on_a_machine_that_runs(page, bench_url):
+    a, b = make_tasks(bench_url)
+    _share(bench_url, a, "08:00", "09:00", others=[b])
+    api(bench_url, "POST", f"/api/freelance/tasks/{b}/machine/start", {"at": at("09:30")})
+    open_bench(page, bench_url)
+    card(page, a).get_by_role(
+        "button", name="Mine, 08:00 to 09:00, 1:00, shared with task B"
+    ).click()
+    machine = _edit(page, a).get_by_test_id("bn-kind-machine")
+    expect(machine).to_be_disabled()
+    expect(machine).to_have_attribute("title", "Shared blocks stay yours")
+    expect(_edit(page, a).get_by_test_id("bn-kind-me")).to_have_attribute("aria-pressed", "true")
+    _machine(page, b).click()
+    expect(_edit(page, b).get_by_test_id("bn-kind-me")).to_be_disabled()
+    expect(_edit(page, b).get_by_test_id("bn-kind-me")).to_have_attribute("title", "Still running")
+
+
+def test_the_start_of_a_task_is_moved_from_its_card_and_a_refusal_is_the_toast(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    head = card(page, a).get_by_test_id("bn-from")
+    expect(head).to_have_text("from Sun 1 00:00")
+    expect(card(page, a).get_by_test_id("bn-start")).to_have_count(0)
+    head.click()
+    field = card(page, a).get_by_label("Start of the task")
+    expect(field).to_have_value("2026-11-01T00:00")
+    field.fill("2026-11-05T10:00")
+    expect(head).to_have_text("from Thu 5 10:00")
+    assert task_of(bench_url, a)["started_at"][:16] == "2026-11-05T10:00"
+    expect(card(page, a).get_by_test_id("bn-start")).to_have_count(
+        0
+    )  # the row closes when it is saved
+    expect(toast(page)).to_have_text("task A · from Thu 5 10:00")
+    page.locator(".ribbon-action").click()  # Undo
+    expect(head).to_have_text("from Sun 1 00:00")
+    assert task_of(bench_url, a)["started_at"][:16] == "2026-11-01T00:00"
+
+    # a start after what is written on the task is refused with the API's sentence and stays
+    head.click()
+    field = card(page, a).get_by_label("Start of the task")
+    field.fill("2026-11-10T09:30")
+    expect(toast(page)).to_contain_text("has time from 2026-11-10 08:00")
+    expect(field).to_have_value("2026-11-01T00:00")
+    assert task_of(bench_url, a)["started_at"][:16] == "2026-11-01T00:00"
+    # Escape closes the row before it does anything else
+    field.press("Escape")
+    expect(card(page, a).get_by_test_id("bn-start")).to_have_count(0)
+    assert page.evaluate("location.hash") == "#tasks"
+
+
+def test_a_drag_keeps_the_axis_it_began_with_and_the_folds_are_drawn_again_when_it_ends(
+    page, bench_url
+):
+    a, _ = make_tasks(bench_url)
+    _block(bench_url, a, "05:00", "06:00")
+    open_bench(page, bench_url)
+    lane = lane_of(page, a)
+    folds_before = lane.get_by_test_id("bn-fold").evaluate_all(
+        "els => els.map(e => e.style.left + '/' + e.style.width)"
+    )
+    assert len(folds_before) == 2  # the days before the block, and the hours after it
+    ppm = _px_per_minute(page, a, 60)
+    _mine(page, a).click()
+    handle = _grip(page, a, "e")
+    _settle(page, handle)
+    box = handle.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 15 * ppm, y, steps=5)
+    expect(handle).to_have_attribute("aria-valuetext", "06:15")
+    # a redraw in the middle of it keeps the folds where they are, though the quiet stretch after
+    # the block is now shorter, which would move them if the axis were worked out again
+    page.evaluate(
+        "() => { const d = Alpine.$data(document.querySelector('main')); d._benchBuild(); }"
+    )
+    assert (
+        lane.get_by_test_id("bn-fold").evaluate_all(
+            "els => els.map(e => e.style.left + '/' + e.style.width)"
+        )
+        == folds_before
+    )
+    page.mouse.up()
+    expect(card(page, a).get_by_test_id("bn-hours")).to_have_text("1:15")
+    _wait_saved(page)
+    assert _span_times(_blocks(bench_url, a)) == [("05:00", "06:15")]
+    # drawn again from the new data, the second fold begins later and is shorter
+    folds_after = lane.get_by_test_id("bn-fold").evaluate_all(
+        "els => els.map(e => e.style.left + '/' + e.style.width)"
+    )
+    assert folds_after != folds_before

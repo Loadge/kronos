@@ -55,7 +55,7 @@ from app.schemas import (
     PayoutLegPreview,
     week_end_of,
 )
-from app.services import chains, currencies, freelance, fx, tax
+from app.services import chains, currencies, freelance, fx, task_range, tax
 from app.services.clock import local_today
 from app.services.settings import (
     get_country,
@@ -531,6 +531,11 @@ def create_block(
 ) -> FreelanceBlockOut:
     src = _source_or_422(session, body.source_id)
     _refuse_overlap(session, body.date, body.start_time, body.end_time)
+    task_id = _task_id_or_422(session, body.task_id, src)
+    if task_id is not None:
+        task_range.refuse_block_outside(
+            session.get(FreelanceTask, task_id), body.date, body.start_time, body.end_time
+        )
     block = FreelanceBlock(
         date=body.date,
         source_id=src.id,
@@ -541,7 +546,7 @@ def create_block(
         rate=body.rate if body.rate is not None else src.hourly_rate,
         currency=src.currency,
         fx_rate=None,
-        task_id=_task_id_or_422(session, body.task_id, src),
+        task_id=task_id,
     )
     if src.currency != "EUR":
         block.fx_rate = (
@@ -573,8 +578,10 @@ def update_block(
     date_changed = body.date != block.date
     # Only a block that moves is checked, so a note can still be fixed on one that already
     # overlapped (older data, or a restored file).
-    if date_changed or (body.start_time, body.end_time) != (block.start_time, block.end_time):
+    moved = date_changed or (body.start_time, body.end_time) != (block.start_time, block.end_time)
+    if moved:
         _refuse_overlap(session, body.date, body.start_time, body.end_time, own_id=block.id)
+    tasks_before = {t.id for t in block.tasks}
     block.date = body.date
     block.source_id = src.id
     block.minutes = body.minutes
@@ -601,6 +608,9 @@ def update_block(
             f"this block belongs to task {block.task.name!r} of its current source; "
             "take it off the task (task_id: null) to bill it to another source",
         )
+    # A block that moves, or that gains a task, must fit the range of every task it is on.
+    if moved or {t.id for t in block.tasks} != tasks_before:
+        task_range.refuse_block_tasks(block.tasks, body.date, body.start_time, body.end_time)
     if body.rate is not None:
         block.rate = body.rate
     elif source_changed:
@@ -628,6 +638,8 @@ def add_block_task(
     if not block:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
     task = _task_or_422(session, task_id, block.source)
+    if all(t.id != task.id for t in block.tasks):
+        task_range.refuse_block_outside(task, block.date, block.start_time, block.end_time)
     block.add_task(task)
     session.commit()
     session.refresh(block)

@@ -106,7 +106,7 @@ Kronos is mirrored publicly, so a client's rules and names are data typed in Opt
 - Spans are written by the agent that runs the task's session, through the CLI, and by me with buttons. Every
   span can be corrected afterwards, by dragging its ends or typing its times.
 - I type the client timer's total for a day, and Kronos shows the gap with my clock.
-- One Employee / Freelance switch for the whole app, with the bench as the first page of the freelance side.
+- The bench has a tab of its own (first planned as one Employee / Freelance switch; dropped on 2026-12-04).
 - These phases land before Phase 59, which adapts when it comes back.
 
 ### Phase 65 — Tasks and their time
@@ -161,7 +161,7 @@ The page where the tasks are driven and corrected. It sits at the top of the Fre
 **Checks.** The geometry audit measures the bench at 1280 and 375 px. Pointer tests drag a span and the keyboard
 test does the same. A planted bad style turns the audit red.
 
-**Not in this phase.** Money (Phase 68) and the switch (Phase 70).
+**Not in this phase.** Money (Phase 68) and a tab of its own (Phase 70).
 
 ### Phase 67 — Kronos for agents
 
@@ -249,11 +249,27 @@ every figure as before, to the cent.
 **Known limits.** By the hour a shared block bills once, to its first task, so the money per hour of mine of a
 task that shares blocks divides the money of the blocks it is first on by all its hours.
 
-### Phase 70 — Two sides, one switch
+### Phase 70 — The Tasks tab
 
-**What.** The Employee / Freelance pill leaves the page heads and becomes one switch in the header. Each side has
-its own tabs, the bench is the first page of the freelance side, and Days keeps both lives on its ribbon.
-A mockup comes first. `UI_GUIDE.md` (rule 3 of the page head) and `test_ui_pagehead.py` change in the same commit.
+The switch between an employee side and a freelance side is dropped (Miguel, 2026-12-04): it only moved tabs
+around. In its place the bench gets a tab of its own and learns what it could not do: show a task that lasts
+several days, and make time by hand.
+
+**What.**
+- A tab "Tasks", with the bench as its page. The Freelance page keeps the money.
+- A task has a range: its start (day and time; the moment it was made, or the one it is given) and its end,
+  which is the moment it was submitted, or now while it is open. Time written on a task has to lie inside its
+  range. The start can be moved; the submission takes a time and no longer only a day.
+- Every task shows its whole timeline on one axis shared by all of them, so what overlaps is seen. A midnight
+  is a dashed line with its day and a change of band. Stretches of more than three hours with nothing in them
+  are folded into a narrow strip that says how long they are.
+- A double click on a lane makes a block of mine of 30 minutes there, ready to be dragged. Its row switches
+  it between mine and the machine's.
+- The client timer's total keeps its own day, with a small stepper.
+
+**Decided on the mockup (Miguel, 2026-12-04).** A double click always makes a block of mine. A task starts
+with the moment it is made and is corrected afterwards. The whole task is always shown. Midnight is marked
+both ways, line and bands. Gaps over three hours fold. One axis for every task.
 
 **Outside this repo.** The skill that runs a task's session stops writing the file and calls the CLI. It also
 reads the end of a turn from the turn's download. That reading was consistent on four past turns and is not
@@ -484,6 +500,11 @@ range goes through `/batch` and so cannot carry times.
   (fixed, old files still load); `bin/smoke.py` checks the planner and the timesheet too.
 - **PROD data from the Phase 27 check (2026-10-16):** 1-may is stored as `vacation`, and 12-jun /
   19-jun as holidays without a note. Left for Miguel to decide.
+- **Pin graft (2026-12-05), once Phase 70 lands on `master`:** `.mcp.json` and `opencode.json` still
+  start `@nanonets/graft` without a version, so every agent session runs the latest npm release, and
+  `.claude/settings.json` still allows `npx graft`, `graft-dev` and `node dist/cli.js` without asking.
+  Pin to `@nanonets/graft@<graft --version>` and keep only `Bash(graft:*)`, as in convoy `a9db5eb`.
+  It matters more here than anywhere else: this repo is mirrored to a public GitHub repo.
 
 ---
 

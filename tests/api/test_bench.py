@@ -34,8 +34,14 @@ def desk(client, monkeypatch):
             "rule": {"valid_from": "2026-12-01", "counts_machine": True, "min_hours": 4},
         },
     ).json()["id"]
-    a = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task A"}).json()["id"]
-    b = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task B"}).json()["id"]
+    a = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task A", "started_at": "2026-01-01T00:00"},
+    ).json()["id"]
+    b = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task B", "started_at": "2026-01-01T00:00"},
+    ).json()["id"]
     return {"north": north, "south": south, "project": pid, "a": a, "b": b}
 
 
@@ -188,9 +194,17 @@ class TestTheBench:
         assert (out["now"], out["day"]) == ("2026-12-02T19:00:00", DAY)
         assert (out["timer"]["task_id"], out["timer"]["minutes"]) == (desk["b"], 20)
         assert [t["name"] for t in out["tasks"]] == ["task A", "task B"]
-        assert [(b["start_time"], b["task_name"]) for b in out["blocks"]] == [
-            ("10:00", "task A"),
-            ("12:00", None),
+        # "you" lane of the whole range: from the day the earliest task began (1 January) to
+        # today, every block, with a task or without one, oldest first.
+        assert out["from"] == "2026-01-01T00:00:00"
+        assert [(b["date"], b["start_time"], b["task_name"]) for b in out["blocks"]] == [
+            ("2026-12-01", "10:00", None),
+            (DAY, "10:00", "task A"),
+            (DAY, "12:00", None),
+        ]
+        assert [(t["started_at"], t["submitted_at"]) for t in out["tasks"]] == [
+            ("2026-01-01T00:00:00", None),
+            ("2026-01-01T00:00:00", None),
         ]
         assert [p["name"] for p in out["projects"]] == ["Reviews"]
         # Only a source with a project has a timer to compare with: 60 of blocks and 20 running.
@@ -206,7 +220,8 @@ class TestTheBench:
         ]
         assert out["all_waiting"] is False
         before = client.get("/api/freelance/bench?day=2026-12-01").json()
-        assert before["day"] == "2026-12-01" and len(before["blocks"]) == 1
+        # ``day`` only picks the day of the client timer: the blocks are the same range.
+        assert before["day"] == "2026-12-01" and before["blocks"] == out["blocks"]
         assert before["client_timer"][0]["minutes"] is None
 
     def test_all_waiting_is_no_task_of_mine_and_every_machine_running(
@@ -242,6 +257,7 @@ class TestTheBench:
         assert out == {
             "now": "2026-12-02T19:00:00",
             "day": DAY,
+            "from": None,
             "timer": None,
             "tasks": [],
             "blocks": [],
@@ -258,7 +274,7 @@ class TestTheBackup:
             json={"source_id": desk["north"], "date": DAY, "minutes": 98},
         )
         backup = client.get("/api/backup").json()
-        assert backup["version"] == 10
+        assert backup["version"] == 11
         assert backup["freelance_client_timer"] == [
             {"source_id": desk["north"], "date": DAY, "minutes": 98}
         ]

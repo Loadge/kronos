@@ -64,12 +64,12 @@ function parseNum(text, tag = DEFAULT_NUMBER_FORMAT) {
 // the weekly page is #weeks (id "days"), the year charts are #year (id "analytics"). One table, both ways.
 // #log and #analytics are the old addresses: they still open their page and are rewritten to the new one.
 const TAB_BY_HASH = {
-  dashboard: 'dashboard', plan: 'plan', days: 'log', weeks: 'days', year: 'analytics',
+  dashboard: 'dashboard', plan: 'plan', days: 'log', weeks: 'days', year: 'analytics', tasks: 'tasks',
   freelance: 'freelance', settings: 'settings',
   log: 'log', analytics: 'analytics',
 };
 const HASH_BY_TAB = {
-  dashboard: 'dashboard', plan: 'plan', log: 'days', days: 'weeks', analytics: 'year',
+  dashboard: 'dashboard', plan: 'plan', log: 'days', days: 'weeks', analytics: 'year', tasks: 'tasks',
   freelance: 'freelance', settings: 'settings',
 };
 
@@ -256,7 +256,7 @@ function drTicks(lo) {
 
 function app() {
   return {
-    ...kronosBench(),   // bench.js: the Freelance page's bench
+    ...kronosBench(),   // bench.js: the Tasks page
     // ---------- nav + global state ---------------------------------------
     tab: 'dashboard',
     error: null,
@@ -557,6 +557,7 @@ function app() {
           case 'd': case 'D': e.preventDefault(); this.go('log');       break;  // Days
           case 'w': case 'W': e.preventDefault(); this.go('days');      break;  // Weeks
           case 'y': case 'Y': e.preventDefault(); this.go('analytics'); break;  // Year
+          case 't': case 'T': e.preventDefault(); this.go('tasks');     break;
           case 'f': case 'F': e.preventDefault(); this.go('freelance'); break;
           case 's': case 'S': e.preventDefault(); this.go('settings');  break;
           case '.': e.preventDefault(); this.openPalette(); break;
@@ -646,6 +647,7 @@ function app() {
       else if (t === 'log') this.loadDays(); // fire-and-forget: entries needed by calendar
       else if (t === 'days') await this.loadDays();
       else if (t === 'analytics') await this.loadAnalytics();
+      else if (t === 'tasks') await this.benchStart();
       else if (t === 'freelance') await this.loadFreelance();
       else if (t === 'settings') { await this.loadSettings(); this.loadHolidayData(); this.loadSettingsGroupData(); }
     },
@@ -1292,6 +1294,7 @@ function app() {
       { id: 'days',      label: 'Weeks',         hint: 'W'   },
       { id: 'pdf',       label: 'PDF timesheet', hint: ''    },
       { id: 'analytics', label: 'Year',          hint: 'Y'   },
+      { id: 'tasks',     label: 'Tasks',         hint: 'T'   },
       { id: 'freelance', label: 'Freelance',     hint: 'F'   },
       { id: 'calc',      label: 'Rate calculator', hint: ''  },
       { id: 'dial',      label: 'Year dial',     hint: 'K'   },
@@ -1572,7 +1575,7 @@ function app() {
         return;
       }
       this.offline = false;
-      if (['dashboard', 'plan', 'days', 'analytics', 'freelance'].includes(this.tab)) {
+      if (['dashboard', 'plan', 'days', 'analytics', 'tasks', 'freelance'].includes(this.tab)) {
         this.go(this.tab).catch(e => { this.error = e.message; });
       }
     },
@@ -6287,7 +6290,6 @@ function app() {
     // freelance — the year (Freelance tab + dashboard card)
     // =====================================================================
     async loadFreelance() {
-      this.benchStart();  // fire and forget: the bench reads for itself
       // the projection's inputs are settings: have them before the strip renders
       await Promise.all([this.loadSources(), this.loadFlSummary(), this.blocks.length ? Promise.resolve() : this.loadDays(), this._settingsSaved ? Promise.resolve() : this.loadSettings()]);
       if (!this.calc.result && this.flSummary) { this.calcFromYear(false); }

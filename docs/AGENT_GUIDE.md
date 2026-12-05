@@ -33,12 +33,17 @@ income source      who pays (hourly rate, currency)
   project          a piece of work for that source; carries the rules
     rule           from a date on: does machine time count, minimum hours, target hours,
                    and what a task pays (by the hour, or per task)
-    task           one unit of work: open, submitted, then accepted / rejected / given up
+    task           one unit of work, with a range (it starts, it is submitted), then
+                   accepted / rejected / given up
       my spans     blocks of my own time on the task (they are also my freelance hours);
                    one block can belong to several tasks (see "Two tasks at once")
       machine spans  time a machine worked on the task while I could be elsewhere
 ```
 
+- **A task has a range**: it starts at a moment (`started_at`) and ends when it was submitted
+  (`submitted_at`), or now while it is open. A new task starts now unless you say when
+  (`task new --from`). **Time written on a task must lie inside its range**: my blocks on it, its
+  machine spans and my running time. A block of mine with no task is not checked.
 - **My time** is a block: a day, a start and an end ("HH:MM"), or just hours when the times are
   not known. A block may have no task: then it is only hours billed to the source.
 - **Machine time** is a span with a start and an end that can be on different days. It is never
@@ -60,7 +65,11 @@ income source      who pays (hourly rate, currency)
 | --- | --- | --- |
 | `it overlaps the block of 10:00-11:00 ...` | Two blocks of mine on one day cannot overlap, whatever their source or task | Shorten one (`task span move`), or adopt the one that exists (`task adopt`) instead of adding another |
 | `it overlaps my running time on ...` | My time is running since before that block ends | Stop it first (`task leave --at T`), or ask the person |
-| `... has not happened yet` | A machine span or my running time with a moment more than two minutes ahead of the server's clock | Check the date you typed |
+| `... has not happened yet` | A machine span or my running time with a moment more than two minutes ahead of the server's clock; also time on an open task that ends ahead of it (`'task A' is still open: ... has not happened yet`) | Check the date you typed |
+| `'task A' starts at 2026-12-02 19:07: this is before it` | Time earlier than the start of the task's range | The record says the task began earlier: move the start (`task start NAME --at T`) and write the span again. Otherwise the span is not this task's |
+| `'task A' was submitted at 2026-12-04 17:30: this is after it` | Time later than the moment the task was submitted | Reopen it (`task reopen`), write the span, submit again with `--at` after its last span; or the span is not this task's |
+| `'task A' has time from ...: it cannot start after that` | `task start` later than the first thing written on the task | Start it at or before that moment |
+| `'task A' has time until ...: it cannot be submitted before that` | `task submit --at` before the task's last span ends | Submit at or after that moment |
 | `already has a machine span that starts at ...` | The same span written twice (same task, start and label) | Nothing: it is there. Two machines that started in the same minute need different `--label`s |
 | `nothing was written: it overlaps the block of ...` | `task span add` found a block of mine in the way; Kronos writes the whole span or none | Read `task day`, then move, adopt, shorten, or say it was both tasks with `--share` |
 | `nothing was written: a block of another income source is in the way` | `--share` meets a block of another source | Two sources cannot share a minute: ask which it was |
@@ -81,7 +90,7 @@ compare and **would** be added twice.
 ```
 python bin/kronos.py task                     # open and submitted tasks, with their hours
 python bin/kronos.py task --all               # closed ones too
-python bin/kronos.py task show "task A"       # one task: figures and its log
+python bin/kronos.py task show "task A"       # one task: figures, its range and its log
                                               #   "task 8:30 (mine 4:56, machine 3:34) · target reached":
                                               #   task hours count every overlap once, so they can be
                                               #   less than mine plus machine
@@ -127,7 +136,10 @@ python bin/kronos.py task span move m1 --to 2026-11-25T01:00
 python bin/kronos.py task span rm b4
 python bin/kronos.py task adopt b5 "task B"       # a block that already exists goes to a task
 python bin/kronos.py task adopt b5 --off          # and off again
-python bin/kronos.py task submit "task A" --on 2026-11-25
+python bin/kronos.py task new "task C" --project Reviews --from 2026-11-24T19:07   # begun then
+python bin/kronos.py task start "task A" --at 2026-11-24T19:07                     # move its start
+python bin/kronos.py task submit "task A" --at 2026-11-25T17:30
+python bin/kronos.py task submit "task A" --on 2026-11-25                         # that day at 23:59
 python bin/kronos.py task verdict "task A" accepted --on 2026-11-28
 python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer showed that day
 ```
@@ -136,13 +148,17 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
   repeating it changes nothing.
 - A span of mine that crosses midnight becomes two blocks; the first ends at 23:59, so one
   minute is lost per midnight. That is expected.
-- A block of mine is not checked against the clock: one dated ahead of today is stored as
-  typed. Blocks are time that was worked, so check the dates of your record yourself.
+- **A task's range holds its time.** A block of mine on a task, a machine span of it and my running
+  time must lie between its start and its end (its submission, or now while it is open): dated
+  ahead of now or before its start, Kronos refuses the write. A block with no task is not checked:
+  it is stored as typed, so check the dates of your record yourself.
 - `task span move` on a machine span keeps how its end was known (`file`, `typed`) unless
   you pass `--end-source`; an end that was `seen` becomes `typed` when you move it.
 - Projects and tasks must exist first: `project new NAME --source S [--machine] [--min-hours H]
-  [--target-hours H] [--from DATE]` (and the money flags of "Money"), `task new NAME --project P`. Give the rule a `--from` on or
-  before the first day you rebuild.
+  [--target-hours H] [--from DATE]` (and the money flags of "Money"), `task new NAME --project P --from T`. Give the rule a `--from` on or
+  before the first day you rebuild, and the task a `--from` at or before its first span (or move
+  its start with `task start`) **before** writing any span: a task created without it starts now
+  and refuses the past.
 - Income sources are created by the person in the web page (Freelance options). If the one you
   need is missing, ask; do not invent one.
 
@@ -161,9 +177,11 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
      estimated") goes in your report.
 2. `task week <a day of that week>`: see what Kronos already has. Blocks listed with
    `(no task)` that match your record are **adopted**, not added again.
-3. Make sure the project, its rule (`--from` early enough) and the tasks exist.
+3. Make sure the project, its rule (`--from` early enough) and the tasks exist. Create each task
+   with `--from` at or before its first span, or move it with `task start`.
 4. Write the spans, oldest first. Add `--dry-run` to the first one to see the request.
-5. Set what happened to each task: `task submit --on`, `task verdict --on`.
+5. Set what happened to each task: `task submit --at` (a moment after its last span; `--on` is
+   that day at 23:59), `task verdict --on`.
 6. `task week` again and compare with the record: my clock per day, and per task my minutes and
    the machine's. `task show NAME` gives the task's hours as Kronos counts them (overlaps once)
    and what is left to its minimum and target.

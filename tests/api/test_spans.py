@@ -35,8 +35,14 @@ def desk(client, monkeypatch):
             "rule": {"valid_from": "2026-11-01", "counts_machine": True, "min_hours": 4},
         },
     ).json()["id"]
-    a = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task A"}).json()["id"]
-    b = client.post("/api/freelance/tasks", json={"project_id": pid, "name": "task B"}).json()["id"]
+    a = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task A", "started_at": "2026-01-01T00:00"},
+    ).json()["id"]
+    b = client.post(
+        "/api/freelance/tasks",
+        json={"project_id": pid, "name": "task B", "started_at": "2026-01-01T00:00"},
+    ).json()["id"]
     return {"north": north, "south": south, "project": pid, "a": a, "b": b}
 
 

@@ -184,7 +184,7 @@ class TestBackupRoundTripIsIdentity:
     def test_backup_restore_backup_is_identical(self, client):
         _populate(client)
         first = client.get("/api/backup").json()
-        assert first["version"] == 10
+        assert first["version"] == 11
         assert len(first["entries"]) == 4 and len(first["plans"]) == 3
         assert len(first["income_sources"]) == 2 and len(first["freelance_blocks"]) == 3
         assert len(first["freelance_tax_years"]) == 2
