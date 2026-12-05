@@ -57,6 +57,7 @@ from app.schemas import (
     BenchOut,
     ClientTimerIn,
     ClientTimerOut,
+    FreelanceBlockOut,
     FreelanceProjectIn,
     FreelanceProjectOut,
     FreelanceProjectUpdate,
@@ -542,11 +543,26 @@ def rename_task(
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_task(task_id: int, session: Session = Depends(get_session)) -> Response:
-    """Delete a task that holds no time. One with blocks or machine spans is a 409."""
+def delete_task(
+    task_id: int, with_time: bool = False, session: Session = Depends(get_session)
+) -> Response:
+    """Delete a task. One with blocks or machine spans is a 409, unless ``with_time`` is true:
+    then its machine spans and the blocks that are only its own go with it, a block shared with
+    other tasks stays on them (the next one becomes its first), and my running time on it stops
+    without becoming a block. ``GET /tasks/{id}`` lists what goes: its ``blocks`` (those with no
+    ``also`` and no other first task) and its ``machine_spans``."""
     task = _task_or_404(session, task_id)
     if _has_time(session, [task.id]):
-        raise _conflict("this task has time logged to it; it cannot be deleted")
+        if not with_time:
+            raise _conflict("this task has time logged to it; it cannot be deleted")
+        for span in list(task.machine_spans):
+            session.delete(span)
+        for block in task.all_blocks:
+            block.remove_task(task.id)
+            if not block.tasks:
+                session.delete(block)
+        session.flush()
+        session.expire(task)
     for timer in _timers(session):
         if timer.task_id == task.id:
             session.delete(timer)
@@ -847,6 +863,98 @@ def my_time(
         )
         for row, (_, action, cut) in zip(rows, written, strict=True)
     ]
+
+
+# ---------- cutting a span in two ---------------------------------------------------------
+
+
+def _cut_point(start: datetime, end: datetime, at: datetime | None, what: str) -> datetime:
+    """Where ``what`` (a block or a span from ``start`` to ``end``) is cut: ``at``, which must lie
+    strictly inside it, or its middle rounded to 5 minutes. A middle that rounds onto an edge
+    falls back to the middle in whole minutes; when even that leaves a half without a minute the
+    cut is refused."""
+    if at is not None:
+        if not start < at < end:
+            raise _refuse(
+                f"{at.isoformat(sep=' ', timespec='minutes')} is not inside {what} "
+                f"({start.isoformat(sep=' ', timespec='minutes')} to "
+                f"{end.isoformat(sep=' ', timespec='minutes')})"
+            )
+        return at
+    total = int((end - start).total_seconds() // 60)
+    # The middle is base + total / 2 minutes of the start's day, rounded half up to a multiple of 5.
+    base = start.hour * 60 + start.minute
+    mid = (2 * base + total + 5) // 10 * 5
+    rounded = datetime.combine(start.date(), time(0, 0)) + timedelta(minutes=mid)
+    if not start < rounded < end:
+        rounded = start + timedelta(minutes=total // 2)
+    if not start < rounded < end:
+        raise _refuse(f"{what} is too short to cut: a half would be shorter than a minute")
+    return rounded
+
+
+@router.post("/blocks/{block_id}/split", response_model=list[FreelanceBlockOut])
+def split_block(
+    block_id: int, body: AtIn, session: Session = Depends(get_session)
+) -> list[FreelanceBlockOut]:
+    """Cut a block of mine in two at ``at`` (its middle, to 5 minutes, when left out). The block
+    keeps its id and becomes the first half; a new block is the second, on the same day with the
+    same source, tasks (the shared ones too), note, rate and exchange rate. Nothing else moves, so
+    no overlap or range check is needed. A block entered as hours has no times to cut."""
+    block = session.get(FreelanceBlock, block_id)
+    if block is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "block not found")
+    if not (block.start_time and block.end_time):
+        raise _refuse("this block was entered as hours and has no times to cut")
+    start, end = _at(block.date, block.start_time), _at(block.date, block.end_time)
+    cut = _cut_point(start, end, body.at, "the block")
+    cut_text = cut.strftime("%H:%M")
+    second = _copy_of(block, cut_text, block.end_time)
+    block.end_time = cut_text
+    block.minutes = _minute_of(cut_text) - _minute_of(block.start_time)
+    session.add(second)
+    session.commit()
+    session.refresh(block)
+    session.refresh(second)
+    return block_rows(session, [block, second])
+
+
+@router.post("/machine-spans/{span_id}/split", response_model=list[MachineSpanOut])
+def split_span(
+    span_id: int, body: AtIn, session: Session = Depends(get_session)
+) -> list[MachineSpanOut]:
+    """Cut a finished machine span in two at ``at`` (its middle, to 5 minutes, when left out).
+    Both halves keep the task and the label. The first ends at the cut, as an end typed by hand;
+    the second starts there and keeps the original end and how it was known. A span that is still
+    running is a 409: end it first."""
+    span = _span_or_404(session, span_id)
+    if span.ended_at is None:
+        raise _conflict(f"this machine span is still running on {span.task.name!r}; end it first")
+    cut = _cut_point(span.started_at, span.ended_at, body.at, "the machine span")
+    if any(m.started_at == cut and m.label == span.label for m in span.task.machine_spans):
+        which = f" labelled {span.label!r}" if span.label else ""
+        raise _conflict(
+            f"{span.task.name!r} already has a machine span{which} that starts at "
+            f"{cut.isoformat(sep=' ', timespec='minutes')}"
+        )
+    second = MachineSpan(
+        task_id=span.task_id,
+        started_at=cut,
+        ended_at=span.ended_at,
+        end_source=span.end_source,
+        last_seen_at=span.last_seen_at if span.last_seen_at and span.last_seen_at >= cut else None,
+        noticed_at=span.noticed_at,
+        label=span.label,
+    )
+    if span.last_seen_at is not None and span.last_seen_at > cut:
+        span.last_seen_at = None
+    span.ended_at, span.end_source, span.noticed_at = cut, "typed", cut
+    session.add(second)
+    session.commit()
+    session.refresh(span)
+    session.refresh(second)
+    now = _now()
+    return [_span_out(span, now), _span_out(second, now)]
 
 
 # ---------- the machine -----------------------------------------------------------------

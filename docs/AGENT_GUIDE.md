@@ -77,7 +77,8 @@ income source      who pays (hourly rate, currency)
 | `... belongs to another income source than the tasks I am on` | `task here --also` on a task of another source | Plain `task here` (the others stop), or ask |
 | `the time on ... cannot stop there` | Stopping my running time would run over a block | Stop it earlier with `--at`, or move the block |
 | `belongs to another income source` | A block can only take a task of its own source | Use a task of that source |
-| `this task has time logged to it` | Tasks with time are not deleted | Leave it, or give it a verdict |
+| `this task has time logged to it` | The API does not delete a task with time unless it is asked to take the time too | Leave it, give it a verdict, or `task rm` it if the person asked for the time to go |
+| `... is not inside the block (...)` | `task span split --at` on or outside an end of the span | Give a moment between its start and its end, or leave `--at` out |
 
 A refused write changes nothing, so a run that stops halfway can be read back (`task week`) and
 continued. Repeating a command is safe: `task span add` of a block that is already there, on the
@@ -186,6 +187,33 @@ python bin/kronos.py task client 2026-11-24 1:38  # what the client's timer show
    the machine's. `task show NAME` gives the task's hours as Kronos counts them (overlaps once)
    and what is left to its minimum and target.
 7. Report to the person what you wrote, what you adopted, what you could not place and why.
+
+## Gaps, cuts and deleting a task
+
+A gap is the absence of blocks: there is nothing to write. To open a gap inside a block, cut it in
+two and move the halves apart, or `task span rm` it. To say that a stretch of a block was
+something else, cut it where it changes and `task adopt` the piece.
+
+```
+python bin/kronos.py task span split b12                       # cut at the middle, to 5 minutes
+python bin/kronos.py task span split b12 --at 10:30            # cut at 10:30 on the block's day
+python bin/kronos.py task span split m7 --at 2026-11-25T00:00  # a machine span, at a moment
+python bin/kronos.py task rm "task A" --dry-run                # says what would go, sends nothing
+python bin/kronos.py task rm "task A"                          # the task, its machine spans, its blocks
+```
+
+- A cut keeps the first half's id and makes a new second half. The second half has the same task,
+  every shared task, note and rate; for a machine span, the same label and the original end. The
+  cut must lie strictly inside the span. A block given as `--hours` has no times to cut, and a
+  machine span that still runs is refused until it ends. Totals do not change: the same minutes
+  are counted.
+- The first half of a machine span ends at the cut as `typed`; the second keeps how the end was
+  known.
+- `task rm` deletes the task, its machine spans, the blocks that are only its own and my running
+  time on it. A block shared with other tasks stays on them. It prints what went. A plain
+  `DELETE` of the API refuses a task with time (`this task has time logged to it`); the command
+  asks for the time to go with it (`?with_time=true`), so use `--dry-run` first and run it only
+  when the person asked.
 
 ## Two tasks at once
 

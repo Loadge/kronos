@@ -1736,7 +1736,9 @@ def cmd_task_week(ctx: Ctx, args) -> int:
 
 
 def cmd_task_span(ctx: Ctx, args) -> int:
-    return {"add": _span_add, "move": _span_move, "rm": _span_rm}[args.what](ctx, args)
+    return {"add": _span_add, "move": _span_move, "rm": _span_rm, "split": _span_split}[args.what](
+        ctx, args
+    )
 
 
 def _span_add(ctx: Ctx, args) -> int:
@@ -1884,6 +1886,107 @@ def _span_rm(ctx: Ctx, args) -> int:
     ctx.api.call("DELETE", path)
     ctx.emit({"action": "task span rm", "id": f"{kind}{ident}"})
     ctx.say(f"removed   {kind}{ident}")
+    return EXIT_OK
+
+
+def _span_split(ctx: Ctx, args) -> int:
+    """Cut a span in two at --at (its middle, to 5 minutes, when left out)."""
+    raw = args.ref.strip()
+    if args.machine and raw.isdigit():
+        raw = f"m{raw}"
+    kind, ident = span_ref(raw)
+    if args.machine and kind != "m":
+        raise Fail("--machine goes with a machine span (m7), not a block", EXIT_USAGE)
+    if args.start or args.end:
+        raise Fail("split takes --at, not --from or --to", EXIT_USAGE)
+    if kind == "b":
+        b = ctx.api.get(f"/api/freelance/blocks/{ident}")  # a 404 before the backup, not after
+        anchor = date.fromisoformat(b["date"])
+        path = f"/api/freelance/blocks/{ident}/split"
+    else:
+        _task, m = _machine_span(ctx, ident)
+        anchor = date.fromisoformat(m["started_at"][:10])
+        path = f"/api/freelance/machine-spans/{ident}/split"
+    body = {"at": parse_moment(args.at, anchor)} if args.at else {}
+    halves = _write(ctx, "POST", path, body, "task span split")
+    if halves is None:
+        return EXIT_OK
+    ctx.emit({"action": "task span split", "spans": halves})
+    for half in halves:
+        if kind == "b":
+            ctx.say(
+                f"split     b{half['id']} · {half['date']} {half['start_time']}-{half['end_time']}"
+                f" · {fmt_minutes(half['minutes'])}"
+            )
+        else:
+            upto = _when(half["ended_at"])
+            ctx.say(
+                f"split     m{half['id']} · from {_when(half['started_at'])} to {upto}"
+                f" ({half['end_source']}) · {fmt_minutes(half['minutes'])}"
+            )
+    return EXIT_OK
+
+
+def _what_goes_with(t: dict) -> dict:
+    """What deleting task ``t`` takes with it, from its own read: the blocks that are only its
+    own, the machine spans, and the blocks shared with other tasks, which stay on them."""
+    own, shared = [], []
+    for b in t["blocks"]:
+        if b.get("also") or b["task_name"] != t["name"]:
+            shared.append(b)
+        else:
+            own.append(b)
+    return {
+        "blocks": len(own),
+        "block_minutes": sum(b["minutes"] for b in own),
+        "machine_spans": len(t["machine_spans"]),
+        "shared_blocks_kept": len(shared),
+        "running": t["running_since"] is not None,
+    }
+
+
+def _plural(n: int, one: str) -> str:
+    return f"{n} {one}" + ("" if n == 1 else "s")
+
+
+def _goes_text(what: dict) -> str:
+    parts = [
+        f"{_plural(what['blocks'], 'block')} ({fmt_minutes(what['block_minutes'])})",
+        _plural(what["machine_spans"], "machine span"),
+    ]
+    if what["running"]:
+        parts.append("my running time on it")
+    text = ", ".join(parts)
+    if what["shared_blocks_kept"]:
+        kept = what["shared_blocks_kept"]
+        verb = "stays" if kept == 1 else "stay"
+        text += f"; {_plural(kept, 'shared block')} {verb} on the other tasks"
+    return text
+
+
+def cmd_task_rm(ctx: Ctx, args) -> int:
+    """Delete a task with the time on it. My blocks that are only its own and its machine spans
+    go; a block shared with other tasks stays on them."""
+    t = find_task(ctx, args.name, args.project)
+    what = _what_goes_with(t)
+    path = f"/api/freelance/tasks/{t['id']}?with_time=true"
+    if ctx.dry_run:
+        show_request(ctx, "DELETE", path, None)
+        ctx.say(f"would remove  {t['name']} with {_goes_text(what)}")
+        ctx.emit(
+            {
+                "dry_run": True,
+                "action": "task rm",
+                "request": {"method": "DELETE", "path": path, "body": None},
+                "task": t["name"],
+                "removes": what,
+            }
+        )
+        return EXIT_OK
+    ctx.guard_write()  # it deletes: always its own backup on prod
+    ctx.api.call("DELETE", path)
+    ctx.emit({"action": "task rm", "task": t["name"], "removed": what})
+    ctx.say(f"removed   task {t['name']} with {_goes_text(what)}")
     return EXIT_OK
 
 
@@ -2223,8 +2326,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     task = sub.add_parser(
         "task",
-        help="tasks: list, show, new, start, here, leave, machine, submit, verdict, span,"
-        " adopt, day, week",
+        help="tasks: list, show, new, start, here, leave, machine, submit, verdict, rm,"
+        " span, adopt, day, week",
         description="Tasks.",
     )
     _common(task, write=True)
@@ -2287,18 +2390,28 @@ def build_parser() -> argparse.ArgumentParser:
     tv.add_argument("--project", help="when two projects have a task of that name")
     tv.add_argument("--on", metavar="DATE", help="default: today")
     tadd("reopen", cmd_task_reopen, "one step back: off the verdict, or off the submission")
+    tadd(
+        "rm", cmd_task_rm, "delete the task with its machine spans and the blocks that are its own"
+    )
     tsp = tadd(
         "span",
         cmd_task_span,
-        "time of the past: add, move or rm a span of mine or a machine's",
+        "time of the past: add, move, rm or split a span of mine or a machine's",
         named=False,
     )
-    tsp.add_argument("what", choices=("add", "move", "rm"))
-    tsp.add_argument("ref", metavar="NAME|ID", help="add: the task; move, rm: b12 or m7")
+    tsp.add_argument("what", choices=("add", "move", "rm", "split"))
+    tsp.add_argument("ref", metavar="NAME|ID", help="add: the task; move, rm, split: b12 or m7")
     tsp.add_argument("--project", help="(add) when two projects have a task of that name")
     tsp.add_argument("--from", dest="start", metavar="T", help="20:28 or 2026-12-02T20:28")
     tsp.add_argument("--to", dest="end", metavar="T", help="left out on a machine span: it runs")
-    tsp.add_argument("--machine", action="store_true", help="(add) a machine span, not mine")
+    tsp.add_argument(
+        "--machine", action="store_true", help="(add) a machine span, not mine; (split) 7 means m7"
+    )
+    tsp.add_argument(
+        "--at",
+        metavar="T",
+        help="(split) where to cut: 20:28 or 2026-12-02T20:28 (default: middle)",
+    )
     tsp.add_argument("--label", help="(add --machine) which machine: 1A, 1B")
     tsp.add_argument(
         "--end-source",

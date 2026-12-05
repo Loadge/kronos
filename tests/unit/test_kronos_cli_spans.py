@@ -345,6 +345,65 @@ class TestParser:
     def test_guide(self):
         assert parse("guide").func is k.cmd_guide
 
+    def test_span_split(self):
+        s = parse("task", "span", "split", "b12", "--at", "10:30")
+        assert (s.func, s.what, s.ref, s.at, s.machine) == (
+            k.cmd_task_span, "split", "b12", "10:30", False
+        )  # fmt: skip
+        assert parse("task", "span", "split", "m7").at is None
+        assert parse("task", "span", "split", "7", "--machine").machine is True
+
+    def test_rm_takes_a_name_and_flags_before_or_after(self):
+        r = parse("task", "rm", "task A", "--project", "Reviews", "--dry-run", "--json")
+        assert (r.func, r.name, r.project, r.dry_run, r.json) == (
+            k.cmd_task_rm, "task A", "Reviews", True, True
+        )  # fmt: skip
+        assert parse("--target", "prod", "task", "rm", "task A").target == "prod"
+        with pytest.raises(SystemExit) as exc:
+            parse("task", "rm")
+        assert exc.value.code == 2
+
+
+class TestWhatDeletingATaskTakes:
+    def _task(self, **extra) -> dict:
+        own = {"id": 1, "minutes": 60, "task_name": "task A", "also": []}
+        shared = {
+            "id": 2,
+            "minutes": 30,
+            "task_name": "task A",
+            "also": [{"task_id": 9, "task_name": "task B"}],
+        }
+        second_of = {"id": 3, "minutes": 15, "task_name": "task B", "also": []}
+        return {
+            "name": "task A",
+            "blocks": [own, shared, second_of],
+            "machine_spans": [{"id": 4}, {"id": 5}],
+            "running_since": None,
+            **extra,
+        }
+
+    def test_blocks_of_its_own_machine_spans_and_the_shared_ones_that_stay(self):
+        assert k._what_goes_with(self._task()) == {
+            "blocks": 1,
+            "block_minutes": 60,
+            "machine_spans": 2,
+            "shared_blocks_kept": 2,
+            "running": False,
+        }
+
+    def test_the_sentence(self):
+        what = k._what_goes_with(self._task(running_since="2026-12-02T09:00:00"))
+        assert k._goes_text(what) == (
+            "1 block (1:00), 2 machine spans, my running time on it; "
+            "2 shared blocks stay on the other tasks"
+        )
+
+    def test_a_task_with_nothing(self):
+        what = k._what_goes_with(
+            {"name": "task A", "blocks": [], "machine_spans": [], "running_since": None}
+        )
+        assert k._goes_text(what) == "0 blocks (0:00), 0 machine spans"
+
 
 class _NoServer:
     """A context that must not be touched: these refusals come before any request."""
@@ -384,6 +443,20 @@ class TestRefusalsBeforeAnyRequest:
         with pytest.raises(k.Fail) as exc:
             k.cmd_task_span(_NoServer(), parse("task", "span", "move", "7", "--to", "10:00"))
         assert exc.value.code == k.EXIT_USAGE
+
+    @pytest.mark.parametrize(
+        ("argv", "words"),
+        [
+            (["7"], "expected a span id like b12 or m7"),
+            (["b7", "--machine"], "--machine goes with a machine span"),
+            (["b7", "--to", "10:00"], "split takes --at"),
+        ],
+    )
+    def test_split_refusals_come_before_any_request(self, argv, words):
+        with pytest.raises(k.Fail) as exc:
+            k.cmd_task_span(_NoServer(), parse("task", "span", "split", *argv))
+        assert exc.value.code == k.EXIT_USAGE
+        assert words in str(exc.value)
 
     @pytest.mark.parametrize("total", ["98", "1.38", "1:7", "abc", "1:60", ""])
     def test_client_total_must_be_h_mm_or_none(self, total):

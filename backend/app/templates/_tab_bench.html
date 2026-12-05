@@ -39,7 +39,7 @@
               <template x-for="(m, i) in benchV.mids" :key="i"><i class="bn-mid" data-testid="bn-mid" aria-hidden="true" :class="{ 'is-end': m.end }" :style="{ left: m.left }"><b x-text="m.label"></b></i></template>
 {% endmacro %}
 <template x-if="tab==='tasks'">
-<section aria-label="Tasks" @keydown.escape="benchEsc($event)">
+<section aria-label="Tasks" @keydown.escape="benchEsc($event)" @keydown.s="benchSplitKey($event)">
   <header class="page-head">
     <div class="page-head-title"><h2>Tasks</h2></div>
     <div class="page-head-controls">
@@ -142,7 +142,7 @@
       </template>
 
       <template x-for="c in g.cards" :key="c.id">
-        <article class="bn-card" :class="'bn-c' + c.color" data-testid="bn-task" :data-task="c.id" :aria-label="c.name">
+        <article class="bn-card" :class="['bn-c' + c.color, c.gone ? 'is-gone' : '']" data-testid="bn-task" :data-task="c.id" :aria-label="c.name">
           <div class="bn-top">
             <i class="bn-sq" aria-hidden="true"></i>
             <span class="bn-name" x-text="c.name"></span>
@@ -151,7 +151,17 @@
             <span class="bn-hrs metric" data-testid="bn-hours" x-text="c.hours"></span>
             <template x-if="c.target"><span class="bn-of metric" x-text="'/ ' + c.target"></span></template>
             <button type="button" class="bn-icon" title="Copy the log" :aria-label="'Copy the log of ' + c.name" @click="benchCopyLog(c.id)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button>
+            <button type="button" class="bn-icon" data-testid="bn-del-open" :data-del-open="c.id" title="Delete task" aria-label="Delete task" :aria-expanded="benchDelFor === c.id ? 'true' : 'false'" @click="benchDeleteOpen(c)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4M6.5 6.5v5M9.5 6.5v5"/></svg></button>
           </div>
+
+          <template x-if="benchDelFor === c.id">
+            <div class="bn-row bn-del" data-testid="bn-del" role="group" aria-label="Delete task">
+              <span x-text="benchDelText"></span>
+              <span class="bn-spacer"></span>
+              <button type="button" class="bn-btn bn-btn--sm btn-danger" data-testid="bn-del-go" @click="benchDeleteGo(c)">Delete</button>
+              <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-del-cancel" :data-del-cancel="c.id" @click="benchDeleteCancel()">Cancel</button>
+            </div>
+          </template>
 
           <!-- where it began: the text opens a row to move it -->
           <div class="bn-when">
@@ -177,7 +187,7 @@
             {{ axis_layers() }}
             <template x-if="c.preOn"><i class="bn-pre" data-testid="bn-pre" aria-hidden="true" :style="{ width: c.pre }"></i></template>
             <template x-for="s in c.spans" :key="s.key">
-              <div class="bn-sp" :class="{ 'is-sel': s.sel, 'is-drag': s.drag }" :data-kind="s.kind" :data-id="s.id" :data-running="s.running ? '1' : null" :style="{ left: s.left, width: s.width }">
+              <div class="bn-sp" :class="{ 'is-sel': s.sel, 'is-drag': s.drag }" :data-kind="s.kind" :data-id="s.id" :data-running="s.running ? '1' : null" :data-seam="s.seam" :style="{ left: s.left, width: s.width }">
                 <template x-if="s.shared"><i class="bn-share" data-testid="bn-shared" aria-hidden="true"></i></template>
                 <template x-if="s.pick">
                   <button type="button" class="bn-sp-b" :aria-label="s.aria" :aria-pressed="s.sel ? 'true' : 'false'" @click="benchPick(s)"></button>
@@ -202,6 +212,7 @@
                 <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-kind-me" :aria-pressed="c.edit.kind === 'me' ? 'true' : 'false'" :disabled="c.edit.kind !== 'me' && !c.edit.canKind" :title="c.edit.kind !== 'me' && !c.edit.canKind ? c.edit.kindTip : null" @click="benchKind(c, 'me')">You</button>
                 <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-kind-machine" :aria-pressed="c.edit.kind === 'machine' ? 'true' : 'false'" :disabled="c.edit.kind !== 'machine' && !c.edit.canKind" :title="c.edit.kind !== 'machine' && !c.edit.canKind ? c.edit.kindTip : null" @click="benchKind(c, 'machine')">Machine</button>
               </div>
+              <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-split" :disabled="!c.edit.canSplit" :title="c.edit.splitTip" @click="benchSplit(c)">Split</button>
               <div class="bn-times">
               <template x-if="!c.edit.dt"><input type="time" class="bn-time" aria-label="Start time" :value="benchVal($el, c.edit.start)" @change="benchEditTime(c, 's', $event)"></template>
               <template x-if="c.edit.dt"><input type="datetime-local" class="bn-time bn-time--dt" aria-label="Start time" :value="benchVal($el, c.edit.start)" @change="benchEditTime(c, 's', $event)"></template>
@@ -295,9 +306,18 @@
       <span class="bn-subtext" x-text="s.text"></span>
       <span class="bn-spacer"></span>
       <button type="button" class="bn-icon" title="Copy the log" :aria-label="'Copy the log of ' + s.name" @click="benchCopyLog(s.id)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button>
+      <button type="button" class="bn-icon" data-testid="bn-del-open" :data-del-open="s.id" title="Delete task" aria-label="Delete task" :aria-expanded="benchDelFor === s.id ? 'true' : 'false'" @click="benchDeleteOpen(s)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9L12 4M6.5 6.5v5M9.5 6.5v5"/></svg></button>
       <button type="button" class="bn-btn bn-btn--sm" @click="benchVerdict(s, 'accepted')">Accepted</button>
       <button type="button" class="bn-btn bn-btn--sm" @click="benchVerdict(s, 'rejected')">Rejected</button>
       <button type="button" class="bn-btn bn-btn--sm" @click="benchReopen(s)">Reopen</button>
+      <template x-if="benchDelFor === s.id">
+        <div class="bn-del bn-del--line" data-testid="bn-del" role="group" aria-label="Delete task">
+          <span x-text="benchDelText"></span>
+          <span class="bn-spacer"></span>
+          <button type="button" class="bn-btn bn-btn--sm btn-danger" data-testid="bn-del-go" @click="benchDeleteGo(s)">Delete</button>
+          <button type="button" class="bn-btn bn-btn--sm" data-testid="bn-del-cancel" :data-del-cancel="s.id" @click="benchDeleteCancel()">Cancel</button>
+        </div>
+      </template>
     </div>
   </template>
 </div>

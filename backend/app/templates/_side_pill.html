@@ -1,0 +1,8 @@
+{# The one Employee/Freelance pill of the app. Drawn where a page has both sides (Weeks, Year), only once an income
+   source exists. The choice is `side` (app.js): one for every page, kept in the browser. `pill_label` names the group. #}
+<template x-if="hasFreelance()">
+  <div class="seg-toggle hm-switch side-pill" role="radiogroup" aria-label="{{ pill_label }}" :data-side="daysMode">
+    <button type="button" role="radio" :aria-checked="daysMode === 'employee' ? 'true' : 'false'" :class="daysMode === 'employee' ? 'on' : ''" @click="setSide('employee')"><span aria-hidden="true">👔</span> Employee</button>
+    <button type="button" role="radio" :aria-checked="daysMode === 'freelance' ? 'true' : 'false'" :class="daysMode === 'freelance' ? 'on' : ''" @click="setSide('freelance')"><span aria-hidden="true">⚡</span> Freelance</button>
+  </div>
+</template>

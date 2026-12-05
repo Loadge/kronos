@@ -46,12 +46,7 @@
       </div>
       <button type="button" class="head-btn pdf-btn" @click="openPdfModal()" :title="daysMode === 'freelance' ? 'Printable freelance timesheet' : 'Printable timesheet'" x-text="daysMode === 'freelance' ? '⚡ PDF' : 'PDF'"></button>
       <!-- 👔 Employee · ⚡ Freelance, the same pill as Analytics, just left of the year — only once an income source exists. -->
-      <template x-if="hasFreelance()">
-        <div class="seg-toggle hm-switch" role="radiogroup" aria-label="Weeks of">
-          <button type="button" role="radio" :aria-checked="daysMode === 'employee' ? 'true' : 'false'" :class="daysMode === 'employee' ? 'on' : ''" @click="setDaysMode('employee')"><span aria-hidden="true">👔</span> Employee</button>
-          <button type="button" role="radio" :aria-checked="daysMode === 'freelance' ? 'true' : 'false'" :class="daysMode === 'freelance' ? 'on' : ''" @click="setDaysMode('freelance')"><span aria-hidden="true">⚡</span> Freelance</button>
-        </div>
-      </template>
+      {% with pill_label="Weeks of" %}{% include "_side_pill.html" %}{% endwith %}
       <!-- the year, or every year -->
       <button type="button" class="year-all" :class="daysYear === 'all' ? 'on' : ''" @click="daysToggleAll()" :aria-pressed="daysYear === 'all' ? 'true' : 'false'" title="Every year">All</button>
       <nav class="year-step" :class="daysYear === 'all' ? 'is-off' : ''" aria-label="Weeks year">

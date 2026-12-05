@@ -14,12 +14,7 @@
       <template x-if="hasFreelance()">
         <a href="/api/freelance/payouts.csv" role="button" class="head-btn" download><span aria-hidden="true">⚡</span> Payouts CSV</a>
       </template>
-      <template x-if="hasFreelance()">
-        <div class="seg-toggle hm-switch" role="radiogroup" aria-label="Heatmap shows">
-          <button type="button" role="radio" :aria-checked="hmMode === 'employee' ? 'true' : 'false'" :class="hmMode === 'employee' ? 'on' : ''" @click="hmMode = 'employee'"><span aria-hidden="true">👔</span> Employee</button>
-          <button type="button" role="radio" :aria-checked="hmMode === 'freelance' ? 'true' : 'false'" :class="hmMode === 'freelance' ? 'on' : ''" @click="hmMode = 'freelance'"><span aria-hidden="true">⚡</span> Freelance</button>
-        </div>
-      </template>
+      {% with pill_label="Heatmap shows" %}{% include "_side_pill.html" %}{% endwith %}
       <nav class="year-step" aria-label="Year selector">
         <button type="button" @click="anStepYear(-1)" aria-label="Previous year">‹</button>
         <span class="year-step-v" x-text="analyticsYear"></span>
@@ -90,12 +85,7 @@
         </div>
       </template>
       <div class="an-minibar-ctl">
-      <template x-if="hasFreelance()">
-        <div class="seg-toggle hm-switch" role="radiogroup" aria-label="Heatmap shows">
-          <button type="button" role="radio" :aria-checked="hmMode === 'employee' ? 'true' : 'false'" :class="hmMode === 'employee' ? 'on' : ''" @click="hmMode = 'employee'"><span aria-hidden="true">👔</span> Employee</button>
-          <button type="button" role="radio" :aria-checked="hmMode === 'freelance' ? 'true' : 'false'" :class="hmMode === 'freelance' ? 'on' : ''" @click="hmMode = 'freelance'"><span aria-hidden="true">⚡</span> Freelance</button>
-        </div>
-      </template>
+      {% with pill_label="Heatmap shows" %}{% include "_side_pill.html" %}{% endwith %}
       <nav class="year-step" aria-label="Year selector">
         <button type="button" @click="anStepYear(-1)" aria-label="Previous year">‹</button>
         <span class="year-step-v" x-text="analyticsYear"></span>

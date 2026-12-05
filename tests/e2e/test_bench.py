@@ -1854,3 +1854,238 @@ def test_a_drag_keeps_the_axis_it_began_with_and_the_folds_are_drawn_again_when_
         "els => els.map(e => e.style.left + '/' + e.style.width)"
     )
     assert folds_after != folds_before
+
+
+# ── Split, and deleting a task ────────────────────────────────────────────────────────────────
+
+
+def _split_button(page, task_id: int):
+    return _edit(page, task_id).get_by_test_id("bn-split")
+
+
+def _ids(rows: list[dict]) -> list[int]:
+    return sorted(r["id"] for r in rows)
+
+
+def test_split_cuts_a_block_of_mine_on_a_five_minute_mark_and_undo_makes_it_one_again(
+    page, bench_url
+):
+    a, _ = make_tasks(bench_url)
+    source = api(bench_url, "GET", "/api/freelance/sources")[0]["id"]
+    whole = api(
+        bench_url,
+        "POST",
+        "/api/freelance/blocks",
+        {
+            "date": DAY,
+            "source_id": source,
+            "start_time": "08:00",
+            "end_time": "08:50",
+            "notes": "first pass",
+            "task_id": a,
+            "rate": 75,
+        },
+    )
+    open_bench(page, bench_url)
+    _mine(page, a).click()
+    _split_button(page, a).click()
+    expect(toast(page)).to_have_text("Split")
+
+    halves = sorted(_blocks(bench_url, a), key=lambda b: b["start_time"])
+    assert [(h["start_time"], h["end_time"]) for h in halves] == [
+        ("08:00", "08:25"),
+        ("08:25", "08:50"),
+    ]
+    assert all(int(h["start_time"][3:]) % 5 == 0 for h in halves)
+    assert sum(h["minutes"] for h in halves) == 50  # the same time as before
+    assert halves[0]["id"] == whole["id"]
+    assert [(h["notes"], h["rate"]) for h in halves] == [("first pass", 75)] * 2
+    # the second half is the selected one
+    expect(card(page, a).locator(".bn-sp.is-sel")).to_have_attribute(
+        "data-id", str(halves[1]["id"])
+    )
+    expect(_edit(page, a).get_by_label("Start time")).to_have_value("08:25")
+
+    page.locator(".ribbon-action").click()  # Undo
+    expect(card(page, a).locator(".bn-sp[data-kind=me]")).to_have_count(1)
+    (back,) = _blocks(bench_url, a)
+    assert (back["id"], back["start_time"], back["end_time"], back["minutes"]) == (
+        whole["id"],
+        "08:00",
+        "08:50",
+        50,
+    )
+    assert (back["notes"], back["rate"]) == ("first pass", 75)
+    expect(card(page, a).locator(".bn-sp.is-sel")).to_have_attribute("data-id", str(whole["id"]))
+
+
+def test_split_cuts_a_machine_span_and_undo_gives_back_every_old_field(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    api(
+        bench_url,
+        "POST",
+        f"/api/freelance/tasks/{a}/machine/start",
+        {"at": at("07:00"), "label": "gpu"},
+    )
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/machine/seen?label=gpu", {"at": at("08:00")})
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/machine/end?label=gpu", {"source": "seen"})
+    before = task_of(bench_url, a)["machine_spans"][0]
+    open_bench(page, bench_url)
+    _machine(page, a).click()
+    _split_button(page, a).click()
+    expect(toast(page)).to_have_text("Split")
+
+    spans = sorted(task_of(bench_url, a)["machine_spans"], key=lambda s: s["started_at"])
+    assert [(s["started_at"][:16], s["ended_at"][:16]) for s in spans] == [
+        (at("07:00"), at("07:30")),
+        (at("07:30"), at("08:00")),
+    ]
+    assert sum(s["minutes"] for s in spans) == before["minutes"] == 60
+    assert spans[0]["id"] == before["id"]
+    expect(card(page, a).locator(".bn-sp.is-sel[data-kind=machine]")).to_have_attribute(
+        "data-id", str(spans[1]["id"])
+    )
+
+    page.locator(".ribbon-action").click()  # Undo
+    expect(card(page, a).locator(".bn-sp[data-kind=machine]")).to_have_count(1)
+    (after,) = task_of(bench_url, a)["machine_spans"]
+    keys = ("id", "started_at", "ended_at", "end_source", "last_seen_at", "noticed_at", "label")
+    assert {k: after[k] for k in keys} == {k: before[k] for k in keys}
+
+
+def test_split_is_off_on_a_short_span_and_on_a_machine_that_runs(page, bench_url):
+    a, b = make_tasks(bench_url)
+    _block(bench_url, a, "08:00", "08:09")
+    _block(bench_url, b, "08:20", "08:30")
+    api(bench_url, "POST", f"/api/freelance/tasks/{b}/machine/start", {"at": at("09:30")})
+    open_bench(page, bench_url)
+    _mine(page, a).click()
+    expect(_split_button(page, a)).to_be_disabled()
+    expect(_split_button(page, a)).to_have_attribute("title", "Under 10 minutes")
+    _mine(page, b).click()
+    expect(_split_button(page, b)).to_be_enabled()
+    _machine(page, b).click()
+    expect(_split_button(page, b)).to_be_disabled()
+    expect(_split_button(page, b)).to_have_attribute("title", "Still running")
+    # a disabled button writes nothing
+    _mine(page, a).click()
+    _split_button(page, a).click(force=True)
+    assert len(_blocks(bench_url, a)) == 1
+
+
+def test_the_s_key_cuts_the_selected_span_and_is_the_pages_own_when_none_is(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    _mine(page, a).click()
+    page.keyboard.press("s")
+    expect(toast(page)).to_have_text("Split")
+    assert _span_times(_blocks(bench_url, a)) == [("08:00", "08:30"), ("08:30", "09:00")]
+    # nothing selected: S is Settings, as everywhere
+    page.keyboard.press("Escape")
+    expect(_edit(page, a)).to_have_count(0)
+    page.keyboard.press("s")
+    page.wait_for_function("location.hash === '#settings'")
+    assert len(_blocks(bench_url, a)) == 2
+
+
+def test_there_is_no_third_kind_and_no_empty_button(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    _block(bench_url, a, "08:00", "09:00")
+    open_bench(page, bench_url)
+    _mine(page, a).click()
+    edit = _edit(page, a)
+    expect(edit).to_be_visible()
+    assert edit.get_by_role("group", name="Whose time").get_by_role("button").all_inner_texts() == [
+        "You",
+        "Machine",
+    ]
+    expect(page.get_by_role("button", name="Empty")).to_have_count(0)
+    assert "Empty" not in edit.inner_text()
+
+
+def _own_and_shared(url: str, a: int, b: int) -> int:
+    """Task A: two blocks of its own, a machine span, and a block it shares with task B."""
+    _block(url, a, "08:00", "08:20")
+    _block(url, a, "08:30", "08:50")
+    _write_machine(url, a, at("07:00"), at("07:30"))
+    return _share(url, a, "09:00", "09:30", others=[b])
+
+
+def test_delete_task_asks_with_the_count_of_what_goes_and_cancel_and_escape_leave_everything(
+    page, bench_url
+):
+    a, b = make_tasks(bench_url)
+    _own_and_shared(bench_url, a, b)
+    open_bench(page, bench_url)
+    opener = card(page, a).get_by_test_id("bn-del-open")
+    expect(opener).to_have_accessible_name("Delete task")
+    opener.click()
+    ask = card(page, a).get_by_test_id("bn-del")
+    # the shared block stays on task B, so it is not in the count
+    expect(ask).to_contain_text("Delete task A, its 2 blocks and 1 machine span?")
+    expect(ask.get_by_test_id("bn-del-cancel")).to_be_focused()
+    ask.get_by_test_id("bn-del-cancel").click()
+    expect(ask).to_have_count(0)
+    expect(opener).to_be_focused()
+    assert len(_blocks(bench_url, a)) == 3
+    assert len(task_of(bench_url, a)["machine_spans"]) == 1
+
+    opener.click()
+    expect(ask).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(ask).to_have_count(0)
+    expect(opener).to_be_focused()
+    assert task_of(bench_url, a)["name"] == "task A"
+    assert len(_blocks(bench_url, a)) == 3
+    # the other task has no question of its own open
+    expect(card(page, b).get_by_test_id("bn-del")).to_have_count(0)
+
+
+def test_delete_task_removes_it_with_its_own_time_and_a_shared_block_stays_on_the_other(
+    page, bench_url
+):
+    a, b = make_tasks(bench_url)
+    shared = _own_and_shared(bench_url, a, b)
+    open_bench(page, bench_url)
+    card(page, a).get_by_test_id("bn-del-open").click()
+    card(page, a).get_by_test_id("bn-del").get_by_test_id("bn-del-go").click()
+    expect(toast(page)).to_have_text("Deleted task A")
+    expect(card(page, a)).to_have_count(0)
+    expect(card(page, b)).to_have_count(1)
+    assert httpx.get(f"{bench_url}/api/freelance/tasks/{a}").status_code == 404
+    left = api(bench_url, "GET", "/api/freelance/blocks")
+    assert [(x["id"], x["task_id"], x["start_time"]) for x in left] == [(shared, b, "09:00")]
+    assert task_of(bench_url, b)["machine_spans"] == []
+    assert not page.locator(".ribbon-action").is_visible()  # no Undo to offer
+
+
+def test_delete_task_names_the_time_running_on_it_and_makes_no_block_of_it(page, bench_url):
+    a, _ = make_tasks(bench_url)
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("09:00")})
+    open_bench(page, bench_url)
+    card(page, a).get_by_test_id("bn-del-open").click()
+    ask = card(page, a).get_by_test_id("bn-del")
+    expect(ask).to_contain_text("Delete task A and the time running on it?")
+    ask.get_by_test_id("bn-del-go").click()
+    expect(card(page, a)).to_have_count(0)
+    assert api(bench_url, "GET", "/api/freelance/timer") is None
+    assert api(bench_url, "GET", "/api/freelance/blocks") == []
+
+
+def test_a_submitted_line_is_deleted_with_the_same_question(page, bench_url):
+    (a,) = make_tasks(
+        bench_url,
+        rule={"valid_from": "2026-11-01", "counts_machine": True},
+        names=("task A",),
+    )
+    _block(bench_url, a, "08:00", "09:00")
+    api(bench_url, "POST", f"/api/freelance/tasks/{a}/submit", {})
+    open_bench(page, bench_url)
+    row = page.get_by_test_id("bn-submitted")
+    row.get_by_test_id("bn-del-open").click()
+    expect(row.get_by_test_id("bn-del")).to_contain_text("Delete task A and its 1 block?")
+    row.get_by_test_id("bn-del-go").click()
+    expect(page.get_by_test_id("bn-submitted")).to_have_count(0)
+    assert httpx.get(f"{bench_url}/api/freelance/tasks/{a}").status_code == 404
+    assert api(bench_url, "GET", "/api/freelance/blocks") == []

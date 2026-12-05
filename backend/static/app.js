@@ -120,6 +120,11 @@ const _pay = { want: {}, timers: {}, live: {}, retried: {}, inflight: 0, queue: 
 // What was typed in a payout row and not confirmed is kept in the browser. What is read back is not trusted: only
 // drafts of the right shape come in here; the ones of a source or account that is gone are dropped once those are
 // loaded (_payDraftsCheck). Blocked storage is the same as none.
+// Which side of the app is shown, Employee or Freelance: one choice for every page that has both, kept in the browser.
+const SIDE_KEY = 'kronos.side';
+function readSide() {
+  try { return localStorage.getItem(SIDE_KEY) === 'freelance' ? 'freelance' : 'employee'; } catch { return 'employee'; }
+}
 const PAY_DRAFTS_KEY = 'k-pay-drafts';
 function payStoredDrafts() {
   let raw = null;
@@ -303,7 +308,13 @@ function app() {
     pdfModal: { open: false, kind: 'employee', preset: 'this_month', from: '', to: '', detail: 'full', hours: 'dec', theme: 'light', notes: false, sign: false },
 
     // ---------- days list -----------------------------------------------
-    daysMode: 'employee',      // 'employee' | 'freelance' (the sub-tabs, once a source exists)
+    side: readSide(),          // 'employee' | 'freelance': the one pill of Weeks and Year, as stored
+    // What the pages read: the stored side, but employee while there is no income source (the stored one is left alone).
+    // `daysMode` and `hmMode` are the two names the pages already used; both are this.
+    get daysMode() { return this.hasFreelance() ? this.side : 'employee'; },
+    set daysMode(v) { this.setSide(v); },
+    get hmMode() { return this.daysMode; },
+    set hmMode(v) { this.setSide(v); },
     daysSources: [],           // source ids included in the freelance view (none, one, several, all)
     _daysYearMemo: null,       // the year "All" goes back to
     _daysSourcesInit: false,
@@ -3375,13 +3386,14 @@ function app() {
     },
 
     // ── Days · ⚡ Freelance: the blocks, filtered by year, note and the sources ticked ──
-    setDaysMode(mode) {
-      this.daysMode = mode;
-      if (mode === 'freelance') this._daysSourcesReady();
+    setSide(side) {
+      this.side = side === 'freelance' ? 'freelance' : 'employee';
+      try { localStorage.setItem(SIDE_KEY, this.side); } catch { /* storage may be blocked */ }
+      if (this.side === 'freelance') this._daysSourcesReady();
     },
     // Every source is in until the user unticks one.
     _daysSourcesReady() {
-      if (!this._daysSourcesInit) { this.daysSources = this.sources.map(s => s.id); this._daysSourcesInit = true; }
+      if (!this._daysSourcesInit && this.sources.length) { this.daysSources = this.sources.map(s => s.id); this._daysSourcesInit = true; }
     },
     daysToggleSource(id) {
       this._daysSourcesReady();
@@ -5493,6 +5505,7 @@ function app() {
         if (sourcesOk && accountsOk) { _pay.sourcesOk = true; this._payDraftsCheck(); }
       });
       if (this.flForm.source_id == null || !this.sourceById(this.flForm.source_id)) this.flForm.source_id = this.defaultSource()?.id ?? null;
+      if (this.side === 'freelance') this._daysSourcesReady();   // the side was stored: its sources are ticked as soon as they are known
     },
 
     // ---------- money --------------------------------------------------------
@@ -6554,7 +6567,6 @@ function app() {
     // =====================================================================
     // freelance — analytics
     // =====================================================================
-    hmMode: 'employee',
     // Freelance hours of a day on the heatmap: four shades of brass.
     flLevelCls(hours) { return hours <= 0 ? 'hm-empty' : hours < 1 ? 'hm-fl hm-fl-1' : hours < 2 ? 'hm-fl hm-fl-2' : hours < 4 ? 'hm-fl hm-fl-3' : 'hm-fl hm-fl-4'; },
     anFlVisible() {

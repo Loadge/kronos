@@ -1255,6 +1255,13 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
   cursor: pointer;
 }
 .seg-toggle button.on { background: var(--k-brass); color: var(--k-bg); }
+/* the Employee/Freelance pill of the whole app: two equal halves and one knob that slides between them */
+.seg-toggle.side-pill { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; }
+.side-pill::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 50%; background: var(--k-brass); border-radius: 999px; transform: translateX(0); transition: transform 180ms ease-out; }
+.side-pill[data-side="freelance"]::before { transform: translateX(100%); }
+.seg-toggle.side-pill button { position: relative; z-index: 1; white-space: nowrap; transition: color 180ms ease-out; }
+.seg-toggle.side-pill button.on { background: transparent; }
+@media (prefers-reduced-motion: reduce) { .side-pill::before, .seg-toggle.side-pill button { transition: none; } }
 
 .plan-layout {
   display: grid;
@@ -6135,7 +6142,7 @@ body.dragging-acct .slot.over {
 .bn-ghead { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.6rem; }
 .bn-gname { font-variant: small-caps; letter-spacing: 0.06em; color: var(--k-text); font-size: 0.9rem; }
 .bn-rule { color: var(--k-muted); font-size: 0.78rem; }
-.bn-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--k-muted); font-size: 0.95rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), border-color var(--k-transition-fast), transform 0.12s ease-out; }
+.bn-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--k-muted); font-size: 0.95rem; line-height: 1; cursor: pointer; transition: color var(--k-transition-fast), border-color var(--k-transition-fast), transform 0.12s ease-out; }
 .bn-icon:hover, .bn-icon:focus-visible, .bn-icon[aria-expanded="true"] { background: transparent; color: var(--k-brass); border-color: color-mix(in srgb, var(--k-brass) 45%, transparent); }
 .bn-icon:active { transform: scale(0.9); }
 
@@ -6214,6 +6221,20 @@ body.dragging-acct .slot.over {
 .bn .bn-kind[role="group"] > * { margin: 0; width: auto; }
 .bn-kind .bn-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .bn-to, .bn-etext { color: var(--k-muted); }
+/* the danger look of the app (.btn-danger), at the size of a bench button */
+.bn-btn.btn-danger { background: var(--k-deficit); border-color: var(--k-deficit); color: var(--k-bg); font-weight: 700; }
+.bn-btn.btn-danger:hover { background: color-mix(in srgb, var(--k-deficit) 85%, black); border-color: color-mix(in srgb, var(--k-deficit) 85%, black); color: var(--k-bg); }
+.bn-del { flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; padding: 0.4rem 0.5rem; }
+.bn-del--line { display: flex; flex: 1 0 100%; font-size: 0.85rem; color: var(--k-text); animation: bn-in 0.25s ease-out both; }
+.bn-del > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+/* a task that was deleted: its card folds away */
+.bn-card.is-gone { overflow: hidden; animation: bn-out 0.24s ease-in both; }
+@keyframes bn-out { from { opacity: 1; max-height: 40rem; } to { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; margin-top: 0; border-width: 0; } }
+/* a span just cut: a 2px seam opens at the cut and settles */
+.bn-sp[data-seam="l"] { animation: bn-grow 0.4s ease-out both, bn-seam-l 0.9s ease-out; }
+.bn-sp[data-seam="r"] { animation: bn-grow 0.4s ease-out both, bn-seam-r 0.9s ease-out; }
+@keyframes bn-seam-l { 0% { clip-path: inset(0); } 35% { clip-path: inset(0 1px 0 0); } 100% { clip-path: inset(0); } }
+@keyframes bn-seam-r { 0% { clip-path: inset(0); } 35% { clip-path: inset(0 0 0 1px); } 100% { clip-path: inset(0); } }
 .bn-edit .bn-time { color: var(--k-text); }
 
 .bn-form { background: var(--k-surface); border: 1px solid var(--k-border); border-radius: 10px; padding: 0.75rem 0.9rem; margin: 0 0 0.9rem; animation: bn-in 0.25s ease-out both; }
@@ -6265,6 +6286,11 @@ body.dragging-acct .slot.over {
   .bn-h--e::before { left: 6px; }
   .bn-ctl input { height: 2.5rem; }
   .bn-icon { width: 2.5rem; height: 2.5rem; }
+  /* the head is two lines: who it is, then the hours and the small buttons at the right */
+  .bn-top { flex-wrap: wrap; row-gap: 0.2rem; }
+  .bn-name { flex: 0 1 auto; min-width: 4ch; }
+  .bn-top .bn-spacer { flex: 1 0 100%; height: 0; }
+  .bn-top .bn-hrs { margin-left: auto; }
   .bn-step { height: 2.5rem; }
   .bn-step button { width: 2.5rem; }
   .bn-fields { grid-template-columns: 1fr; }

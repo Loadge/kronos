@@ -539,6 +539,174 @@ class TestMovingAndRemoving:
         assert not (run.backups / "prod").exists()
 
 
+class TestSplitting:
+    def test_a_block_is_cut_in_the_middle_and_keeps_its_task_and_note(self, run, desk, base_url):
+        (b,) = _add(
+            run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00", "--note", "late"
+        )
+        out = run("task", "span", "split", b).stdout
+        assert out.splitlines() == [
+            f"split     {b} · {MON} 10:00-10:30 · 0:30",
+            f"split     b{int(b[1:]) + 1} · {MON} 10:30-11:00 · 0:30",
+        ]
+        spans = _spans(base_url)
+        assert [(s["start"][11:16], s["end"][11:16], s["minutes"]) for s in spans] == [
+            ("10:00", "10:30", 30),
+            ("10:30", "11:00", 30),
+        ]
+        assert {(s["task_name"], s["notes"]) for s in spans} == {("cli task A", "late")}
+        assert _task(run, "cli task A")["my_minutes"] == 60
+
+    def test_a_block_is_cut_at_a_given_time_of_its_own_day(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        doc = json.loads(run("--json", "task", "span", "split", b, "--at", "10:12").stdout)
+        assert doc["action"] == "task span split"
+        assert [(x["start_time"], x["end_time"], x["minutes"]) for x in doc["spans"]] == [
+            ("10:00", "10:12", 12),
+            ("10:12", "11:00", 48),
+        ]
+        assert doc["spans"][0]["id"] == int(b[1:])
+
+    def test_a_machine_span_is_cut_and_the_halves_keep_the_label_and_the_end(
+        self, run, desk, base_url
+    ):
+        (m,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
+            "--label", "1A", "--end-source", "file",
+        )  # fmt: skip
+        out = run("task", "span", "split", m, "--at", "10:20").stdout.splitlines()
+        assert out[0].startswith(f"split     {m} · from {MON} 10:00 to {MON} 10:20 (typed)")
+        assert out[1].endswith(f"from {MON} 10:20 to {MON} 11:00 (file) · 0:40")
+        spans = _spans(base_url)
+        assert [(s["start"][11:16], s["end"][11:16], s["end_source"]) for s in spans] == [
+            ("10:00", "10:20", "typed"),
+            ("10:20", "11:00", "file"),
+        ]
+        assert {s["label"] for s in spans} == {"1A"}
+        assert _task(run, "cli task A")["machine_minutes"] == 60
+
+    def test_a_machine_span_can_be_named_with_machine_and_its_number(self, run, desk, base_url):
+        (m,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00"
+        )
+        run("task", "span", "split", m[1:], "--machine")
+        assert [s["start"][11:16] for s in _spans(base_url)] == ["10:00", "10:30"]
+
+    def test_what_cannot_be_cut_exits_1_and_changes_nothing(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        (hours,) = _add(run, "cli task B", "--hours", "2", "--on", TUE)
+        (running,) = _add(run, "cli task B", "--machine", "--from", f"{TUE}T10:00")
+        before = _spans(base_url)
+        for argv, words in [
+            ([b, "--at", "11:00"], "is not inside the block"),
+            ([b, "--at", "09:00"], "is not inside the block"),
+            ([hours], "has no times to cut"),
+            ([running], "is still running"),
+        ]:
+            r = run("task", "span", "split", *argv, check=False)
+            assert r.returncode == 1, (argv, r.stderr)
+            assert words in r.stderr, (argv, r.stderr)
+        assert _spans(base_url) == before
+
+    @pytest.mark.parametrize(
+        ("ident", "words"), [("b99999", "not found"), ("m99999", "no machine")]
+    )
+    def test_an_unknown_id_exits_1_and_takes_no_backup(self, run, desk, ident, words):
+        r = run("--target", "prod", "task", "span", "split", ident, check=False)
+        assert r.returncode == 1 and words in r.stderr
+        assert not (run.backups / "prod").exists()
+
+    def test_a_cut_on_prod_takes_its_own_backup_each_time(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        prod = run.backups / "prod"
+        run("--target", "prod", "task", "span", "split", b)
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 1
+        run("--target", "prod", "task", "span", "split", b)
+        assert len(list(prod.glob("kronos_backup_*.json"))) == 2
+        assert len(_spans(base_url)) == 3
+
+    def test_a_dry_run_sends_nothing(self, run, desk, base_url):
+        (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        before = _spans(base_url)
+        out = run("--dry-run", "task", "span", "split", b, "--at", "10:30").stdout
+        assert f"dry-run  POST /api/freelance/blocks/{b[1:]}/split" in out
+        assert f'"at": "{MON}T10:30"' in out
+        assert _spans(base_url) == before
+
+
+class TestRemovingATask:
+    def _desk_with_time(self, run, base_url) -> dict:
+        (own,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
+        (shared,) = _add(run, "cli task A", "--from", f"{MON}T12:00", "--to", f"{MON}T12:30")
+        run("task", "adopt", shared, "cli task B", "--also")
+        (machine,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T14:00", "--to", f"{MON}T15:00"
+        )
+        return {"own": own, "shared": shared, "machine": machine}
+
+    def test_it_takes_the_task_its_own_blocks_and_machine_spans_and_says_so(
+        self, run, desk, base_url
+    ):
+        ids = self._desk_with_time(run, base_url)
+        out = run("task", "rm", "cli task A").stdout.strip()
+        assert out == (
+            "removed   task cli task A with 1 block (1:00), 1 machine span; "
+            "1 shared block stays on the other tasks"
+        )
+        assert [t["name"] for t in httpx.get(f"{base_url}/api/freelance/tasks").json()] == [
+            "cli task B"
+        ]
+        assert [s["id"] for s in _spans(base_url)] == [ids["shared"]]
+        b = _task(run, "cli task B")
+        assert (b["my_minutes"], [x["task_name"] for x in b["blocks"]]) == (30, ["cli task B"])
+
+    def test_json_names_what_went(self, run, desk, base_url):
+        self._desk_with_time(run, base_url)
+        doc = json.loads(run("--json", "task", "rm", "cli task A").stdout)
+        assert doc == {
+            "action": "task rm",
+            "task": "cli task A",
+            "removed": {
+                "blocks": 1,
+                "block_minutes": 60,
+                "machine_spans": 1,
+                "shared_blocks_kept": 1,
+                "running": False,
+            },
+        }
+
+    def test_my_running_time_on_it_stops_without_a_block(self, run, desk, base_url):
+        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
+        out = run("task", "rm", "cli task A").stdout
+        assert "my running time on it" in out
+        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
+        assert _spans(base_url, YESTERDAY, YESTERDAY) == []
+
+    def test_a_dry_run_says_what_would_go_and_removes_nothing(self, run, desk, base_url):
+        self._desk_with_time(run, base_url)
+        before = httpx.get(f"{base_url}/api/freelance/tasks?state=all").json()
+        out = run("--dry-run", "task", "rm", "cli task A").stdout
+        assert "dry-run  DELETE /api/freelance/tasks/" in out
+        assert "would remove  cli task A with 1 block (1:00), 1 machine span; 1 shared block" in out
+        doc = json.loads(run("--json", "--dry-run", "task", "rm", "cli task A").stdout)
+        assert doc["dry_run"] is True and doc["removes"]["blocks"] == 1
+        assert doc["request"]["method"] == "DELETE"
+        assert httpx.get(f"{base_url}/api/freelance/tasks?state=all").json() == before
+
+    def test_on_prod_it_takes_its_own_backup_that_still_holds_the_task(self, run, desk, base_url):
+        self._desk_with_time(run, base_url)
+        run("--target", "prod", "task", "rm", "cli task A")
+        (snapshot,) = (run.backups / "prod").glob("kronos_backup_*.json")
+        saved = json.loads(snapshot.read_text("utf-8"))
+        assert len(saved["freelance_machine_spans"]) == 1  # taken before the delete
+        assert len(saved["freelance_blocks"]) == 2
+
+    def test_an_unknown_task_exits_1_and_takes_no_backup(self, run, desk):
+        r = run("--target", "prod", "task", "rm", "nope", check=False)
+        assert r.returncode == 1 and "no task named 'nope'" in r.stderr
+        assert not (run.backups / "prod").exists()
+
+
 class TestNoneOfItStopsTheTimer:
     def test_a_past_day_is_rebuilt_while_a_timer_runs(self, run, desk, base_url):
         run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
@@ -636,6 +804,9 @@ class TestDryRun:
             ("task", "span", "rm", m),
             ("task", "adopt", b, "cli task B"),
             ("task", "adopt", b, "--off"),
+            ("task", "span", "split", b),
+            ("task", "span", "split", m, "--at", "12:30"),
+            ("task", "rm", "cli task A"),
             ("task", "client", MON, "none"),
             ("task", "client", TUE, "1:00"),
         ]
@@ -873,7 +1044,7 @@ class TestWhatTheGuideSaysIsTrue:
         # The synopsis line is a template, not a command.
         commands = [x for x in lines if "<command>" not in x]
         assert len(lines) - len(commands) == 1
-        assert len(commands) == 38  # counted by hand: a guide that lost a block fails here
+        assert len(commands) == 43  # counted by hand: a guide that lost a block fails here
         funcs = set()
         for line in commands:
             argv = shlex.split(line, comments=True)[2:]
@@ -891,6 +1062,7 @@ class TestWhatTheGuideSaysIsTrue:
             cli.cmd_task_new,
             cli.cmd_task_start,
             cli.cmd_task_submit,
+            cli.cmd_task_rm,
         } <= funcs
         spans = [
             x
@@ -899,6 +1071,9 @@ class TestWhatTheGuideSaysIsTrue:
             or shlex.split(x, comments=True)[3:5] in (["span", "rm"], ["adopt", "b5"])
         ]
         assert len(spans) == 12  # five add, two move, one rm, four adopt
+        words = [shlex.split(x, comments=True) for x in commands]
+        assert len([w for w in words if w[3:5] == ["span", "split"]]) == 3
+        assert len([w for w in words if w[3:4] == ["rm"]]) == 2  # `task rm`, plain and --dry-run
 
     def test_the_guide_check_can_fail(self):
         spec = importlib.util.spec_from_file_location(

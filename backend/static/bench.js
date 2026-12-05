@@ -34,6 +34,9 @@ const BENCH_FOLD_W = 4.5;         // the width of a fold, in % of the lane (less
 const BENCH_PAD = 8;              // the axis runs this many minutes past now, so the end of a span at now is not on the edge
 const BENCH_STEP = 5;             // a span moves in steps of this many minutes
 const BENCH_NEW = 30;             // minutes of a block made by a double click
+const BENCH_SPLIT_MIN = 10;       // a span shorter than this (minutes) is not cut
+const BENCH_SEAM_MS = 900;        // how long the seam of a fresh cut is animated
+const BENCH_GONE_MS = 240;        // a deleted task's card collapses for this long
 const BENCH_KEY_MS = 450;         // held keys on a handle make one request, this long after the last
 const BENCH_TYPE_MS = 450;        // so does a time typed in segments
 const BENCH_TAP_MS = 350;         // two taps this close are a double tap
@@ -182,9 +185,14 @@ function kronosBench() {
     benchSelIn: null,      // the task whose lane it was picked in (a shared block is in the lane of each of its tasks)
     benchOv: null,         // a correction in flight: { key, which: 's'|'e', val (a moment), axis (frozen) }
     benchTyping: false,    // a typed time waits to be saved
+    benchDelFor: null,     // the task whose "Delete task?" row is open
+    benchDelText: '',      // its question
+    benchGone: null,       // the task that was just deleted: its card is collapsing
+    benchSeam: null,       // the two halves of a span just cut, { l, r } (their keys), while the seam opens
     _benchD: null,         // the pointer drag in progress
     _benchRaw: {},         // the spans of the last drawing by key, with their saved and their drawn ends
     _benchKeyTimer: null,
+    _benchSeamTimer: null,
     _benchTypeTimer: null,
     _benchAdded: null,     // where and when a block was last made by a double click or a double tap: { at, x }
     _benchTap: null,       // the last tap on a lane: { at, x, y }
@@ -346,6 +354,7 @@ function kronosBench() {
         key: r.key, kind: r.kind, id: r.id, running: r.running, left: css(place(r.s)), width: css(place(r.e) - place(r.s)),
         sel: this.benchSel === r.key && (inTask === null || this.benchSelIn === null || this.benchSelIn === inTask),
         drag: !!(ov && ov.key === r.key),
+        seam: this.benchSeam ? (this.benchSeam.l === r.key ? 'l' : this.benchSeam.r === r.key ? 'r' : null) : null,
       });
       // How far each end of a span of a task may go: never past now, never before its task began, never past its
       // other end minus a step and, for a block of mine, never out of its day nor into the next block of mine
@@ -435,12 +444,14 @@ function kronosBench() {
             end: pr.eA === null ? '' : dt ? benchIso(pr.eA) : benchClock(pr.eA),
             canKind: !shared && !pr.running,
             kindTip: shared ? 'Shared blocks stay yours' : 'Still running',
+            canSplit: !pr.running && pr.eA - pr.sA >= BENCH_SPLIT_MIN,
+            splitTip: pr.running ? 'Still running' : pr.eA - pr.sA >= BENCH_SPLIT_MIN ? 'Cut in two (S)' : 'Under 10 minutes',
           };
         }
         const seen = running.length && running[0].last_seen_at ? benchIso(benchMin(running[0].last_seen_at)).slice(11) : null;
         const began = startOf.get(t.id);
         g.cards.push({
-          id: t.id, name: t.name, color: t.id % BENCH_COLOURS,
+          id: t.id, name: t.name, color: t.id % BENCH_COLOURS, gone: this.benchGone === t.id,
           also: !mine && !!timer && sourceOfTimer === t.source_id,
           state: mine && machine ? 'you + machine' : mine ? 'you' : machine ? 'machine' : 'paused',
           mine, machine,
@@ -818,6 +829,103 @@ function kronosBench() {
       });
     },
 
+    // ---------- cutting a span in two -------------------------------------------------
+    // The server cuts at the middle, to 5 minutes; the second half comes selected. Undo makes one span of the two
+    // again from existing calls, in the order that loses no time: a block cannot overlap, so its second half goes
+    // first and the first is stretched back (the second comes back if that fails); a machine span is stretched
+    // first and its second half goes after.
+    benchSplit(c) {
+      const r = c.edit ? this._benchRaw[c.edit.key] : null;
+      if (!r || !c.edit.canSplit || r.running) return null;
+      const mine = r.kind === 'me';
+      return this._benchDo(async () => {
+        const halves = await this.api('POST', mine ? `/api/freelance/blocks/${r.id}/split` : `/api/freelance/machine-spans/${r.id}/split`, {});
+        const second = halves[1];
+        this.benchSel = (mine ? 'b' : 'm') + second.id;
+        this._benchSeamOn((mine ? 'b' : 'm') + r.id, this.benchSel);
+        const undo = async () => {
+          const now = mine ? await this.api('GET', `/api/freelance/blocks/${second.id}`) : null;
+          if (mine) {
+            if (now.start_time !== second.start_time || now.end_time !== second.end_time) throw new Error('The halves were changed since: Undo left them as they are');
+            await this.api('DELETE', `/api/freelance/blocks/${second.id}`);
+            try {
+              await this._benchWrite(r, r.sO, r.eO, true);
+            } catch (err) {
+              await this._benchRestoreBlock(second).then(back => Promise.all((second.also || []).map(a => this.api('POST', `/api/freelance/blocks/${back.id}/tasks/${a.task_id}`, {})))).catch(() => {});
+              throw err;
+            }
+            this.benchSel = 'b' + r.id;
+          } else {
+            const spans = await this.api('GET', `/api/freelance/tasks/${r.taskId}`);
+            const live = spans.machine_spans.find(m => m.id === second.id);
+            if (!live || live.started_at !== second.started_at || live.ended_at !== second.ended_at) throw new Error('The halves were changed since: Undo left them as they are');
+            await this._benchWrite(r, r.sO, r.eO, true);
+            await this.api('DELETE', `/api/freelance/machine-spans/${second.id}`);
+            this.benchSel = 'm' + r.id;
+          }
+          this.benchSeam = null;
+        };
+        this.showToast('Split', 'neutral', { label: 'Undo', run: () => this._benchDo(undo) });
+      });
+    },
+    _benchSeamOn(l, r) {
+      clearTimeout(this._benchSeamTimer);
+      this.benchSeam = { l, r };
+      this._benchSeamTimer = setTimeout(() => { this.benchSeam = null; this._benchBuild(); }, BENCH_SEAM_MS);
+    },
+    // "S" on a selected span cuts it; with nothing selected the key is the page's own (Settings)
+    benchSplitKey(ev) {
+      if (ev.ctrlKey || ev.altKey || ev.metaKey || this.benchDelFor !== null) return;
+      const t = ev.target, tag = t && t.tagName ? t.tagName.toUpperCase() : '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || (t && t.isContentEditable)) return;
+      const card = this.benchV ? this.benchV.groups.flatMap(g => g.cards).find(x => x.edit) : null;
+      if (!card) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.benchSplit(card);
+    },
+
+    // ---------- deleting a task -----------------------------------------------------
+    // The question counts what the server will take: the blocks that are only this task's and its machine spans; a
+    // block shared with another task stays on it. My running time on it is discarded, not made a block.
+    async benchDeleteOpen(t) {
+      if (this.benchBusy) return;
+      let d;
+      try { d = await this.api('GET', `/api/freelance/tasks/${t.id}`); } catch (e) { this.showToast(e.message, 'deficit'); return; }
+      const n = d.blocks.filter(b => (b.also || []).length === 0 && b.task_name === d.name).length, m = d.machine_spans.length;
+      const items = [];
+      if (n) items.push(`${items.length ? '' : 'its '}${n} block${n === 1 ? '' : 's'}`);
+      if (m) items.push(`${items.length ? '' : 'its '}${m} machine span${m === 1 ? '' : 's'}`);
+      if (d.running_since) items.push('the time running on it');
+      let list = '';
+      if (items.length === 1) list = ` and ${items[0]}`;
+      else if (items.length > 1) list = `, ${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+      this.benchDelText = `Delete ${d.name}${list}?`;
+      this.benchDelFor = t.id;
+      this.$nextTick(() => { const b = document.querySelector(`[data-del-cancel="${t.id}"]`); if (b) b.focus(); });
+    },
+    benchDeleteCancel() {
+      const id = this.benchDelFor;
+      this.benchDelFor = null;
+      this.$nextTick(() => { const b = document.querySelector(`[data-del-open="${id}"]`); if (b) b.focus(); });
+    },
+    benchDeleteGo(t) {
+      return this._benchDo(async () => {
+        await this.api('DELETE', `/api/freelance/tasks/${t.id}?with_time=true`);
+        this.benchDelFor = null;
+        if (this.benchSel !== null) this.benchSel = null;
+        this.benchGone = t.id;
+        this._benchBuild();
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduced) await new Promise(res => setTimeout(res, BENCH_GONE_MS));
+        this.showToast(`Deleted ${t.name}`, 'neutral');
+      }).then(ok => {
+        this.benchGone = null;
+        if (ok) this.$nextTick(() => { const b = document.querySelector('.bn-new'); if (b) b.focus(); });
+        return ok;
+      });
+    },
+
     // ---------- making time ---------------------------------------------------------
     // A block of mine of BENCH_NEW minutes on a task: centred on `centre` (a moment), or ending now when it is null.
     // Never before the task began, never past now. The API's refusal (an overlap, the range) is the toast.
@@ -1080,7 +1188,8 @@ function kronosBench() {
     // Escape closes what is open, the new-task card first, and stops there: the page's own Escape
     // (blur the field, go home) only gets the key when nothing of the bench was open
     benchEsc(ev) {
-      if (this.benchNewOpen) this.benchNewClose();
+      if (this.benchDelFor !== null) this.benchDeleteCancel();
+      else if (this.benchNewOpen) this.benchNewClose();
       else if (this.benchRuleFor !== null) this.benchRuleFor = null;
       else if (this.benchStartFor !== null) this.benchStartFor = null;
       else if (this.benchSel !== null) { this.benchSel = null; this._benchBuild(); }

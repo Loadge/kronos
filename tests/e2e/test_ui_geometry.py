@@ -1438,6 +1438,43 @@ def test_the_bench_fits_at_every_width(page, bench_with_both_spans, width, heigh
         page.wait_for_selector("[data-testid=bn-edit]", state="detached")
 
 
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_split_row_and_the_delete_question_fit_at_every_width(
+    page, bench_with_both_spans, width, height
+):
+    page.set_viewport_size({"width": width, "height": height})
+    open_bench(page, bench_with_both_spans)
+    page.wait_for_selector("[data-testid=bn-ct]")
+    settled(page, "[data-testid=bench]")
+    # the row of a selected span now has "Split" after the kind switch, in both kinds
+    for kind in ("me", "machine"):
+        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").first
+        span.evaluate("e => e.click()")
+        edit = page.get_by_test_id("bn-edit")
+        edit.wait_for()
+        split = edit.get_by_test_id("bn-split")
+        assert split.inner_text() == "Split"
+        settled(page, "[data-testid=bench]")
+        assert not (found := _problems(page)), "\n".join(map(str, found))
+        span.evaluate("e => e.click()")
+        edit.wait_for(state="detached")
+    # the question of an open card, and of a folded submitted line
+    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del-open").click()
+    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del").wait_for()
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del-cancel").click()
+    row = page.get_by_test_id("bn-submitted")
+    row.get_by_test_id("bn-del-open").click()
+    row.get_by_test_id("bn-del").wait_for()
+    settled(page, "[data-testid=bench]")
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    # the question stays inside its card and the page does not scroll sideways (the audit says so too)
+    box = row.get_by_test_id("bn-del").bounding_box()
+    outer = row.bounding_box()
+    assert box["x"] >= outer["x"] - 1 and box["x"] + box["width"] <= outer["x"] + outer["width"] + 1
+
+
 def test_the_bench_audit_can_fail(page, bench_with_both_spans):
     """A positive control: a bench button that wraps and sits off-centre must be reported."""
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -1587,8 +1624,8 @@ def test_the_tasks_page_fits_with_folds_midnights_and_every_row_open(
         page.wait_for_selector("[data-testid=bn-edit]")
         settled(page, "[data-testid=bench]")
         assert (
-            page.get_by_test_id("bn-edit").first.locator("button").count() == 3
-        )  # kind, kind, Delete
+            page.get_by_test_id("bn-edit").first.locator("button").count() == 4
+        )  # kind, kind, Split, Delete
         assert not (found := _problems(page)), "\n".join(map(str, found))
         assert not (found := _axis_problems(page)), found
         span.evaluate("e => e.click()")

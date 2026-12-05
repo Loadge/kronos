@@ -275,6 +275,26 @@ both ways, line and bands. Gaps over three hours fold. One axis for every task.
 reads the end of a turn from the turn's download. That reading was consistent on four past turns and is not
 proven: it needs one turn whose start is known.
 
+### Phase 71 — Split, delete and one pill
+
+The Tasks tab is less a stopwatch than a place to write down time whenever Miguel wants (2026-12-05): a
+stretch is his, the machine's, or nothing. Three things were missing for that, plus one about the whole app.
+
+**What.**
+- A selected block has "Split": it is cut in half (snapped to 5 minutes) into two blocks of the same kind,
+  which are then dragged apart to leave a gap. The API and the CLI take the moment of the cut, so an agent
+  can cut anywhere. A shared block keeps its tasks on both halves.
+- A gap is the absence of blocks. There is no third kind to store: to empty a stretch, delete the block
+  (Undo as before) or split it and drag the halves apart.
+- A task can be deleted from its card, with a confirmation that says how many blocks go with it, and from
+  the CLI (`task rm`). Until now the API refused a task that had time; it still does unless asked to take
+  the time with it. A block shared with another task stays on that one.
+- The Employee / Freelance pill is one choice for the whole app. It is remembered between pages and visits,
+  and it is shown only on the pages that have both sides (Weeks and Year today).
+
+**Decided (Miguel, 2026-12-05).** Gaps are not stored: "más simple, igual de intuitivo". The pill is global
+and hides where a page has one side only.
+
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
 **Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.

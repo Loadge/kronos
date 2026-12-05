@@ -53,7 +53,7 @@ These are the terms used in design circles, with what each means in Kronos.
 Every tab starts with `<header class="page-head">`. The title is on the left. The controls are in `.page-head-controls`, on the right, in this order from left to right:
 
 1. The page's own buttons, all `.head-btn`: a shortcut ("Freelance options"), exports ("CSV", "JSON", "⚡ Freelance CSV", "⚡ Payouts CSV", "PDF") or search. The one page whose main action is a creation, Tasks, has it here as its primary button, "+ New task" (`btn-action`), and nothing else.
-2. The Employee/Freelance pill, when the page has both sides (Weeks and Year today).
+2. The Employee/Freelance pill, when the page has both sides (Weeks and Year today). It is one choice for the whole app (`side`, kept in the browser as `kronos.side`): picking Freelance on Year shows Freelance on Weeks, and it is still there after a reload. One partial draws it (`_side_pill.html`), and a page with a single side (Dashboard, Plan, Days, Tasks, Freelance, Settings) does not draw it. With no income source there is no pill and the employee side is shown, whatever is stored. Its knob slides between the two halves (180 ms, off under reduced motion).
 3. The year selector (`.year-step`, plus "All" in Weeks).
 
 On a phone the controls row spans the whole head and wraps, but the year selector stays at the right edge. After the head come the content blocks, each one a card or a section with a title.
@@ -116,6 +116,9 @@ The Tasks tab (`_tab_bench.html`, `bench.js`, `.bn-*`; `#tasks`, key T, after Ye
 - Every span element carries `data-kind="me|machine"` and `data-id` (a block id, or a machine span id), and a lane of a task is `role="group"` with the task and its hours in its label (the "you" lane stays `role="img"`).
 - Correcting a span, and only that, lives in the task's lane. A finished span there is a button ("Mine, 19:07 to 19:16, 0:09"); selecting it (click, tap, Enter, Space) outlines it and opens one row in its card: who, a start time, "to", an end time and "Delete". The same span again, or Escape, closes the row (before the card's other rows). The "you" lane is a picture; a block of mine without a task is corrected on the Days page. Mine that still runs cannot be selected.
 - Both ends are dragged by a handle, in steps of 5 minutes, never past now, never past the other end minus 5 minutes and, for a block of mine, never into the next block of mine. The handle is a `role="slider"` (Left/Right 5 minutes, Shift 15, Home/End to the limit) and shows on the selected span and, with a mouse, on hover. An end on another day is text, not a field. A drag is never also a click.
+- Split cuts a selected span in two, in the middle and on a 5 minute mark (the button after "You" and "Machine", or the key S). The second half comes selected, one toast says "Split" with Undo, and a 2px seam opens at the cut. It is off under 10 minutes ("Under 10 minutes") and on a machine that still runs ("Still running"). Undo makes one span again with the old ends, writing in the order that cannot lose time.
+- A gap is the absence of blocks. There is no "Empty" and no third kind: Delete, with its Undo, is how a stretch is emptied.
+- Delete task is a quiet icon at the end of a card's head and of a folded submitted line. It opens a question in the card, "Delete task A, its 3 blocks and 1 machine span?", counting only what goes (a block shared with another task stays on it), and adding "the time running on it" when I am on the task (that time is discarded, not made a block). "Delete" has the danger look, "Cancel" has the focus, Escape cancels and the focus goes back to the icon. The card then folds away and a toast says "Deleted task A". There is no Undo: the question is the guard.
 - Every saved correction shows one toast with Undo, and only one at a time: "task A · 19:07 to 19:20" after a move or a typed time, "Removed 0:09 of task A" after a delete. Undo puts the span back as it was, a machine span with its end source. A refusal puts the span back and shows the API's sentence.
 - Motion: the gauge and the spans ease when they change, a press sinks, a pressed "I'm here" pulses once. All of it is off under reduced motion.
 - On a phone the page is one column, the three buttons share a row and are 40px tall at least, the chip goes under the head and the fold lengths stay under their strips.
@@ -149,6 +152,7 @@ The Tasks tab (`_tab_bench.html`, `bench.js`, `.bn-*`; `#tasks`, key T, after Ye
 - 2026-11-12: a payout row's draft is kept in the browser until Confirm or its arrow; Confirm is an outline until something changes; each source line of a week shows its own "paid out" badge.
 - 2026-11-14: a Confirm in Weeks drops the seal of Kronos where the button was; it becomes the "paid out" badge. When that Confirm gave a source its first account, the ribbon says "<Account> is now the first account of <Source>".
 - 2026-11-17: between 901 and 1279px the block rows of Weeks › Freelance drop Start and End, and below 1024px Rate and Amount too, so the page never scrolls sideways and the column header keeps sticking. Miguel chose this over letting the table scroll, from a mockup of both.
+- 2026-12-05: the Employee/Freelance pill is one choice for Weeks and Year, kept in the browser; a task can be deleted from its card with the time on it, and a span can be cut in two.
 
 # Look at it
 
