@@ -336,7 +336,7 @@ class BlockTotals:
 
     def add_block(self, b) -> None:
         self.blocks += 1
-        self.minutes += b.minutes
+        self.minutes += b.counted_minutes()
         self.by_currency[b.currency] = self.by_currency.get(b.currency, 0.0) + b.amount
         eur = b.amount_eur
         if eur is None:
@@ -473,7 +473,7 @@ def build_freelance_timesheet(
             weekday=b.date.strftime("%a"),
             weekend=b.date.weekday() not in week,
             source=b.source.name,
-            hours=fmt_hours(b.minutes / 60.0, hours_style),
+            hours=fmt_hours(b.counted_minutes() / 60.0, hours_style),
             start=b.start_time or "",
             end=b.end_time or "",
             rate=fmt_money(b.rate, b.currency),

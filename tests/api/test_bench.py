@@ -1,5 +1,7 @@
 """What the bench reads and what it leans on: two blocks of mine never overlap, the client
-timer's total of a day is typed and compared with my clock, and one call gives the whole bench.
+timer's total of a day is typed and compared with my clock, and one call gives the whole bench:
+every open task and every task submitted in the range, with its figure, its pay, its blocks and
+its machine spans, and what is a plan.
 
 The clock is fixed with ``app.services.clock.FIXED_NOW``; minutes are counted by hand.
 """
@@ -110,19 +112,6 @@ class TestBlocksNeverOverlap:
         assert client.put(url, json={**same, "notes": "fixed"}).status_code == 200
         assert client.put(url, json={**same, "end_time": "11:35"}).status_code == 422
 
-    def test_my_running_time_cannot_stop_over_a_block(self, client, desk, monkeypatch):
-        assert block(client, desk["north"], "17:00", "18:00").status_code == 201
-        client.post(f"/api/freelance/tasks/{desk['a']}/here", json={"at": f"{DAY}T16:30"})
-        r = client.post("/api/freelance/timer/stop", json={})
-        assert r.status_code == 409
-        assert r.json()["detail"] == (
-            "the time on 'task A' cannot stop there: "
-            "it overlaps the block of 17:00-18:00 on 2026-12-02"
-        )
-        assert client.get("/api/freelance/timer").json()["task_id"] == desk["a"]  # still running
-        ok = client.post("/api/freelance/timer/stop", json={"at": f"{DAY}T17:00"})
-        assert ok.status_code == 200 and ok.json()["blocks"][0]["minutes"] == 30
-
 
 class TestTheClientTimer:
     def put(self, client, source: int, minutes, day: str = DAY):
@@ -149,15 +138,19 @@ class TestTheClientTimer:
         rows = client.get(f"/api/freelance/client-timer?from={DAY}&to={DAY}").json()
         assert [(x["source_id"], x["minutes"]) for x in rows] == [(desk["north"], 85)]
 
-    def test_my_running_time_counts_up_to_now_on_its_day(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T23:30")
-        assert client.post(f"/api/freelance/tasks/{desk['a']}/here", json={}).status_code == 200
-        at(monkeypatch, "2026-12-03T00:20")
-        # 30 minutes fall on the 2nd and 20 on the 3rd.
-        assert self.put(client, desk["north"], 30).json()["my_minutes"] == 30
-        tomorrow = self.put(client, desk["north"], 30, day="2026-12-03").json()
-        assert (tomorrow["my_minutes"], tomorrow["gap"]) == (20, 10)
-        assert self.put(client, desk["south"], 0).json()["my_minutes"] == 0
+    def test_a_plan_counts_nothing_and_a_straddling_block_counts_up_to_now(
+        self, client, desk, monkeypatch
+    ):
+        # Now is 19:00. 17:00-18:00 is over (60), 18:30-19:30 straddles now (30 of 60), 20:00-21:00
+        # is ahead (0).
+        block(client, desk["north"], "17:00", "18:00")
+        block(client, desk["north"], "18:30", "19:30", task_id=desk["a"])
+        block(client, desk["north"], "20:00", "21:00", task_id=desk["a"])
+        assert self.put(client, desk["north"], 90).json()["my_minutes"] == 90
+        # An hour later the straddling block is whole and the plan has started.
+        at(monkeypatch, f"{DAY}T20:30")
+        later = self.put(client, desk["north"], 90).json()
+        assert (later["my_minutes"], later["gap"]) == (60 + 60 + 30, -60)
 
     def test_null_takes_it_away_and_bad_bodies_are_refused(self, client, desk):
         self.put(client, desk["north"], 98)
@@ -181,90 +174,122 @@ class TestTheClientTimer:
 
 
 class TestTheBench:
-    def test_one_call_gives_the_day(self, client, desk, monkeypatch):
+    def test_one_call_gives_the_range(self, client, desk):
         block(client, desk["north"], "10:00", "11:00", task_id=desk["a"])
         block(client, desk["south"], "12:00", "12:30")
         block(client, desk["north"], "10:00", "11:00", day="2026-12-01")
-        client.put(
-            "/api/freelance/client-timer",
-            json={"source_id": desk["north"], "date": DAY, "minutes": 70},
+        client.post(
+            f"/api/freelance/tasks/{desk['b']}/machine-spans",
+            json={"started_at": f"{DAY}T18:00", "ended_at": f"{DAY}T18:40", "label": "1A"},
         )
-        client.post(f"/api/freelance/tasks/{desk['b']}/here", json={"at": f"{DAY}T18:40"})
-        out = client.get("/api/freelance/bench").json()
-        assert (out["now"], out["day"]) == ("2026-12-02T19:00:00", DAY)
-        assert (out["timer"]["task_id"], out["timer"]["minutes"]) == (desk["b"], 20)
+        out = client.get("/api/freelance/bench?from=2026-12-01&to=2026-12-03").json()
+        assert (out["now"], out["from"], out["to"]) == (
+            "2026-12-02T19:00:00",
+            "2026-12-01",
+            "2026-12-03",
+        )
+        assert set(out) == {"now", "from", "to", "tasks", "loose_blocks", "projects"}
         assert [t["name"] for t in out["tasks"]] == ["task A", "task B"]
-        # "you" lane of the whole range: from the day the earliest task began (1 January) to
-        # today, every block, with a task or without one, oldest first.
-        assert out["from"] == "2026-01-01T00:00:00"
-        assert [(b["date"], b["start_time"], b["task_name"]) for b in out["blocks"]] == [
-            ("2026-12-01", "10:00", None),
-            (DAY, "10:00", "task A"),
-            (DAY, "12:00", None),
+        a, b = out["tasks"]
+        assert [(x["date"], x["start_time"], x["task_ids"]) for x in a["blocks"]] == [
+            (DAY, "10:00", [desk["a"]])
         ]
-        assert [(t["started_at"], t["submitted_at"]) for t in out["tasks"]] == [
-            ("2026-01-01T00:00:00", None),
-            ("2026-01-01T00:00:00", None),
+        assert (a["counted_minutes"], a["my_minutes"], a["minimum_minutes"]) == (60, 60, 240)
+        assert a["target_minutes"] is None and a["position"] == 0 and b["position"] == 1
+        assert [(m["label"], m["minutes"], m["planned"]) for m in b["machine_spans"]] == [
+            ("1A", 40, False)
+        ]
+        assert (b["counted_minutes"], b["machine_minutes"]) == (40, 40)
+        # What is of no task is listed apart, from the days asked for.
+        assert [(x["date"], x["start_time"], x["task_ids"]) for x in out["loose_blocks"]] == [
+            ("2026-12-01", "10:00", []),
+            (DAY, "12:00", []),
         ]
         assert [p["name"] for p in out["projects"]] == ["Reviews"]
-        # Only a source with a project has a timer to compare with: 60 of blocks and 20 running.
-        assert out["client_timer"] == [
-            {
-                "source_id": desk["north"],
-                "source_name": "Northwind",
-                "date": DAY,
-                "minutes": 70,
-                "my_minutes": 80,
-                "gap": -10,
-            }
-        ]
-        assert out["all_waiting"] is False
-        before = client.get("/api/freelance/bench?day=2026-12-01").json()
-        # ``day`` only picks the day of the client timer: the blocks are the same range.
-        assert before["day"] == "2026-12-01" and before["blocks"] == out["blocks"]
-        assert before["client_timer"][0]["minutes"] is None
+        assert "client_timer" not in out and "timer" not in out
 
-    def test_all_waiting_is_no_task_of_mine_and_every_machine_running(
-        self, client, desk, monkeypatch
+    def test_the_default_range_starts_at_the_earliest_open_task_and_runs_a_week_ahead(
+        self, client, desk
     ):
-        def waiting() -> bool:
-            return client.get("/api/freelance/bench").json()["all_waiting"]
-
-        assert waiting() is False  # nothing runs
-        client.post(f"/api/freelance/tasks/{desk['a']}/machine/start", json={})
-        assert waiting() is False  # B's machine does not run: B is waiting for me
-        client.post(f"/api/freelance/tasks/{desk['b']}/machine/start", json={})
-        assert waiting() is True
-        client.post(f"/api/freelance/tasks/{desk['a']}/here", json={})
-        assert waiting() is False  # I am on a task
-        client.post("/api/freelance/timer/stop", json={})
-        assert waiting() is True
-        # A submitted task is out of my hands: it does not hold the chip back.
-        end = client.post(f"/api/freelance/tasks/{desk['b']}/machine/end", json={"source": "typed"})
-        assert end.status_code == 200, end.text
-        sent = client.post(f"/api/freelance/tasks/{desk['b']}/submit", json={})
-        assert sent.status_code == 200, sent.text
         out = client.get("/api/freelance/bench").json()
-        assert out["all_waiting"] is True
-        assert [(t["name"], t["state"]) for t in out["tasks"]] == [
-            ("task A", "open"),
-            ("task B", "submitted"),
+        assert (out["from"], out["to"]) == ("2026-01-01", "2026-12-09")
+        client.post(f"/api/freelance/tasks/{desk['a']}/submit", json={})
+        client.post(f"/api/freelance/tasks/{desk['b']}/submit", json={})
+        quiet = client.get("/api/freelance/bench").json()  # no task is open: 14 days back
+        assert (quiet["from"], quiet["to"]) == ("2026-11-18", "2026-12-09")
+
+    def test_open_tasks_always_and_submitted_ones_only_when_submitted_in_the_range(
+        self, client, desk
+    ):
+        client.post(f"/api/freelance/tasks/{desk['a']}/submit", json={"at": "2026-12-01T10:00"})
+        listed = lambda q: [  # noqa: E731
+            (t["name"], t["state"]) for t in client.get(f"/api/freelance/bench?{q}").json()["tasks"]
         ]
+        assert listed("from=2026-12-01&to=2026-12-01") == [
+            ("task B", "open"),
+            ("task A", "submitted"),
+        ]
+        assert listed("from=2026-12-02&to=2026-12-03") == [("task B", "open")]
+
+    def test_a_plan_is_marked_and_a_straddling_block_is_not(self, client, desk):
+        block(client, desk["north"], "18:30", "19:30", task_id=desk["a"])
+        block(client, desk["north"], "20:00", "21:00", task_id=desk["a"])
+        block(client, desk["north"], "19:30", "19:45", task_id=desk["a"])
+        a = client.get(f"/api/freelance/bench?from={DAY}&to={DAY}").json()["tasks"][0]
+        assert [
+            (b["start_time"], b["planned"], b["counted_minutes"], b["minutes"]) for b in a["blocks"]
+        ] == [
+            ("18:30", False, 30, 60),
+            ("19:30", True, 0, 15),
+            ("20:00", True, 0, 60),
+        ]
+        assert (a["counted_minutes"], a["planned_my_minutes"]) == (30, 30 + 15 + 60)
+
+    def test_it_pays_what_task_money_gives(self, client, desk):
+        post = client.post
+        post(
+            f"/api/freelance/projects/{desk['project']}/rules",
+            json={
+                "valid_from": "2026-12-01",
+                "counts_machine": True,
+                "pay_per_task": True,
+                "on_submit": 100,
+                "on_accept": 400,
+            },
+        )
+        block(client, desk["north"], "10:00", "11:00", task_id=desk["a"])
+        post(f"/api/freelance/tasks/{desk['a']}/submit", json={})
+        out = client.get("/api/freelance/bench").json()
+        by_name = {t["name"]: t for t in out["tasks"]}
+        a, b = by_name["task A"], by_name["task B"]
+        money = [
+            m for m in client.get("/api/freelance/task-money").json() if m["task_id"] == desk["a"]
+        ]
+        assert sum(m["amount"] for m in money) == 100.0 == a["pays"]
+        assert (b["pays"], a["currency"]) == (0.0, "EUR")
+        assert a["pay"]["pending"] == 400.0
+
+    def test_a_block_that_starts_exactly_now_is_a_plan_that_counts_nothing(self, client, desk):
+        block(client, desk["north"], "19:00", "19:15", task_id=desk["a"])
+        a = client.get(f"/api/freelance/bench?from={DAY}&to={DAY}").json()["tasks"][0]
+        (only,) = a["blocks"]
+        assert (only["planned"], only["counted_minutes"], only["minutes"]) == (True, 0, 15)
 
     def test_an_empty_kronos_has_an_empty_bench(self, client, monkeypatch):
         at(monkeypatch, f"{DAY}T19:00")
         out = client.get("/api/freelance/bench").json()
         assert out == {
             "now": "2026-12-02T19:00:00",
-            "day": DAY,
-            "from": None,
-            "timer": None,
+            "from": "2026-11-18",
+            "to": "2026-12-09",
             "tasks": [],
-            "blocks": [],
+            "loose_blocks": [],
             "projects": [],
-            "client_timer": [],
-            "all_waiting": False,
         }
+
+    def test_to_before_from_is_refused(self, client, desk):
+        r = client.get("/api/freelance/bench?from=2026-12-03&to=2026-12-01")
+        assert r.status_code == 422
 
 
 class TestTheBackup:
@@ -274,7 +299,7 @@ class TestTheBackup:
             json={"source_id": desk["north"], "date": DAY, "minutes": 98},
         )
         backup = client.get("/api/backup").json()
-        assert backup["version"] == 11
+        assert backup["version"] == 12
         assert backup["freelance_client_timer"] == [
             {"source_id": desk["north"], "date": DAY, "minutes": 98}
         ]
@@ -331,52 +356,3 @@ class TestTheMigration:
         assert self.TABLE not in _tables(engine)
         _migrate(engine, "upgrade", "head")
         assert self.TABLE in _tables(engine) and _blocks(engine, OLD_COLUMNS) == before
-
-
-class TestABlockOverMyRunningTime:
-    """A block typed over my running time would keep it from stopping at now."""
-
-    def test_it_is_refused_and_the_time_still_stops(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        client.post(f"/api/freelance/tasks/{desk['a']}/here", json={})
-        at(monkeypatch, f"{DAY}T12:00")
-        over = block(client, desk["north"], "10:00", "11:00")
-        assert over.status_code == 422
-        assert over.json()["detail"] == (
-            "it overlaps my running time on 'task A', since 2026-12-02 09:00"
-        )
-        assert block(client, desk["south"], "08:30", "09:10").status_code == 422
-        assert block(client, desk["north"], "08:00", "09:00").status_code == 201  # it only touches
-        earlier = block(client, desk["north"], "07:00", "07:30").json()
-        moved = client.put(
-            f"/api/freelance/blocks/{earlier['id']}",
-            json={
-                "date": DAY,
-                "source_id": desk["north"],
-                "start_time": "07:00",
-                "end_time": "09:30",
-            },
-        )
-        assert moved.status_code == 422
-        assert block(client, desk["north"], "10:00", "11:00", day="2026-12-01").status_code == 201
-        stop = client.post("/api/freelance/timer/stop", json={})
-        assert stop.status_code == 200 and stop.json()["blocks"][0]["minutes"] == 180
-
-    def test_time_running_since_yesterday_covers_today_up_to_now(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T23:00")
-        client.post(f"/api/freelance/tasks/{desk['a']}/here", json={})
-        at(monkeypatch, "2026-12-03T02:00")
-        assert block(client, desk["north"], "01:00", "01:30", day="2026-12-03").status_code == 422
-        assert block(client, desk["north"], "23:30", "23:50").status_code == 422
-        assert block(client, desk["north"], "22:00", "23:00").status_code == 201
-
-    def test_a_block_ahead_of_now_is_in_its_way_too(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        client.post(f"/api/freelance/tasks/{desk['a']}/here", json={})
-        at(monkeypatch, f"{DAY}T12:00")
-        assert block(client, desk["north"], "14:00", "15:00").status_code == 422
-        assert block(client, desk["north"], "08:00", "08:30", day="2026-12-03").status_code == 422
-        at(monkeypatch, f"{DAY}T16:00")
-        stop = client.post("/api/freelance/timer/stop", json={})
-        assert stop.status_code == 200 and stop.json()["blocks"][0]["minutes"] == 420
-        assert block(client, desk["north"], "17:00", "18:00").status_code == 201  # nothing runs

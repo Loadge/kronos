@@ -298,7 +298,7 @@ class TestARestoreIsWhatTheMigrationGives:
                 again = c.get("/api/backup").json()
         finally:
             fastapi_app.dependency_overrides.clear()
-        assert again["version"] == 11
+        assert again["version"] == 12
         assert not any("role" in a for a in again["accounts"])
         assert not any(
             {"default_account_id", "default_from_account_id"} & s.keys()
@@ -366,7 +366,7 @@ class TestTheRoundTrip:
                 backup = raw.json()
         finally:
             fastapi_app.dependency_overrides.clear()
-        assert backup["version"] == 11
+        assert backup["version"] == 12
         assert {x["name"]: x["position"] for x in backup["accounts"]} == {
             name: position * 3 + 7 for name, position in started_as.items()
         }

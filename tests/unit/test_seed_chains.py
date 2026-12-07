@@ -99,7 +99,7 @@ def api_world(stubbed_ecb):
                 assert r.status_code == 201, r.text
                 ids[name] = r.json()["id"]
             for name, rate, currency, is_default in (
-                ("Northwind Labs", 95.0, "USD", True),
+                ("Northwind", 95.0, "USD", True),
                 ("Local consulting", 60.0, "EUR", False),
             ):
                 r = c.post(
@@ -205,7 +205,7 @@ class TestWhatTheSeedStores:
         for p in payouts:
             by_source.setdefault(p.source.name, []).append(p)
         assert [len(v) for v in by_source.values()] == [2, 1]
-        for p in by_source["Northwind Labs"]:
+        for p in by_source["Northwind"]:
             assert [(leg.account.name, leg.fixed) for leg in p.legs] == [
                 ("Stripe", True),
                 ("Deutsche Bank", False),
@@ -234,8 +234,8 @@ class TestWhatTheSeedStores:
         notes = {(p.source.name, p.note) for p in _seeded(db_session)}
         assert notes == {
             ("Local consulting", "sample payout"),
-            ("Northwind Labs", None),
-            ("Northwind Labs", "sample payout"),
+            ("Northwind", None),
+            ("Northwind", "sample payout"),
         }
 
     def test_two_seeds_at_once_leave_the_real_rate_back(self):
@@ -304,7 +304,7 @@ class TestTheAccountsAndChains:
             for s in db_session.scalars(select(IncomeSource))
         }
         assert chains_by_source == {
-            "Northwind Labs": ["Stripe", "Deutsche Bank"],
+            "Northwind": ["Stripe", "Deutsche Bank"],
             "Local consulting": ["Deutsche Bank"],
         }
 
@@ -368,7 +368,7 @@ class TestSomeoneElsesData:
     def test_a_chain_someone_set_is_left_and_gets_no_payouts(self, db_session):
         _seeded(db_session)
         northwind = db_session.scalars(
-            select(IncomeSource).where(IncomeSource.name == "Northwind Labs")
+            select(IncomeSource).where(IncomeSource.name == "Northwind")
         ).one()
         bank = db_session.scalars(select(Account).where(Account.name == "Deutsche Bank")).one()
         from app.services import chains  # noqa: PLC0415

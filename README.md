@@ -150,8 +150,12 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   collects my time (ordinary freelance blocks that carry the task) and its machine's time (a
   model writing an answer, a build), which can run while I am on another task. The hours of
   a task join both with every overlap counted once, so the tasks can add up to more than my
-  clock. A task has a range, from the moment it started to the moment it was submitted (or
-  now): time written on it must lie inside, while a block with no task may be dated anywhere.
+  clock. Nothing runs: time is written by hand as closed blocks and spans. A task has a range,
+  from the moment it started to the moment it was submitted (an open task has no end): time
+  written on it must lie inside, while a block with no task may be dated anywhere. Time ahead
+  of now is a plan: it counts nothing until its time comes, and a block that straddles now
+  counts up to now. My blocks never overlap one another; the machine's spans of one task do
+  not either, they merge.
   How the time counts (whether the machine counts, the minimum and the target of
   hours) is a rule of the project with a start date. `bin/kronos.py task` drives it; the
   screen comes in a later phase
@@ -318,7 +322,12 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 11**. Version 11 gave a task its range: it carries `started_at` and
+Backups are **version 12**. Version 12 stops anything from running: there is no `freelance_timers`
+and every machine span has its `ended_at`. A file of version 11 or older that still holds running
+time, or a machine span that never ended, restores by the rule of migration 0020: the span ends
+at the moment of the restore, and my running time becomes blocks from its start to then (on the
+tasks it was on, one per day, cut around the blocks the file already has). Version 11 gave a task
+its range: it carries `started_at` and
 `submitted_at` (`submitted_on` stays and is always its date). A file of version 10 or older restores
 with the rule of the migration: the start is the earliest of the task's timed blocks, machine spans
 and running time (00:00 of the day of a block entered as hours), else the day of the restore, and a
@@ -378,11 +387,9 @@ python bin/kronos.py --target prod --json today
 python bin/kronos.py project new Reviews --source Northwind --machine --min-hours 4 --target-hours 6
 python bin/kronos.py task new "task A" --project Reviews   # begins now; --from T says when
 python bin/kronos.py task start "task A" --at 2026-12-02T19:07  # move the start of its range
-python bin/kronos.py task here "task A"                     # I am on it; the task I was on stops
-python bin/kronos.py task machine start "task A" --label 1A # its machine starts working
-python bin/kronos.py task machine seen "task A"             # still running when I looked
-python bin/kronos.py task leave --at 21:40                  # every stop takes a time
-python bin/kronos.py task machine end "task A" --source file --at 2026-12-03T01:12
+python bin/kronos.py task span add "task A" --from 19:07 --to 21:40   # my time; ahead of now it is a plan
+python bin/kronos.py task span add "task A" --machine --label 1A --from 20:28 --to 2026-12-03T01:12
+python bin/kronos.py task span kind b3 machine              # a block of mine was the machine's
 python bin/kronos.py task                                   # the open tasks, with their hours
 python bin/kronos.py task log "task A"                      # its log as a Markdown table
 python bin/kronos.py task submit "task A" --at 17:30      # now, --at a moment or --on a day
@@ -419,10 +426,10 @@ record and writes the spans.
   leave type and never overwrites. Dates are `2026-10-27`, `today`, `yesterday` or `A..B`.
 - **Tasks.** A task is named, any case; `--project` tells two of the same name apart. A
   moment is `20:28` (today) or `2026-12-02T20:28`, and without `--at` the server's clock is
-  used. `task machine end` says where the end comes from with `--source`: `typed` (a time, or
-  now), `file` (the time of the last file the turn wrote, with `--at`) or `seen` (the last
-  time it was seen running). What comes after that end is a pause and counts nothing. On
-  these commands `--dry-run` prints the request and sends nothing.
+  used for a start or a submission. Every block and span is written whole, with its start and
+  its end; `task here`, `task leave` and `task machine` stay as names that exit 2 and say what
+  to use instead. A span of the machine that overlaps one the task already has becomes one
+  with it. On these commands `--dry-run` prints the request and sends nothing.
 - `check` is a GET-only report of every read the CLI relies on — safe on prod; the deploy
   scripts run it after `smoke.py`.
 - Exit codes: 0 ok · 1 the API refused · 2 usage · 3 target unreachable (or the backup failed).
@@ -480,18 +487,17 @@ batch.
 | `GET · PUT · DELETE /api/freelance/blocks/{id}` | A block keeps its stored rate and exchange rate unless told otherwise |
 | `GET · POST /api/freelance/projects` · `PUT · DELETE /api/freelance/projects/{id}` | The projects of a source (one whose tasks hold time is a 409 on delete: archive it) |
 | `POST /api/freelance/projects/{id}/rules` · `DELETE .../rules/{rule_id}` | The rule from a date on: whether the machine counts, the minimum and the target of hours. The same date rewrites it, another date adds one |
-| `GET /api/freelance/tasks?state&project_id` · `POST /api/freelance/tasks` · `GET · PUT · DELETE /api/freelance/tasks/{id}` | Tasks with their live figures: my minutes, the machine's, the task's, and what is left to the minimum and the target |
-| `POST /api/freelance/tasks/{id}/here` · `GET /api/freelance/timer` · `POST /api/freelance/timer/stop` | My running time: on a task from now or `at` (the others I was on stop, unless `also`: then I am on this one too), and stopping it (all, or one `task_id`), which makes one block per calendar day, shared by the tasks I was on |
-| `POST /api/freelance/tasks/{id}/my-time` · `POST` / `DELETE /api/freelance/blocks/{id}/tasks/{task_id}` | My time of the past on a task, over what is there (`share`: blocks that overlap are cut and gain the task), in one transaction; one more task on a block, or one task off it |
-| `POST /api/freelance/tasks/{id}/machine/start` · `/seen` · `/end` | The task's machine; `end` takes `source` (`typed`, `file`, `seen`) |
-| `PUT · DELETE /api/freelance/machine-spans/{id}` | Correct or delete a machine span afterwards |
+| `GET /api/freelance/tasks?state&project_id` · `POST /api/freelance/tasks` · `GET · PUT · DELETE /api/freelance/tasks/{id}` | Tasks with their figures up to now: my minutes, the machine's, the task's, what is planned ahead of now, and what is left to the minimum and the target |
+| `POST /api/freelance/tasks/{id}/my-time` · `POST` / `DELETE /api/freelance/blocks/{id}/tasks/{task_id}` | My time on a task, behind or ahead of now, over what is there (`share`: blocks that overlap are cut and gain the task), in one transaction; one more task on a block, or one task off it |
+| `PUT · DELETE /api/freelance/machine-spans/{id}` | Move, resize or delete a machine span; one that comes to overlap another span of its task swallows it (`merged`) |
+| `POST /api/freelance/blocks/{id}/to-machine` · `POST /api/freelance/machine-spans/{id}/to-mine` | A block of mine becomes a machine span of one of its tasks, or a span becomes a block of mine (one per day); one transaction, nothing is lost on a refusal |
 | `POST /api/freelance/tasks/{id}/submit` · `/verdict` · `/reopen` | What happened to the task; a submit under the minimum goes ahead and says so in `under_minimum` |
 | `GET /api/freelance/tasks/{id}/log` | Every span of the task, oldest first |
-| `POST /api/freelance/tasks/{id}/machine-spans` | A machine span written as it was, in one call, for time that is rebuilt afterwards (the same start twice is a 409) |
+| `POST /api/freelance/tasks/{id}/machine-spans` | A machine span, closed, behind or ahead of now, in one call; one that overlaps another span of the task becomes one with it (`merged` lists what was swallowed) |
 | `GET /api/freelance/task-money` | What the tasks paid per task earned, one row per event that counts (an event in a week its source has a payout for is left out): the lines the page adds to its sums next to the blocks |
 | `GET /api/freelance/spans?from&to` | Every span that touches those days, oldest first: my blocks with or without a task and the machine spans of every task, each with its id (`b12`, `m7`) |
 | `GET · PUT /api/freelance/client-timer` | What the client's own timer showed for a day of a source, typed (`minutes` null takes it away), with my clock of that day and the gap |
-| `GET /api/freelance/bench?day` | Everything the bench draws for a day, in one call: the server's now, my running time, the open and submitted tasks, my blocks, the projects and the client timer |
+| `GET /api/freelance/bench?from&to` | Everything the bench draws between two days, in one call: the server's now, every open task and every task submitted in the range with its figure, its pay, its blocks (with every task id) and its machine spans, each marked `planned` when it starts at or after now, my blocks of no task, and the projects. Without `from` it starts at the earliest open task, without `to` it ends a week after today |
 | `GET /api/freelance/tax-years` · `GET · PUT · DELETE /api/freelance/tax-years/{year}` | The tax inputs in force for a year (own, inherited, or the defaults) |
 | `GET /api/freelance/summary?year=` | Totals, this week and month, per month and source, the four 130s, the projection and its tax figures |
 | `POST /api/freelance/calc` | The calculator: hourly ⇄ daily ⇄ net yearly with every assumption in the body; pure |

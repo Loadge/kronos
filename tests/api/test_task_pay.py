@@ -535,7 +535,7 @@ class TestTheBackup:
         )
         _submit(client, per_task["task"], "2026-03-04")
         first = client.get("/api/backup").json()
-        assert first["version"] == 11
+        assert first["version"] == 12
         rules = first["freelance_projects"][0]["rules"]
         assert [r["pay_per_task"] for r in rules] == [True, True]
         assert rules[1]["hourly_cap"] is None and rules[1]["hourly_from"] == 1.0

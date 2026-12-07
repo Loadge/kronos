@@ -247,16 +247,6 @@ class TestTheOverlay:
         assert r.status_code == 422
         assert day_blocks(client) == []
 
-    def test_my_running_time_stays_in_the_way(self, client, desk, monkeypatch):
-        """I am on A since 09:00 (now 09:30). 08:00-09:30 for B reaches into the running time:
-        422. 08:00-09:00 ends where it started: fine (60)."""
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        at(monkeypatch, f"{DAY}T09:30")
-        my_time(client, desk["task B"], "08:00", "09:30", share=True, status=422)
-        my_time(client, desk["task B"], "08:00", "09:00", share=True)
-        assert task(client, desk["task B"])["my_minutes"] == 60
-
     def test_a_task_of_another_source_cannot_be_written_over_mine(self, client, desk):
         r = client.post(
             "/api/freelance/tasks/999/my-time",
@@ -340,8 +330,10 @@ class TestTheBlocksTasks:
         expected = [{"task_id": desk["task B"], "task_name": "task B"}]
         assert client.get(f"/api/freelance/blocks/{blk['id']}").json()["also"] == expected
         assert client.get(f"/api/freelance/blocks?from={DAY}").json()[0]["also"] == expected
-        bench = client.get(f"/api/freelance/bench?day={DAY}").json()
-        assert bench["blocks"][0]["also"] == expected
+        bench = client.get(f"/api/freelance/bench?from={DAY}&to={DAY}").json()
+        on_a = next(t for t in bench["tasks"] if t["name"] == "task A")
+        assert on_a["blocks"][0]["also"] == expected
+        assert on_a["blocks"][0]["task_ids"] == [desk["task A"], desk["task B"]]
         spans = client.get(f"/api/freelance/spans?from={DAY}").json()
         assert spans[0]["id"] == f"b{blk['id']}" and spans[0]["also"] == expected
         mine = task(client, desk["task B"])
@@ -353,27 +345,13 @@ class TestTheBlocksTasks:
         assert [(r["minutes"], r["task_name"]) for r in log] == [(60, "task A")]
 
 
-class TestTheTimerWithSeveralTasks:
-    def test_two_tasks_with_overlap_become_three_blocks(self, client, desk, monkeypatch):
-        """here A 09:00; here B also 09:20; leave A 09:50; leave 10:10: A alone 09:00-09:20 (20),
-        A + B 09:20-09:50 (30), B alone 09:50-10:10 (20). A has 50, B has 50, my clock is 70."""
+class TestSeveralTasksAtOnce:
+    def test_two_tasks_with_overlap_become_three_blocks(self, client, desk):
+        """A 09:00-09:50 and B shares 09:20-10:10: A alone 09:00-09:20 (20), A + B 09:20-09:50
+        (30), B alone 09:50-10:10 (20). A has 50, B has 50, my clock is 70."""
         a, b = desk["task A"], desk["task B"]
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{a}/here")
-        at(monkeypatch, f"{DAY}T09:20")
-        post(client, f"/tasks/{b}/here", {"also": True})
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task A", "task B"]
-        assert timer["task_name"] == "task A"
-        at(monkeypatch, f"{DAY}T09:50")
-        out = post(client, "/timer/stop", {"task_id": a})
-        assert out["task"]["name"] == "task A" and len(out["blocks"]) == 1
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task B"]
-        assert timer["started_at"] == f"{DAY}T09:50:00"
-        at(monkeypatch, f"{DAY}T10:10")
-        post(client, "/timer/stop")
-        assert client.get("/api/freelance/timer").json() is None
+        my_time(client, a, "09:00", "09:50")
+        my_time(client, b, "09:20", "10:10", share=True)
         assert day_blocks(client) == [
             ("09:00", "09:20", "task A"),
             ("09:20", "09:50", "task A + task B"),
@@ -382,102 +360,14 @@ class TestTheTimerWithSeveralTasks:
         assert (task(client, a)["my_minutes"], task(client, b)["my_minutes"]) == (50, 50)
         assert clock_minutes(client, desk["n"]) == 70
 
-    def test_here_on_another_task_stops_both(self, client, desk, monkeypatch):
-        """On A + B since 09:00; at 09:40 I am on C only: A + B gets 09:00-09:40 (40 each)."""
-        a, b, c = desk["task A"], desk["task B"], desk["task C"]
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{a}/here")
-        post(client, f"/tasks/{b}/here", {"also": True})
-        at(monkeypatch, f"{DAY}T09:40")
-        post(client, f"/tasks/{c}/here")
-        assert [t["task_name"] for t in client.get("/api/freelance/timer").json()["tasks"]] == [
-            "task C"
-        ]
-        assert day_blocks(client) == [("09:00", "09:40", "task A + task B")]
-        assert (task(client, a)["my_minutes"], task(client, b)["my_minutes"]) == (40, 40)
-        assert task(client, a)["running_since"] is None
-
-    def test_here_on_one_of_the_tasks_leaves_the_others(self, client, desk, monkeypatch):
-        a, b = desk["task A"], desk["task B"]
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{a}/here")
-        post(client, f"/tasks/{b}/here", {"also": True})
-        at(monkeypatch, f"{DAY}T09:30")
-        post(client, f"/tasks/{a}/here")
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task A"]
-        assert timer["started_at"] == f"{DAY}T09:30:00"
-        assert day_blocks(client) == [("09:00", "09:30", "task A + task B")]
-
-    def test_leaving_a_task_i_am_not_on_is_a_409(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, "/timer/stop", {"task_id": desk["task B"]}, status=409)
-        assert client.get("/api/freelance/timer").json()["task_name"] == "task A"
-        post(client, "/timer/stop")
-        post(client, "/timer/stop", {"task_id": desk["task A"]}, status=409)  # on none at all
-
-    def test_a_task_of_another_source_cannot_be_on_too(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, f"/tasks/{desk['task X']}/here", {"also": True}, status=409)
-        assert [t["task_name"] for t in client.get("/api/freelance/timer").json()["tasks"]] == [
-            "task A"
-        ]
-        # without also it is the plain move to the other source
-        at(monkeypatch, f"{DAY}T09:30")
-        post(client, f"/tasks/{desk['task X']}/here")
-        assert day_blocks(client) == [("09:00", "09:30", "task A")]
-
-    def test_every_task_i_am_on_shows_running_and_counts_live(self, client, desk, monkeypatch):
-        """On A since 09:00 and on B too since 09:20; at 09:50 A has run 50 and B 30 (they count
-        live, the clock of the source is 50: 09:00 to 09:50, once)."""
-        a, b = desk["task A"], desk["task B"]
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{a}/here")
-        at(monkeypatch, f"{DAY}T09:20")
-        post(client, f"/tasks/{b}/here", {"also": True})
-        at(monkeypatch, f"{DAY}T09:50")
-        ta, tb = task(client, a), task(client, b)
-        assert ta["running_since"] == f"{DAY}T09:20:00" and tb["running_since"] == f"{DAY}T09:20:00"
-        assert (ta["my_minutes"], tb["my_minutes"]) == (50, 30)
-        bench = client.get(f"/api/freelance/bench?day={DAY}").json()
-        assert [t["task_name"] for t in bench["timer"]["tasks"]] == ["task A", "task B"]
-        assert clock_minutes(client, desk["n"]) == 50
-
-    def test_stopping_in_the_minute_it_started_makes_no_block(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, f"/tasks/{desk['task B']}/here", {"also": True})
-        post(client, "/timer/stop")
-        assert day_blocks(client) == []
-
-    def test_submitting_a_task_i_am_on_leaves_it_and_the_other_goes_on(
-        self, client, desk, monkeypatch
-    ):
-        a, b = desk["task A"], desk["task B"]
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{a}/here")
-        post(client, f"/tasks/{b}/here", {"also": True})
-        at(monkeypatch, f"{DAY}T09:30")
-        post(client, f"/tasks/{a}/submit")
-        assert day_blocks(client) == [("09:00", "09:30", "task A + task B")]
-        assert [t["task_name"] for t in client.get("/api/freelance/timer").json()["tasks"]] == [
-            "task B"
-        ]
-
-    def test_the_running_time_counts_in_the_overlap_refusal_of_a_block(
-        self, client, desk, monkeypatch
-    ):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, f"/tasks/{desk['task B']}/here", {"also": True})
-        at(monkeypatch, f"{DAY}T09:30")
+    def test_a_task_of_another_source_cannot_share_a_block(self, client, desk):
+        my_time(client, desk["task A"], "09:00", "09:30")
         r = client.post(
-            "/api/freelance/blocks",
-            json={"date": DAY, "source_id": desk["n"], "start_time": "08:30", "end_time": "09:15"},
+            f"/api/freelance/tasks/{desk['task X']}/my-time",
+            json={"start": f"{DAY}T09:00", "end": f"{DAY}T09:30", "share": True},
         )
-        assert r.status_code == 422 and "'task A' + 'task B'" in r.text
+        assert r.status_code == 422 and "another income source" in r.text
+        assert day_blocks(client) == [("09:00", "09:30", "task A")]
 
 
 class TestTheFigures:
@@ -566,8 +456,16 @@ class TestTheFigures:
     def test_the_bench_counts_the_clock_of_the_day(self, client, desk):
         blk = block(client, desk["n"], "10:00", "11:00", desk["task A"])["id"]
         post(client, f"/blocks/{blk}/tasks/{desk['task B']}")
-        bench = client.get(f"/api/freelance/bench?day={DAY}").json()
-        assert len(bench["blocks"]) == 1 and bench["blocks"][0]["minutes"] == 60
+        bench = client.get(f"/api/freelance/bench?from={DAY}&to={DAY}").json()
+        # The block is on both tasks' lanes, with both ids, and is one block of mine.
+        lanes = {t["name"]: t["blocks"] for t in bench["tasks"]}
+        assert (
+            [b["minutes"] for b in lanes["task A"]]
+            == [60]
+            == [b["minutes"] for b in lanes["task B"]]
+        )
+        assert lanes["task A"][0]["id"] == lanes["task B"][0]["id"] == blk
+        assert bench["loose_blocks"] == []
 
 
 class TestWhatGuardsTheTasks:
@@ -599,15 +497,14 @@ class TestWhatGuardsTheTasks:
         post(client, f"/blocks/{blk}/tasks/{desk['task B']}")
         assert client.delete(f"/api/freelance/sources/{desk['n']}").status_code == 409
 
-    def test_deleting_a_task_i_am_on_with_another_goes_on_for_the_other(
-        self, client, desk, monkeypatch
-    ):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, f"/tasks/{desk['task B']}/here", {"also": True})
-        assert client.delete(f"/api/freelance/tasks/{desk['task A']}").status_code == 204
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task B"]
+    def test_deleting_a_task_with_its_time_leaves_the_shared_block_to_the_other(self, client, desk):
+        my_time(client, desk["task A"], "09:00", "09:30")
+        my_time(client, desk["task B"], "09:00", "09:30", share=True)
+        assert (
+            client.delete(f"/api/freelance/tasks/{desk['task A']}?with_time=true").status_code
+            == 204
+        )
+        assert day_blocks(client) == [("09:00", "09:30", "task B")]
 
 
 class TestTheCsv:
@@ -628,40 +525,31 @@ class TestTheCsv:
 
 
 class TestTheBackup:
-    def test_the_round_trip_is_identical_and_says_version_10(self, client, desk, monkeypatch):
+    def test_the_round_trip_is_identical_and_says_version_12(self, client, desk):
         blk = block(client, desk["n"], "10:00", "11:00", desk["task A"])["id"]
         post(client, f"/blocks/{blk}/tasks/{desk['task B']}")
         post(client, f"/blocks/{blk}/tasks/{desk['task C']}")
-        at(monkeypatch, f"{DAY}T11:30")
-        post(client, f"/tasks/{desk['task A']}/here")
-        post(client, f"/tasks/{desk['task B']}/here", {"also": True})
         first = client.get("/api/backup").json()
-        assert first["version"] == 11
+        assert first["version"] == 12
         assert first["freelance_blocks"][0]["also_task_ids"] == [desk["task B"], desk["task C"]]
-        assert [t["task_id"] for t in first["freelance_timers"]] == [desk["task A"], desk["task B"]]
-        assert "freelance_timer" not in first
+        assert "freelance_timers" not in first and "freelance_timer" not in first
         assert client.post("/api/restore", json=first).status_code == 200
         second = client.get("/api/backup").json()
         first.pop("exported_at")
         second.pop("exported_at")
         assert second == first
-        assert [t["task_name"] for t in client.get("/api/freelance/timer").json()["tasks"]] == [
-            "task A",
-            "task B",
-        ]
 
-    def test_a_version_9_file_with_its_one_timer_still_restores(self, client, desk, monkeypatch):
+    def test_a_version_9_file_with_its_one_timer_restores_as_a_block(
+        self, client, desk, monkeypatch
+    ):
+        """The timer on A since 11:00, in a file restored at 11:30, is the block 11:00-11:30."""
         at(monkeypatch, f"{DAY}T11:30")
-        post(client, f"/tasks/{desk['task A']}/here")
-        backup = client.get("/api/backup").json()
-        old = copy.deepcopy(backup)
+        old = client.get("/api/backup").json()
         old["version"] = 9
-        old["freelance_timer"] = old.pop("freelance_timers")[0]
-        for b in old["freelance_blocks"]:
-            b.pop("also_task_ids", None)
+        old["freelance_timer"] = {"task_id": desk["task A"], "started_at": f"{DAY}T11:00"}
         assert client.post("/api/restore", json=old).status_code == 200
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task A"]
+        assert day_blocks(client) == [("11:00", "11:30", "task A")]
+        assert task(client, desk["task A"])["my_minutes"] == 30
 
     @pytest.mark.parametrize(
         ("edit", "words"),

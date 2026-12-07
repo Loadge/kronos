@@ -3,6 +3,7 @@
 Pure: no database, no clock. A span is a pair of naive local datetimes. My spans are the time I
 worked; machine spans are time a machine ran for the task. The task's time joins my spans and,
 when the task counts the machine, the machine spans, so time covered by both is counted once.
+The spans handed in are already the part that counts (``services.plan`` cuts them at now).
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ class Figures:
     task_minutes: int  # my spans and, if counts_machine, machine spans, joined; plus untimed
     left_to_min: int | None  # minutes missing to min_hours, 0 once reached, None without one
     left_to_target: int | None  # the same against target_hours
+    planned_my_minutes: int = 0  # my spans' part that is ahead of now: counts nothing yet
+    planned_machine_minutes: int = 0  # the same for the machine's spans
 
 
 def join_minutes(spans: Iterable[Span]) -> int:

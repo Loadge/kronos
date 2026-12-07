@@ -20,7 +20,6 @@ from app.models import (
     FreelanceBlockTask,
     FreelancePayout,
     FreelanceTask,
-    FreelanceTimer,
     MachineSpan,
     PayoutLeg,
     Plan,
@@ -43,7 +42,6 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     result = session.execute(delete(WorkEntry))
     plans = session.execute(delete(Plan))
     # What hangs from a task first, then the tasks: never rely on the database's cascade.
-    session.execute(delete(FreelanceTimer))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlockTask))
@@ -77,7 +75,6 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(Plan))
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
-    session.execute(delete(FreelanceTimer))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlockTask))

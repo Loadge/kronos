@@ -1,0 +1,191 @@
+<!-- ========================= TASKS ========================= -->
+<!-- A tape on which time is written by hand (tape.js): one lane per task, my blocks above and the
+     machine's below, and under it the task that is picked and the blocks of it as plain lines. -->
+<template x-if="tab==='tasks'">
+<section class="tp" data-testid="tape" aria-label="Tasks" @keydown="tapeKey($event)" @resize.window="_tapeRuler()">
+  <header class="page-head">
+    <div class="page-head-title"><h2>Tasks</h2></div>
+    <div class="page-head-controls">
+      <button type="button" class="head-btn tp-tool" aria-label="Zoom out" :disabled="!tapeV || !tapeV.zoomOut" @click="tapeZoom(-1)">&minus;</button>
+      <button type="button" class="head-btn tp-tool" aria-label="Zoom in" :disabled="!tapeV || !tapeV.zoomIn" @click="tapeZoom(1)">+</button>
+      <button type="button" class="head-btn tp-tool" @click="tapeNow()">Now</button>
+      <button type="button" class="btn-action tp-new" x-ref="tapeNewBtn" aria-label="New task" :aria-expanded="tapeNewOpen" :disabled="!tapeV || !tapeV.canNew" @click="tapeNewToggle()">
+        <span class="tp-new-long" aria-hidden="true">+ New task</span><span class="tp-new-short" aria-hidden="true">+</span>
+      </button>
+    </div>
+  </header>
+
+<template x-if="tapeV">
+<div class="tp-body">
+
+  <template x-if="!tapeV.canNew">
+    <p class="tp-empty" data-testid="tp-nosource">No income source yet. <a href="#settings" @click.prevent="openFreelanceOptions('sources')">Add one</a>.</p>
+  </template>
+  <template x-if="tapeV.canNew && !tapeV.projects.length && !tapeNewOpen">
+    <p class="tp-empty" data-testid="tp-noproject">No project yet. <a href="#tasks" @click.prevent="tapeNewToggle()">Make one</a>.</p>
+  </template>
+
+  <template x-if="tapeNewOpen">
+    <form class="tp-form" data-testid="tp-new" novalidate @submit.prevent="tapeNewSave()" @keydown.escape.stop.prevent="tapeNewClose()">
+      <label>Project
+        <select x-model="tapeNewForm.project">
+          <template x-for="p in tapeV.projects" :key="p.id"><option :value="p.id" :selected="p.id === tapeNewForm.project" x-text="p.source_name + ' / ' + p.name"></option></template>
+          <option value="new" :selected="tapeNewForm.project === 'new'">New project...</option>
+        </select>
+      </label>
+      <template x-if="tapeNewForm.project === 'new'">
+        <label>Project name
+          <input type="text" x-model="tapeNewForm.pname" maxlength="100" autocomplete="off">
+        </label>
+      </template>
+      <template x-if="tapeNewForm.project === 'new' && liveSources().length > 1">
+        <label>Income source
+          <select x-model="tapeNewForm.source">
+            <template x-for="s in liveSources()" :key="s.id"><option :value="String(s.id)" :selected="String(s.id) === tapeNewForm.source" x-text="s.name"></option></template>
+          </select>
+        </label>
+      </template>
+      <label>Task name
+        <input type="text" x-ref="tapeNewName" x-model="tapeNewForm.name" maxlength="100" autocomplete="off">
+      </label>
+      <button type="submit" class="btn-action">Create</button>
+      <button type="button" class="head-btn" @click="tapeNewClose()">Cancel</button>
+    </form>
+  </template>
+
+  <div class="tp-grid">
+    <div class="tp-labels">
+      <div class="tp-lab-gap" aria-hidden="true"></div>
+      <template x-for="l in tapeV.lanes" :key="l.id">
+        <button type="button" class="tp-lab" data-testid="tp-lab" :data-task="l.id" :class="{ 'is-on': l.picked, 'is-done': l.done, 'is-gone': l.gone, 'tp-fx-submit': l.fxSubmit }"
+                :aria-pressed="l.picked" :aria-label="l.name" :title="l.name" aria-keyshortcuts="B Shift+B" @click="tapePickTask(l.id)">
+          <span class="tp-ltr" :class="'tp-c' + l.colour" x-text="l.letter" aria-hidden="true"></span><span class="tp-name" x-text="l.name"></span>
+        </button>
+      </template>
+    </div>
+    <div class="tp-bezel">
+      <i class="tp-knurl" aria-hidden="true"></i>
+      <div class="tp-scroll" data-testid="tp-scroll" x-ref="tapeScroll" tabindex="0" role="region" aria-label="Tape" @scroll.passive="tapeScroll()" @wheel="tapeWheel($event)">
+        <div class="tp-in" :style="{ width: tapeV.width + 'px', '--day': tapeV.dayPx + 'px', '--hour': tapeV.hourPx + 'px' }"
+             @pointerdown="tapeDown($event)" @pointermove="tapeMove($event)" @pointerup="tapeUp($event)" @pointercancel="tapeCancel()" @dblclick="tapeDbl($event)">
+          <div class="tp-ruler" aria-hidden="true">
+            <template x-for="k in tapeTicks" :key="k.key"><span class="tp-tick" :class="{ 'is-day': k.day }" :style="{ left: k.left + 'px' }" x-text="k.text"></span></template>
+          </div>
+          <div class="tp-lanes">
+            <i class="tp-days" aria-hidden="true"></i>
+            <template x-for="l in tapeV.lanes" :key="l.id">
+              <div class="tp-lane" data-testid="tp-lane" :data-task="l.id" :class="{ 'is-gone': l.gone }" title="Double-click to add a block">
+                <i class="tp-hatch tp-pre" aria-hidden="true" x-show="l.pre > 0" :class="'tp-c' + l.colour" :style="{ width: l.pre + 'px' }"></i>
+                <template x-if="l.post !== null"><i class="tp-hatch tp-post" aria-hidden="true" :class="'tp-c' + l.colour" :style="{ left: l.post + 'px' }"></i></template>
+                <template x-for="b in l.items" :key="b.key">
+                  <button type="button" class="tp-bl" data-testid="tp-bl" :class="b.cls"
+                          :data-kind="b.kind" :data-id="b.id" :data-task="b.task" :data-item="b.item" :tabindex="b.tab" :aria-label="b.aria" :aria-pressed="b.sel"
+                          :style="{ left: b.left + 'px', width: b.width + 'px' }" @click="(tapeSel !== b.item || tapePicked !== b.task) && tapePick(b.item, b.task)"></button>
+                </template>
+              </div>
+            </template>
+            <i class="tp-now" data-testid="tp-now" aria-hidden="true" :style="{ left: tapeV.nowLeft + 'px' }"></i>
+          </div>
+        </div>
+      </div>
+      <i class="tp-knurl" aria-hidden="true"></i>
+    </div>
+  </div>
+
+  <p class="tp-msg" data-testid="tp-msg" role="status" aria-live="polite" :class="{ 'is-ok': tapeMsgOk }" x-text="tapeMsg"></p>
+
+  <template x-if="!tapeV.lanes.length && tapeV.canNew && tapeV.projects.length"><p class="tp-empty" data-testid="tp-notask">No task yet.</p></template>
+
+  <template x-if="tapeV.panel">
+  <div class="tp-panel" data-testid="tp-panel">
+    <div class="tp-head">
+      <span class="tp-title" data-testid="tp-title" x-text="tapeV.panel.name"></span>
+      <span class="tp-figure metric" data-testid="tp-figure" :class="{ 'is-met': tapeV.panel.met, 'tp-fx-submit': tapeV.panel.fx }" x-text="tapeV.panel.figure"></span>
+      <template x-if="tapeV.panel.pays"><span class="tp-pays metric" data-testid="tp-pays" x-text="tapeV.panel.pays"></span></template>
+      <span class="tp-spacer"></span>
+      <template x-if="!tapeDel">
+        <button type="button" class="tp-btn tp-del" @click="tapeDelAsk()">Delete task</button>
+      </template>
+      <template x-if="tapeDel">
+        <span class="tp-ask" role="group" aria-label="Delete task">
+          <span data-testid="tp-delq" x-text="tapeDel.text"></span>
+          <button type="button" class="tp-btn tp-danger" @click="tapeDelYes()">Delete</button>
+          <button type="button" class="tp-btn tp-del-no" @click="tapeDelNo()">Cancel</button>
+        </span>
+      </template>
+    </div>
+    <div class="tp-head">
+      <template x-if="!tapeRangeOpen">
+        <button type="button" class="tp-text tp-range" data-testid="tp-range" aria-label="Range" @click="tapeRangeOpen = true; $nextTick(() => { const i = document.querySelector('.tp-rangeform input'); if (i) i.focus(); })" x-text="tapeV.panel.range"></button>
+      </template>
+      <template x-if="tapeRangeOpen">
+        <div class="tp-rangeform tp-fields" data-testid="tp-rangeform">
+          <input type="date" aria-label="Task start day" :value="tapeV.panel.startDay" :data-v="tapeV.panel.startDay" @change="tapeRangeEdit($event)">
+          <input type="time" step="300" aria-label="Task start time" :value="tapeV.panel.startTime" :data-v="tapeV.panel.startTime" @change="tapeRangeEdit($event)">
+          <template x-if="tapeV.panel.endDay">
+            <span class="tp-fields">
+              <span class="tp-mu">to</span>
+              <input type="date" aria-label="Submitted day" :value="tapeV.panel.endDay" :data-v="tapeV.panel.endDay" @change="tapeRangeEdit($event)">
+              <input type="time" step="300" aria-label="Submitted time" :value="tapeV.panel.endTime" :data-v="tapeV.panel.endTime" @change="tapeRangeEdit($event)">
+            </span>
+          </template>
+          <button type="button" class="tp-btn" @click="tapeRangeOpen = false">Close</button>
+        </div>
+      </template>
+      <span class="tp-spacer"></span>
+      <template x-if="!tapeV.panel.submitted">
+        <button type="button" class="tp-btn tp-submit" @click="tapeSubmit()">Submit</button>
+      </template>
+      <template x-if="tapeV.panel.submitted">
+        <span class="tp-verdict" role="group" aria-label="Verdict">
+          <template x-if="tapeV.panel.verdict === 'given_up'"><span class="tp-mu">Given up</span></template>
+          <template x-if="tapeV.panel.verdict !== 'given_up'">
+            <span class="tp-verdict">
+              <button type="button" class="tp-btn" :aria-pressed="tapeV.panel.verdict === 'accepted'" @click="tapeVerdict('accepted')">Accepted</button>
+              <button type="button" class="tp-btn" :aria-pressed="tapeV.panel.verdict === 'rejected'" @click="tapeVerdict('rejected')">Rejected</button>
+            </span>
+          </template>
+          <button type="button" class="tp-btn" @click="tapeReopen()">Reopen</button>
+        </span>
+      </template>
+    </div>
+    <ul class="tp-list" data-testid="tp-list">
+      <template x-for="r in tapeV.panel.rows" :key="r.key">
+        <li class="tp-line" data-testid="tp-line" :data-item="r.key" :class="{ 'is-on': r.sel }">
+          <template x-if="!r.sel">
+            <button type="button" class="tp-text tp-linebtn" @click="tapePickLine(r)" x-text="r.text"></button>
+          </template>
+          <template x-if="r.sel">
+            <div class="tp-row tp-fields" data-testid="tp-row">
+              <input type="date" aria-label="Day" :value="r.day" :data-v="r.day" @change="tapeRowEdit($event, r.key)">
+              <input type="time" step="300" aria-label="Start" :value="r.start" :data-v="r.start" @change="tapeRowEdit($event, r.key)">
+              <span class="tp-mu">to</span>
+              <template x-if="r.endDayShown"><input type="date" aria-label="End day" :value="r.endDay" :data-v="r.endDay" @change="tapeRowEdit($event, r.key)"></template>
+              <input type="time" step="300" aria-label="End" :value="r.end" :data-v="r.end" @change="tapeRowEdit($event, r.key)">
+              <select aria-label="Kind" @change="tapeKind($event, r.key)">
+                <option value="me" :selected="r.kind === 'me'">You</option>
+                <option value="machine" :selected="r.kind === 'machine'">Machine</option>
+              </select>
+              <template x-if="r.chips.length > 1">
+                <span class="tp-chips" role="group" aria-label="Tasks">
+                  <template x-for="c in r.chips" :key="c.id">
+                    <button type="button" class="tp-chip" :class="c.cls" :data-task="c.id" :aria-label="c.name" :title="c.name" :aria-pressed="c.on" :aria-disabled="c.last ? 'true' : null" @click="tapeChip(r.key, c)" x-text="c.letter"></button>
+                  </template>
+                </span>
+              </template>
+              <input type="text" class="tp-note" :aria-label="r.kind === 'me' ? 'Note' : 'Label'" :placeholder="r.kind === 'me' ? 'Note' : 'Label'" :maxlength="r.kind === 'me' ? 500 : 40" :value="r.note" :data-v="r.note" @change="tapeNote($event, r.key)">
+              <span class="tp-spacer"></span>
+              <button type="button" class="tp-btn" @click="tapeSplit(r.key)">Split</button>
+              <button type="button" class="tp-btn" @click="tapeDelete(r.key)">Delete</button>
+            </div>
+          </template>
+        </li>
+      </template>
+    </ul>
+  </div>
+  </template>
+
+</div>
+</template>
+</section>
+</template>

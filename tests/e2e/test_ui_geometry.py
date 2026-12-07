@@ -14,22 +14,22 @@ import httpx
 import pytest
 
 from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
-from .test_bench import (  # noqa: F401  (a server whose clock is frozen: the bench has a known day)
-    DAY,
-    _three_day_task,
-    _write_machine,
-    _write_mine,
-    at,
-    bench_url,
-    make_tasks,
-    open_bench,
-)
-from .test_bench import api as bench_api
-from .test_bench import reset as bench_reset
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     _wipe,
     chain_url,
 )
+from .test_tasks_tape import (  # noqa: F401  (a server whose clock is frozen: the tape has a known day)
+    DAY,
+    drag,
+    lane,
+    machine,
+    make_tasks,
+    mine,
+    open_tape,
+    tape_url,
+)
+from .test_tasks_tape import api as tape_api
+from .test_tasks_tape import wipe as tape_wipe
 
 pytestmark = pytest.mark.e2e
 
@@ -38,7 +38,7 @@ TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "
 # Controls whose text must sit in the middle of the box and on a single line.
 CENTRED = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tabs a, .bz-btn, .q-chip, "
-    ".net-banner-retry, .nf-back, .fl-wait-chip, .fl-wait-save, .fx-chip, .dial-tile-key, .bn-btn, .bn-chip"
+    ".net-banner-retry, .nf-back, .fl-wait-chip, .fl-wait-save, .fx-chip, .dial-tile-key, .tp-btn, .tp-ltr, .tp-chip"
 )
 # A tab is an icon over a label on a phone: it is the label that has to stay on one line
 ONE_LINE = (
@@ -48,7 +48,7 @@ ONE_LINE = (
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
     ".fl-wait-save, "
     ".fx-chip, .dial-tile-day, .dial-tile-sub, .dial-tile-go, .calc-p .fl-lbl, .q-tip li, "
-    ".bn-btn, .bn-state, .bn-hrs, .bn-left, .bn-step-v, .bn-from, .bn-fold b, .bn-mid b"
+    ".tp-btn, .tp-ltr, .tp-chip, .tp-title, .tp-figure, .tp-pays, .tp-tick"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
 VIEWPORTS = [(1280, 900), (375, 800)]
@@ -87,7 +87,8 @@ MEASURE = """
   if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push(['h-scroll', 'page']);
   if (phone) {
     for (const el of document.querySelectorAll(tappable)) {
-      if (!visible(el) || el.type === 'hidden' || el.closest('.visually-hidden')) continue;
+      // a block of the tape is as wide as the time it holds: its height is audited by the tape's own measure
+      if (!visible(el) || el.type === 'hidden' || el.closest('.visually-hidden') || el.matches('.tp-bl')) continue;
       const b = el.getBoundingClientRect();
       if (b.width < tapMin - 0.5 || b.height < tapMin - 0.5) {
         const size = `${Math.round(b.width)}x${Math.round(b.height)}`;
@@ -1367,286 +1368,137 @@ def test_the_seal_audit_can_fail(page, chain_url, cells, width, height):
     assert not clean[0]["bad"], clean
 
 
-# ── the bench ─────────────────────────────────────────────────────────────────────────────────
+# ── the tasks page: a tape ────────────────────────────────────────────────────────────────────
 
-
-@pytest.fixture
-def bench_with_both_spans(bench_url):
-    """A task with a block of mine and a machine span, one that runs, a submitted one and a typed
-    client timer: every kind of thing the bench draws."""
-    source = bench_reset(bench_url)
-    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("08:00")})
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{b}/here", {"at": at("09:00")})
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/machine/start", {"at": at("08:30")})
-    bench_api(
-        bench_url,
-        "POST",
-        f"/api/freelance/tasks/{a}/machine/end",
-        {"source": "typed", "at": at("09:30")},
-    )
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{b}/machine/start", {"at": at("09:40")})
-    bench_api(
-        bench_url,
-        "PUT",
-        "/api/freelance/client-timer",
-        {"source_id": source, "date": DAY, "minutes": 80},
-    )
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{c}/submit", {})
-    yield bench_url
-    bench_reset(bench_url)
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_bench_fits_at_every_width(page, bench_with_both_spans, width, height):
-    page.set_viewport_size({"width": width, "height": height})
-    open_bench(page, bench_with_both_spans)
-    page.wait_for_selector("[data-testid=bn-ct]")
-    settled(page, "[data-testid=bench]")
-    assert (
-        page.locator(".bn-sp[data-kind=me]").count()
-        and page.locator(".bn-sp[data-kind=machine]").count()
-    )
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    # the same with the rows a card can open: where a machine ends, and the warning of a submit
-    page.get_by_test_id("bn-machine").first.click()
-    page.get_by_test_id("bn-submit").first.click()
-    page.get_by_role("button", name="Change the rule of Northwind / Reviews").click()
-    # the rule card with what a task pays, the hourly part open
-    rule_card = page.get_by_test_id("bn-rule-card")
-    rule_card.get_by_label("Pays per task").check()
-    rule_card.get_by_role("button", name="+ Add hourly part").click()
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    page.get_by_role("button", name="+ New task").click()
-    # and the new project's, which has the same fields
-    new_card = page.get_by_test_id("bn-new")
-    new_card.locator("select").first.select_option("new")
-    new_card.get_by_label("Pays per task").check()
-    new_card.get_by_role("button", name="+ Add hourly part").click()
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    # and the row of a selected span, a block of mine and then a machine's
-    for kind in ("me", "machine"):
-        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").first
-        # the middle of the machine's span is the edge of my block: press the button itself
-        span.evaluate("e => e.click()")
-        page.wait_for_selector("[data-testid=bn-edit]")
-        settled(page, "[data-testid=bench]")
-        assert not (found := _problems(page)), "\n".join(map(str, found))
-        span.evaluate("e => e.click()")  # the same span again closes the row
-        page.wait_for_selector("[data-testid=bn-edit]", state="detached")
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_split_row_and_the_delete_question_fit_at_every_width(
-    page, bench_with_both_spans, width, height
-):
-    page.set_viewport_size({"width": width, "height": height})
-    open_bench(page, bench_with_both_spans)
-    page.wait_for_selector("[data-testid=bn-ct]")
-    settled(page, "[data-testid=bench]")
-    # the row of a selected span now has "Split" after the kind switch, in both kinds
-    for kind in ("me", "machine"):
-        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").first
-        span.evaluate("e => e.click()")
-        edit = page.get_by_test_id("bn-edit")
-        edit.wait_for()
-        split = edit.get_by_test_id("bn-split")
-        assert split.inner_text() == "Split"
-        settled(page, "[data-testid=bench]")
-        assert not (found := _problems(page)), "\n".join(map(str, found))
-        span.evaluate("e => e.click()")
-        edit.wait_for(state="detached")
-    # the question of an open card, and of a folded submitted line
-    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del-open").click()
-    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del").wait_for()
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    page.get_by_test_id("bn-task").first.get_by_test_id("bn-del-cancel").click()
-    row = page.get_by_test_id("bn-submitted")
-    row.get_by_test_id("bn-del-open").click()
-    row.get_by_test_id("bn-del").wait_for()
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    # the question stays inside its card and the page does not scroll sideways (the audit says so too)
-    box = row.get_by_test_id("bn-del").bounding_box()
-    outer = row.bounding_box()
-    assert box["x"] >= outer["x"] - 1 and box["x"] + box["width"] <= outer["x"] + outer["width"] + 1
-
-
-def test_the_bench_audit_can_fail(page, bench_with_both_spans):
-    """A positive control: a bench button that wraps and sits off-centre must be reported."""
-    page.set_viewport_size({"width": 1280, "height": 900})
-    open_bench(page, bench_with_both_spans)
-    settled(page, "[data-testid=bench]")
-    page.evaluate(
-        """() => {
-          const b = document.querySelector('.bn-actions .bn-btn');
-          b.style.cssText = 'width:30px;white-space:normal;padding:0 0 12px 0';
-        }"""
-    )
-    kinds = {p[0] for p in _problems(page)}
-    assert {"off-centre", "wraps"} <= kinds, kinds
-
-
-@pytest.fixture
-def bench_on_two_tasks(bench_url):
-    """I am on task A and task B together, a block is shared by both, and task C is open: the bench
-    offers "Also" on C and draws a shared block in two lanes."""
-    bench_reset(bench_url)
-    a, b, c = make_tasks(bench_url, names=("task A", "task B", "task C"))
-    source = bench_api(bench_url, "GET", "/api/freelance/sources")[0]["id"]
-    made = bench_api(
-        bench_url,
-        "POST",
-        "/api/freelance/blocks",
-        {
-            "date": DAY,
-            "source_id": source,
-            "start_time": "07:00",
-            "end_time": "08:00",
-            "task_id": a,
-        },
-    )
-    bench_api(bench_url, "POST", f"/api/freelance/blocks/{made['id']}/tasks/{b}")
-    bench_api(bench_url, "POST", f"/api/freelance/tasks/{a}/here", {"at": at("09:00")})
-    bench_api(
-        bench_url, "POST", f"/api/freelance/tasks/{b}/here", {"at": at("09:20"), "also": True}
-    )
-    yield bench_url
-    bench_reset(bench_url)
-
-
-@pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_bench_with_also_and_a_shared_block_fits(page, bench_on_two_tasks, width, height):
-    page.set_viewport_size({"width": width, "height": height})
-    open_bench(page, bench_on_two_tasks)
-    settled(page, "[data-testid=bench]")
-    # what makes this a new state: "Also" is on screen, so is the shared mark, and the chip names both
-    assert page.get_by_test_id("bn-also").count() == 1
-    assert (
-        page.get_by_test_id("bn-shared").count() == 4
-    )  # the block and my running time, two lanes each
-    assert "task A + task B" in page.get_by_test_id("bn-chip").inner_text()
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    # and with the edit row of the shared block open, in the lane of the second task
-    page.get_by_role("button", name="Mine, 07:00 to 08:00, 1:00, shared with task A").click()
-    page.wait_for_selector("[data-testid=bn-edit]")
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-
-
-def test_the_also_button_is_in_the_audit(page, bench_on_two_tasks):
-    """A positive control: a broken "Also" must be reported, so the audit measures it."""
-    page.set_viewport_size({"width": 1280, "height": 900})
-    open_bench(page, bench_on_two_tasks)
-    settled(page, "[data-testid=bench]")
-    page.evaluate(
-        """() => {
-          const b = document.querySelector('[data-testid=bn-also]');
-          b.style.cssText = 'width:20px;white-space:normal;padding:0 0 12px 0';
-        }"""
-    )
-    kinds = {p[0] for p in _problems(page)}
-    assert {"off-centre", "clipped"} <= kinds, kinds
-
-
-# ── the tasks page, with a task of three days ─────────────────────────────────────────────────
-
-# What the shared axis draws must stay on the screen and apart: a fold's length under its strip and a
-# day above its line, in every lane, and nothing may reach past the edge of the screen.
-AXIS = """
-() => {
-  const bad = [], vw = window.innerWidth;
-  for (const lane of document.querySelectorAll('[data-testid=bn-lane]')) {
-    const lb = lane.getBoundingClientRect();
-    for (const sel of ['.bn-fold b', '.bn-mid b']) {
-      const boxes = [...lane.querySelectorAll(sel)].map(e => e.getBoundingClientRect());
-      boxes.forEach((r, i) => {
-        if (r.left < 0 || r.right > vw) bad.push(['off-screen', sel, Math.round(r.left), Math.round(r.right)]);
-        if (boxes[i + 1] && boxes[i + 1].left < r.right) bad.push(['overlap', sel, i]);
-        if (sel === '.bn-fold b' && r.top < lb.bottom - 1) bad.push(['fold-label-not-under', i]);
-        if (sel === '.bn-mid b' && r.bottom > lb.top + 1) bad.push(['day-not-above', i]);
-      });
+# What the tape page adds to the audit above: every control as tall as it must be (24px, and 44px for what a
+# finger taps on a phone), the lanes' names on the same rows as their lanes, nothing wider than the page.
+TAPE_MEASURE = """
+([phone]) => {
+  const bad = [];
+  const visible = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0;
+  const tapped = '.tp-tool, .tp-new, .tp-lab, .tp-btn, .tp-chip, .tp-form input:not([type=checkbox]), .tp-form select, '
+    + '.tp-body .tp-fields input, .tp-body .tp-fields select, .tp-linebtn';
+  const need = phone ? 44 : 24;
+  for (const el of document.querySelectorAll(tapped)) {
+    if (!visible(el)) continue;
+    const b = el.getBoundingClientRect();
+    const narrow = !el.matches('.tp-linebtn') && b.width < need - 0.5;
+    if (b.height < need - 0.5 || narrow) {
+      bad.push(['too-small', el.className + ' ' + (el.getAttribute('aria-label') || el.innerText.trim().slice(0, 20)), `${Math.round(b.width)}x${Math.round(b.height)}`]);
     }
   }
+  for (const el of document.querySelectorAll('.tp-bl')) {
+    const b = el.getBoundingClientRect();
+    if (b.height < 24 - 0.5) bad.push(['block-too-short', Math.round(b.height)]);
+  }
+  for (const lab of document.querySelectorAll('.tp-lab')) {
+    const row = document.querySelector(`.tp-lane[data-task='${lab.dataset.task}']`);
+    if (!row) { bad.push(['lane-missing', lab.dataset.task]); continue; }
+    const a = lab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (Math.abs(a.top - r.top) > 1 || Math.abs(a.height - r.height) > 1) {
+      bad.push(['label-off-its-lane', lab.dataset.task, Math.round(a.top - r.top), Math.round(a.height - r.height)]);
+    }
+  }
+  const inner = document.querySelector('.tp-scroll');
+  if (inner && inner.getBoundingClientRect().right > window.innerWidth + 1) bad.push(['tape-past-the-page']);
   return bad;
 }
 """
 
 
 @pytest.fixture
-def bench_three_days(bench_url):
-    """A task of three days with its folds and its midnights, a second one that began on the last
-    day (a lane that is plain before it), a typed client timer: the whole Tasks page."""
-    source = bench_reset(bench_url)
-    _three_day_task(bench_url)
-    project = bench_api(bench_url, "GET", "/api/freelance/projects")[0]["id"]
-    b = bench_api(
-        bench_url,
-        "POST",
-        "/api/freelance/tasks",
-        {"project_id": project, "name": "task B", "started_at": "2026-11-10T07:00"},
-    )["id"]
-    _write_mine(bench_url, b, "2026-11-10T09:00", "2026-11-10T09:30")
-    _write_machine(bench_url, b, "2026-11-10T09:35", "2026-11-10T09:55")
-    bench_api(
-        bench_url,
-        "PUT",
-        "/api/freelance/client-timer",
-        {"source_id": source, "date": DAY, "minutes": 120},
-    )
-    yield bench_url
-    bench_reset(bench_url)
+def tape_full(tape_url):
+    """Five tasks: blocks of mine and the machine's, one shared, a plan, and a submitted task."""
+    tape_wipe(tape_url)
+    a, b, c, d, e = make_tasks(tape_url, ("task A", "task B", "task C", "task D", "task E"))
+    mine(tape_url, a, "08:00", "09:00")
+    mine(tape_url, a, "09:30", "10:00", also=[b])
+    machine(tape_url, a, "08:30", "09:30")
+    machine(tape_url, b, "08:00", "09:45")
+    mine(tape_url, c, "11:00", "12:00")
+    mine(tape_url, d, "06:00", "07:00")
+    tape_api(tape_url, "POST", f"/api/freelance/tasks/{d}/submit", {"at": f"{DAY}T08:00"})
+    mine(tape_url, e, "07:15", "07:20")
+    yield tape_url
+    tape_wipe(tape_url, with_source=False)
 
 
-def _axis_problems(page):
-    return page.evaluate(AXIS)
+def _tape_problems(page):
+    phone = page.viewport_size["width"] <= 640
+    return _problems(page) + page.evaluate(TAPE_MEASURE, [phone])
+
+
+def _tape_states(page):
+    """The page as it opens, then the rows and questions it can show."""
+    settled(page, "[data-testid=tape]")
+    yield "open"
+    page.locator(".tp-bl[data-kind=me]").first.click()
+    page.wait_for_selector("[data-testid=tp-row]")
+    yield "a block picked"
+    page.locator(".tp-bl[data-kind=machine]").first.click()
+    page.wait_for_selector("[data-testid=tp-row]")
+    yield "a machine block picked"
+    page.get_by_test_id("tp-range").click()
+    page.wait_for_selector("[data-testid=tp-rangeform]")
+    yield "the range open"
+    page.get_by_test_id("tp-rangeform").get_by_role("button", name="Close").click()
+    page.get_by_role("button", name="Delete task").click()
+    page.wait_for_selector("[data-testid=tp-delq]")
+    yield "the delete question"
+    page.get_by_role("button", name="Cancel").click()
+    page.locator(".tp-lab").last.click()  # the submitted task comes after the open ones
+    page.get_by_role("button", name="Accepted").wait_for()
+    yield "a submitted task"
+    page.get_by_role("button", name="New task").click()
+    page.wait_for_selector("[data-testid=tp-new]")
+    yield "the new task form"
 
 
 @pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_tasks_page_fits_with_folds_midnights_and_every_row_open(
-    page, bench_three_days, width, height
-):
-    page.set_viewport_size({"width": width, "height": height})
-    open_bench(page, bench_three_days)
-    page.wait_for_function("() => document.querySelectorAll('[data-testid=bn-fold]').length >= 6")
-    settled(page, "[data-testid=bench]")
-    assert page.locator("[data-testid=bn-mid]").count() >= 4
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    assert not (found := _axis_problems(page)), found
-    # the row of a block of mine (on today: time fields), then of a machine span of another day
-    # (date-time fields), then the start of the task
-    for index, kind in ((3, "me"), (0, "machine")):
-        span = page.locator(f".bn-sp[data-kind={kind}] .bn-sp-b").nth(index)
-        span.evaluate("e => e.click()")  # a handle may cover the middle of a short span
-        page.wait_for_selector("[data-testid=bn-edit]")
-        settled(page, "[data-testid=bench]")
-        assert (
-            page.get_by_test_id("bn-edit").first.locator("button").count() == 4
-        )  # kind, kind, Split, Delete
-        assert not (found := _problems(page)), "\n".join(map(str, found))
-        assert not (found := _axis_problems(page)), found
-        span.evaluate("e => e.click()")
-        page.wait_for_selector("[data-testid=bn-edit]", state="detached")
-    page.get_by_test_id("bn-from").first.click()
-    page.wait_for_selector("[data-testid=bn-start]")
-    settled(page, "[data-testid=bench]")
-    assert not (found := _problems(page)), "\n".join(map(str, found))
-    assert not (found := _axis_problems(page)), found
+def test_the_tape_page_fits_at_every_width(page, tape_full, width, height):
+    open_tape(page, tape_full, width, height)
+    for state in _tape_states(page):
+        settled(page, "[data-testid=tape]")
+        assert not (found := _tape_problems(page)), f"{state}\n" + "\n".join(map(str, found))
 
 
-def test_the_axis_audit_can_fail(page, bench_three_days):
-    """A positive control: fold lengths that run into each other, and a day pushed past the edge of
-    the screen, must be reported."""
-    page.set_viewport_size({"width": 375, "height": 800})
-    open_bench(page, bench_three_days)
-    page.wait_for_function("() => document.querySelectorAll('[data-testid=bn-fold]').length >= 6")
-    settled(page, "[data-testid=bench]")
-    assert _axis_problems(page) == []
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_empty_tape_page_fits_at_every_width(page, tape_url, width, height):
+    tape_wipe(tape_url)
+    open_tape(page, tape_url, width, height)
+    page.get_by_test_id("tp-noproject").wait_for()
+    assert not (found := _tape_problems(page)), "\n".join(map(str, found))
+    tape_wipe(tape_url, with_source=False)
+    page.reload()
+    page.get_by_test_id("tp-nosource").wait_for()
+    assert not (found := _tape_problems(page)), "\n".join(map(str, found))
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_tape_audit_can_fail(page, tape_full, width, height):
+    """Positive controls: a name that is not on its lane's row, a button whose label sits low and a
+    control too small to hit must each be reported."""
+    open_tape(page, tape_full, width, height)
+    settled(page, "[data-testid=tape]")
+    assert not _tape_problems(page)
+    page.add_style_tag(content=".tp .tp-lab { height: 30px !important; }")
+    found = {p[0] for p in _tape_problems(page)}
+    assert "label-off-its-lane" in found, found
+    page.reload()
+    page.get_by_test_id("tp-scroll").wait_for()
+    settled(page, "[data-testid=tape]")
+    page.add_style_tag(content=".tp .tp-btn, .tp .tp-tool { padding-top: 14px !important; }")
+    found = {p[0] for p in _tape_problems(page)}
+    assert "off-centre" in found, found
+    page.reload()
+    page.get_by_test_id("tp-scroll").wait_for()
+    settled(page, "[data-testid=tape]")
+    page.add_style_tag(content=".tp .tp-bl { height: 12px !important; }")
+    found = {p[0] for p in _tape_problems(page)}
+    assert "block-too-short" in found, found
+    page.reload()
+    page.get_by_test_id("tp-scroll").wait_for()
     page.add_style_tag(
-        content=".bn-fold b { font-size: 40px !important; } .bn-mid b { margin-left: 400px; }"
+        content=".tp-in { width: 3000px !important; } .tp-bezel { min-width: 3000px; }"
     )
-    kinds = {p[0] for p in _axis_problems(page)}
-    assert {"overlap", "off-screen"} <= kinds, kinds
+    assert "h-scroll" in {p[0] for p in _tape_problems(page)}

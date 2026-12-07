@@ -12,7 +12,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
@@ -27,7 +27,6 @@ from app.models import (
     FreelanceProject,
     FreelanceTask,
     FreelanceTaxYear,
-    FreelanceTimer,
     IncomeSource,
     MachineSpan,
     PayoutLeg,
@@ -64,7 +63,14 @@ from app.services.settings import (
 )
 from app.services.tax import money
 
-router = APIRouter(prefix="/api/freelance", tags=["freelance"])
+
+def rates_due(session: Session = Depends(get_session)) -> None:
+    """Before any freelance request: the blocks whose day has come get their exchange rate, so
+    every read of money sees the same thing whichever comes first."""
+    fill_due_rates(session)
+
+
+router = APIRouter(prefix="/api/freelance", tags=["freelance"], dependencies=[Depends(rates_due)])
 
 
 # ---------- income sources ------------------------------------------------------
@@ -200,11 +206,6 @@ def delete_source(source_id: int, session: Session = Depends(get_session)) -> Re
                 status.HTTP_409_CONFLICT,
                 "this source has tasks with machine time; archive it instead of deleting it",
             )
-        # My running time on one of its tasks goes with the task.
-        for timer in session.scalars(
-            select(FreelanceTimer).where(FreelanceTimer.task_id.in_(task_ids))
-        ):
-            session.delete(timer)
     for typed in session.scalars(select(ClientTimerDay).where(ClientTimerDay.source_id == src.id)):
         session.delete(typed)
     session.delete(src)
@@ -361,6 +362,8 @@ def block_out(b: FreelanceBlock, line: freelance.Line | None) -> FreelanceBlockO
         source_name=b.source.name,
         minutes=b.minutes,
         hours=b.hours,
+        counted_minutes=b.counted_minutes(),
+        planned=b.is_planned(),
         start_time=b.start_time,
         end_time=b.end_time,
         notes=b.notes,
@@ -388,11 +391,42 @@ def _block_out_now(session: Session, b: FreelanceBlock) -> FreelanceBlockOut:
     return block_out(b, _lines_of_blocks(session, [b]).get(b.id))
 
 
-def _fx_for(currency: str, on: date) -> float | None:
+def fx_for(currency: str, on: date) -> float | None:
     """The rate of a date (units per EUR), asked for exactly once, when a block in a currency
-    other than EUR is saved."""
+    other than EUR is saved. A day that has not come has no rate yet (asking would give today's,
+    and it would stay): the block is saved without one and ``fill_due_rates`` asks on its day."""
+    if on > local_today():
+        return None
     answer = currencies.rate_for(currency, on)
     return answer["per_eur"] if answer["available"] else None
+
+
+_fx_for = fx_for
+
+DUE_RATE_DAYS = 31
+
+
+def fill_due_rates(session: Session) -> None:
+    """Give its rate to every block in a currency other than EUR that has none and whose day has
+    come: a block written ahead of its day, once the clock passes it. Looks back a month, so a
+    block whose currency simply has no rate is not asked for on every read for ever. Runs
+    before every freelance request (``rates_due``)."""
+    today = local_today()
+    due = session.scalars(
+        select(FreelanceBlock).where(
+            FreelanceBlock.currency != "EUR",
+            FreelanceBlock.fx_rate.is_(None),
+            FreelanceBlock.date <= today,
+            FreelanceBlock.date >= today - timedelta(days=DUE_RATE_DAYS),
+        )
+    )
+    found = False
+    for block in due:
+        rate = fx_for(block.currency, block.date)
+        if rate is not None:
+            block.fx_rate, found = rate, True
+    if found:
+        session.commit()
 
 
 def _source_or_422(session: Session, source_id: int) -> IncomeSource:
@@ -453,32 +487,10 @@ def overlap_message(other: FreelanceBlock) -> str:
 def _refuse_overlap(
     session: Session, day: date, start: str | None, end: str | None, own_id: int | None = None
 ) -> None:
+    """Two blocks of mine never overlap, whatever their source or task."""
     other = overlapping_block(session, day, start, end, own_id)
     if other is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, overlap_message(other))
-    if start and end:
-        refuse_over_running_time(session, day, end)
-
-
-def refuse_over_running_time(session: Session, day: date, end: str) -> None:
-    """My running time is a block in the making, from its start to whenever it stops: a block
-    that ends after that start, today or later, would be in its way when it stops. The tasks I am
-    on all started together, so the first one speaks for them."""
-    timer = session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id)).first()
-    if timer is None:
-        return
-    began = timer.started_at
-    ends = datetime(day.year, day.month, day.day, int(end[:2]), int(end[3:]))
-    if ends > began:
-        names = " + ".join(
-            repr(t.task.name)
-            for t in session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id))
-        )
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"it overlaps my running time on {names}, since "
-            f"{began.isoformat(sep=' ', timespec='minutes')}",
-        )
 
 
 @router.get("/task-money")
@@ -1259,7 +1271,9 @@ CSV_COLUMNS = [
 
 @router.get("/export.csv")
 def export_csv(session: Session = Depends(get_session)) -> Response:
-    """One row per block, oldest first — the freelance side of the CSV export."""
+    """One row per block that counts, oldest first — the freelance side of the CSV export. The hours
+    and the amount are the part of the block up to now; a block that starts at or after now is a
+    plan and has no row."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(CSV_COLUMNS)
@@ -1268,12 +1282,14 @@ def export_csv(session: Session = Depends(get_session)) -> Response:
     for b in session.scalars(
         select(FreelanceBlock).order_by(FreelanceBlock.date, FreelanceBlock.id)
     ):
+        if b.is_planned():
+            continue
         eur = b.amount_eur
         writer.writerow(
             [
                 b.date.isoformat(),
                 b.source.name,
-                f"{b.minutes / 60:.2f}",
+                f"{b.counted_minutes() / 60:.2f}",
                 b.start_time or "",
                 b.end_time or "",
                 repr(float(b.rate)),

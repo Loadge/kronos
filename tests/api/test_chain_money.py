@@ -387,7 +387,7 @@ class TestBackup:
     def test_the_round_trip_is_identical_and_says_its_version(self, client, w45):
         _payout(client, w45, (w45["stripe"], 999), (w45["bank"], 894.76))
         first = client.get("/api/backup").json()
-        assert first["version"] == 11
+        assert first["version"] == 12
         assert client.post("/api/restore", json=first).status_code == 200
         second = client.get("/api/backup").json()
         assert _stable(second) == _stable(first)

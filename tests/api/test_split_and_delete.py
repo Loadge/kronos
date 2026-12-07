@@ -46,10 +46,8 @@ def block(client, desk, start: str, end: str, task: str = "a", **extra) -> dict:
     return post(client, "/blocks", body, 201)
 
 
-def span(client, task: int, start: str, end: str | None, label: str | None = None) -> dict:
-    body = {"started_at": f"{DAY}T{start}", "label": label}
-    if end:
-        body.update(ended_at=f"{DAY}T{end}", end_source="file")
+def span(client, task: int, start: str, end: str, label: str | None = None) -> dict:
+    body = {"started_at": f"{DAY}T{start}", "ended_at": f"{DAY}T{end}", "label": label}
     return post(client, f"/tasks/{task}/machine-spans", body, 201)
 
 
@@ -62,9 +60,12 @@ def task(client, ident: int) -> dict:
     return client.get(f"/api/freelance/tasks/{ident}").json()
 
 
-def clock_of_day(client) -> int:
-    bench = client.get(f"/api/freelance/bench?day={DAY}").json()
-    return sum(c["my_minutes"] for c in bench["client_timer"])
+def clock_of_day(client, desk) -> int:
+    """My clock of the day for Northwind, read through the client timer's gap."""
+    r = client.put(
+        "/api/freelance/client-timer", json={"source_id": desk["n"], "date": DAY, "minutes": 0}
+    )
+    return r.json()["my_minutes"]
 
 
 def all_blocks(client) -> list[dict]:
@@ -159,13 +160,13 @@ class TestSplitBlock:
 
     def test_the_totals_of_the_task_and_of_my_clock_do_not_move(self, client, desk):
         b = block(client, desk, "10:00", "11:00")
-        block(client, desk, "13:00", "13:20", task="")
+        block(client, desk, "08:00", "08:20", task="")  # before 12:00: it counts
         before = (task(client, desk["a"])["my_minutes"], task(client, desk["a"])["task_minutes"])
-        clock_before = clock_of_day(client)
+        clock_before = clock_of_day(client, desk)
         assert (before, clock_before) == ((60, 60), 80)
         assert split(client, "blocks", b["id"], "10:25").status_code == 200
         after = (task(client, desk["a"])["my_minutes"], task(client, desk["a"])["task_minutes"])
-        assert (after, clock_of_day(client)) == ((60, 60), 80)
+        assert (after, clock_of_day(client, desk)) == ((60, 60), 80)
         assert len(all_blocks(client)) == 3
 
     def test_an_hours_block_has_no_times_to_cut(self, client, desk):
@@ -206,12 +207,6 @@ class TestSplitBlock:
     def test_an_unknown_block_is_404(self, client, desk):
         assert split(client, "blocks", 999).status_code == 404
 
-    def test_a_cut_beside_my_running_time_is_fine(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T12:00")
-        b = block(client, desk, "10:00", "11:00")
-        post(client, f"/tasks/{desk['b']}/here", {"at": f"{DAY}T11:30"})
-        assert split(client, "blocks", b["id"]).status_code == 200
-
 
 class TestSplitMachineSpan:
     def test_without_a_moment_it_is_cut_in_the_middle(self, client, desk):
@@ -222,12 +217,12 @@ class TestSplitMachineSpan:
         assert first["id"] == m["id"] and second["id"] != m["id"]
         assert first["started_at"].startswith(f"{DAY}T10:00")
         assert first["ended_at"].startswith(f"{DAY}T10:30")
-        assert (first["end_source"], first["minutes"]) == ("typed", 30)
+        assert first["minutes"] == 30
         assert second["started_at"].startswith(f"{DAY}T10:30")
         assert second["ended_at"].startswith(f"{DAY}T11:00")
-        assert (second["end_source"], second["minutes"]) == ("file", 30)
+        assert second["minutes"] == 30
         for half in (first, second):
-            assert (half["task_id"], half["label"], half["running"]) == (desk["a"], "1A", False)
+            assert (half["task_id"], half["label"], half["merged"]) == (desk["a"], "1A", [])
 
     def test_a_given_moment_cuts_there(self, client, desk):
         m = span(client, desk["a"], "10:00", "11:00")
@@ -241,7 +236,6 @@ class TestSplitMachineSpan:
             {
                 "started_at": "2026-12-01T23:00",
                 "ended_at": "2026-12-02T01:00",
-                "end_source": "typed",
             },
             201,
         )
@@ -258,14 +252,7 @@ class TestSplitMachineSpan:
         after = task(client, desk["a"])
         assert (after["machine_minutes"], after["task_minutes"]) == (60, 60)
         assert len(after["machine_spans"]) == 2
-        assert clock_of_day(client) == 0  # a machine is never my clock
-
-    def test_a_span_that_runs_is_refused_with_409(self, client, desk):
-        m = span(client, desk["a"], "11:00", None)
-        r = split(client, "machine-spans", m["id"])
-        assert r.status_code == 409
-        assert r.json()["detail"] == "this machine span is still running on 'task A'; end it first"
-        assert len(task(client, desk["a"])["machine_spans"]) == 1
+        assert clock_of_day(client, desk) == 0  # a machine is never my clock
 
     @pytest.mark.parametrize("moment", ["10:00", "11:00", "09:00", "12:00"])
     def test_a_moment_that_is_not_strictly_inside_is_refused(self, client, desk, moment):
@@ -275,23 +262,11 @@ class TestSplitMachineSpan:
         assert "is not inside the machine span" in r.json()["detail"]
         assert len(task(client, desk["a"])["machine_spans"]) == 1
 
-    def test_the_second_half_starts_where_another_span_of_the_task_and_label_starts(
-        self, client, desk
-    ):
-        span(client, desk["a"], "10:30", "10:40", "1A")
+    def test_the_halves_only_touch_so_they_stay_two(self, client, desk):
         m = span(client, desk["a"], "10:00", "11:00", "1A")
-        r = split(client, "machine-spans", m["id"])
-        assert r.status_code == 409
-        assert (
-            "already has a machine span labelled '1A' that starts at 2026-12-02 10:30"
-            in (r.json()["detail"])
-        )
+        first, second = split(client, "machine-spans", m["id"]).json()
+        assert (first["merged"], second["merged"]) == ([], [])
         assert len(task(client, desk["a"])["machine_spans"]) == 2
-
-    def test_the_same_start_under_another_label_does_not_collide(self, client, desk):
-        span(client, desk["a"], "10:30", "10:40", "1B")
-        m = span(client, desk["a"], "10:00", "11:00", "1A")
-        assert split(client, "machine-spans", m["id"]).status_code == 200
 
     def test_an_unknown_span_is_404(self, client, desk):
         assert split(client, "machine-spans", 999).status_code == 404
@@ -338,29 +313,11 @@ class TestDeleteTask:
         (kept,) = all_blocks(client)
         assert (kept["task_id"], kept["also"]) == (desk["a"], [])
 
-    def test_my_running_time_on_it_stops_and_leaves_no_block(self, client, desk, monkeypatch):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['a']}/here")
-        at(monkeypatch, f"{DAY}T12:00")
-        assert client.delete(f"/api/freelance/tasks/{desk['a']}").status_code == 204
-        assert client.get("/api/freelance/timer").json() is None
-        assert all_blocks(client) == []
-
-    def test_a_running_machine_goes_with_the_task_when_asked(self, client, desk):
-        span(client, desk["a"], "11:00", None)
+    def test_a_task_with_only_machine_time_goes_with_it_when_asked(self, client, desk):
+        span(client, desk["a"], "11:00", "11:30")
         assert client.delete(f"/api/freelance/tasks/{desk['a']}").status_code == 409
         assert client.delete(f"/api/freelance/tasks/{desk['a']}?with_time=true").status_code == 204
         assert client.get(f"/api/freelance/spans?from={DAY}").json() == []
-
-    def test_deleting_it_while_on_it_with_another_goes_on_for_the_other(
-        self, client, desk, monkeypatch
-    ):
-        at(monkeypatch, f"{DAY}T09:00")
-        post(client, f"/tasks/{desk['a']}/here")
-        post(client, f"/tasks/{desk['b']}/here", {"also": True})
-        assert client.delete(f"/api/freelance/tasks/{desk['a']}?with_time=true").status_code == 204
-        timer = client.get("/api/freelance/timer").json()
-        assert [t["task_name"] for t in timer["tasks"]] == ["task B"]
 
     def test_an_unknown_task_is_404(self, client, desk):
         assert client.delete("/api/freelance/tasks/999?with_time=true").status_code == 404

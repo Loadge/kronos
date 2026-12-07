@@ -1,8 +1,8 @@
-"""Tasks in the backup (version 7) and in the migration that adds them.
+"""Tasks in the backup (since version 7) and in the migration that adds them.
 
 The round trip must be an identity with every new thing in it: a project with two rules, a task
-of each state, blocks with and without a task, a machine span of each kind of end, one still
-running, and my running time. A restore refuses what points nowhere, naming it.
+of each state, blocks with and without a task, machine spans (one of them ahead of now) and a block
+that is a plan. A restore refuses what points nowhere, naming it.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def _stable(backup: dict) -> dict:
 
 @pytest.fixture
 def full(client, monkeypatch):
-    """A Kronos with one of everything the version 7 file can carry."""
+    """A Kronos with one of everything the file can carry."""
     monkeypatch.setattr(clock, "FIXED_NOW", "2026-12-03T03:00:00+01:00")
 
     def post(path, body=None, status=200):
@@ -60,17 +60,19 @@ def full(client, monkeypatch):
             "/tasks", {"project_id": pid, "name": name, "started_at": "2026-12-01T00:00"}, 201
         )["id"]
     a, b, c, d = ids.values()
-    post(f"/tasks/{a}/here", {"at": "2026-12-02T23:10"})
-    post("/timer/stop", {"at": "2026-12-03T00:40"})  # two blocks, cut at midnight
-    post(f"/tasks/{a}/machine/start", {"at": "2026-12-02T20:28", "label": "1A"}, 201)
-    post(f"/tasks/{a}/machine/end", {"source": "file", "at": "2026-12-03T01:12"})
-    post(f"/tasks/{b}/machine/start", {"at": "2026-12-02T22:05"}, 201)
-    post(f"/tasks/{b}/machine/seen", {"at": "2026-12-03T02:00"})
-    post(f"/tasks/{b}/machine/end", {"source": "seen"})
+    post(  # two blocks, cut at midnight
+        f"/tasks/{a}/my-time", {"start": "2026-12-02T23:10", "end": "2026-12-03T00:40"}
+    )
+    span = {"started_at": "2026-12-02T20:28", "ended_at": "2026-12-03T01:12", "label": "1A"}
+    post(f"/tasks/{a}/machine-spans", span, 201)
+    span = {"started_at": "2026-12-02T22:05", "ended_at": "2026-12-03T02:00"}
+    post(f"/tasks/{b}/machine-spans", span, 201)
     post(f"/tasks/{b}/submit", {"on": "2026-12-03"})
     post(f"/tasks/{b}/verdict", {"verdict": "accepted", "on": "2026-12-03"})
-    post(f"/tasks/{c}/machine/start", {"at": "2026-12-03T02:30"}, 201)  # still running
-    post(f"/tasks/{d}/here", {"at": "2026-12-03T02:45"})  # my running time
+    span = {"started_at": "2026-12-03T02:30", "ended_at": "2026-12-04T09:00"}  # past now: a plan
+    post(f"/tasks/{c}/machine-spans", span, 201)
+    plan = {"start": "2026-12-03T04:00", "end": "2026-12-03T05:00"}  # a block ahead of now
+    post(f"/tasks/{d}/my-time", plan)
     post("/blocks", {"date": "2026-12-01", "source_id": source["id"], "hours": 2}, 201)
     return {"source": source["id"], "project": pid, **ids}
 
@@ -78,17 +80,16 @@ def full(client, monkeypatch):
 class TestTheRoundTrip:
     def test_backup_restore_backup_is_identical(self, client, full):
         first = client.get("/api/backup").json()
-        assert first["version"] == 11
+        assert first["version"] == 12
         assert len(first["freelance_projects"]) == 1 and len(first["freelance_tasks"]) == 4
         assert len(first["freelance_projects"][0]["rules"]) == 2
         assert len(first["freelance_machine_spans"]) == 3
-        assert first["freelance_timers"] == [
-            {"task_id": full["task D"], "started_at": "2026-12-03T02:45:00"}
-        ]
+        assert "freelance_timers" not in first
         assert [b["task_id"] for b in first["freelance_blocks"]] == [
             None,
             full["task A"],
             full["task A"],
+            full["task D"],
         ]
         assert client.post("/api/restore", json=first).status_code == 200
         second = client.get("/api/backup").json()
@@ -151,10 +152,7 @@ class TestTheRoundTrip:
         assert set(backup["freelance_machine_spans"][0]) == {
             "task_id",
             "started_at",
-            "last_seen_at",
-            "noticed_at",
             "ended_at",
-            "end_source",
             "label",
         }
 
@@ -191,12 +189,15 @@ class TestARestoreRefusesWhatPointsNowhere:
         backup["freelance_blocks"][1]["source_id"] = 77
         self._refused(client, backup, "is billed to a source its task")
 
-    def test_a_span_and_a_timer_of_an_unknown_task(self, client, full):
+    def test_a_span_of_an_unknown_task(self, client, full):
         backup = client.get("/api/backup").json()
-        spans = copy.deepcopy(backup)
-        spans["freelance_machine_spans"][0]["task_id"] = 999
-        self._refused(client, spans, "references unknown task 999")
-        backup["freelance_timers"][0]["task_id"] = 999
+        backup["freelance_machine_spans"][0]["task_id"] = 999
+        self._refused(client, backup, "references unknown task 999")
+
+    def test_a_timer_of_an_unknown_task_in_an_older_file(self, client, full):
+        backup = client.get("/api/backup").json()
+        backup["version"] = 11
+        backup["freelance_timers"] = [{"task_id": 999, "started_at": "2026-12-03T02:45:00"}]
         self._refused(client, backup, "the running time references unknown task 999")
 
     def test_a_span_that_ends_before_it_starts(self, client, full):
@@ -215,7 +216,6 @@ class TestOlderFiles:
             "freelance_projects",
             "freelance_tasks",
             "freelance_machine_spans",
-            "freelance_timers",
         ):
             del old[key]
         for block in old["freelance_blocks"]:
@@ -223,8 +223,8 @@ class TestOlderFiles:
         assert client.post("/api/restore", json=old).status_code == 200
         now = client.get("/api/backup").json()
         assert now["freelance_projects"] == [] and now["freelance_tasks"] == []
-        assert now["freelance_machine_spans"] == [] and now["freelance_timers"] == []
-        assert [b["task_id"] for b in now["freelance_blocks"]] == [None, None, None]
+        assert now["freelance_machine_spans"] == []
+        assert [b["task_id"] for b in now["freelance_blocks"]] == [None, None, None, None]
         # The hours and the money of the blocks are what they were.
         strip = lambda blocks: [{k: v for k, v in b.items() if k != "task_id"} for b in blocks]  # noqa: E731
         assert strip(now["freelance_blocks"]) == strip(backup["freelance_blocks"])
@@ -235,7 +235,7 @@ class TestOlderFiles:
         now = client.get("/api/backup").json()
         assert [p["name"] for p in now["freelance_projects"]] == ["Reviews"]
         assert now["freelance_tasks"] == [] and now["freelance_blocks"] == []
-        assert now["freelance_machine_spans"] == [] and now["freelance_timers"] == []
+        assert now["freelance_machine_spans"] == []
 
 
 # ---------- the migration ---------------------------------------------------------------

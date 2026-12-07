@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 11):
+The backup format is intentionally simple (version 12):
 {
-  "version": 11,
+  "version": 12,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -26,10 +26,17 @@ The backup format is intentionally simple (version 11):
   "freelance_projects": [ { "id": 1, "source_id": 1, "name": "Reviews", "rules": [ ... ] } ],
   "freelance_tasks": [ { "id": 1, "project_id": 1, "name": "task A",
                          "started_at": "2026-03-02T09:00:00", "submitted_at": null, ... } ],
-  "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00", ... } ],
-  "freelance_timers": [ { "task_id": 1, "started_at": "2026-03-02T21:00:00" } ],
+  "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00",
+                                 "ended_at": "2026-03-02T22:10:00", "label": null } ],
   "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
 }
+
+Version 12 stops anything from running: there is no ``freelance_timers`` and every machine span
+has its ``ended_at`` (an end typed by hand). A file of version 11 or older may still hold running
+time or a machine span that never ended, and restores them by the rule of migration 0020, closed at
+the moment of the restore: a machine span still running ends then; my running time becomes blocks
+from its start to then, on the tasks it was on (shared when on several), split at midnight and cut
+so that they never overlap a block of mine the file already has (the blocks of the file win).
 
 Version 11 gives a task its range: ``started_at`` (when it began) and ``submitted_at`` (the moment
 it was submitted; ``submitted_on`` stays and is always its date). A file of version 10 or older
@@ -118,7 +125,6 @@ from app.models import (  # Break imported for explicit pre-delete
     FreelanceProjectRule,
     FreelanceTask,
     FreelanceTaxYear,
-    FreelanceTimer,
     IncomeSource,
     MachineSpan,
     PayoutLeg,
@@ -134,7 +140,8 @@ from app.schemas import (
     FreelancePayoutBackup,
     RestoreIn,
 )
-from app.services import chains, countries, numbers
+from app.services import chains, countries, numbers, plan, task_range
+from app.services import tasks as task_math
 from app.services.clock import local_today
 from app.services.computations import DailyTargetSchedule
 from app.services.settings import (
@@ -188,6 +195,42 @@ def _earliest_by_task(payload, timers) -> dict[int, datetime]:
     for t in timers:
         note(t.task_id, t.started_at)
     return found
+
+
+def _running_time_as_blocks(
+    payload, timers, task_project, project_source, until: datetime
+) -> list[FreelanceBlock]:
+    """My running time in an older file, as the blocks it becomes: from its start to ``until``, on
+    the tasks it was on (the first timer's task first, the others shared), one per day (a block
+    ends at 23:59 at the latest) and cut so that none overlaps a block the file already has."""
+    if not timers:
+        return []
+    began = timers[0].started_at
+    sources = {s.id: s for s in payload.income_sources}
+    source = sources[project_source[task_project[timers[0].task_id]]]
+    taken: dict[date_, list[tuple[str, str]]] = {}
+    for b in payload.freelance_blocks:
+        if b.start_time and b.end_time:
+            taken.setdefault(b.date, []).append((b.start_time, b.end_time))
+    fx_of = {(b.source_id, b.date): b.fx_rate for b in payload.freelance_blocks if b.fx_rate}
+    blocks = []
+    for day, start, end, _ in task_math.split_at_midnight(began, until):
+        for lo, hi in plan.free_gaps(start, end, taken.get(day, [])):
+            blocks.append(
+                FreelanceBlock(
+                    links=[FreelanceBlockTask(task_id=t.task_id) for t in timers[1:]],
+                    date=day,
+                    source_id=source.id,
+                    minutes=int(hi[:2]) * 60 + int(hi[3:]) - int(lo[:2]) * 60 - int(lo[3:]),
+                    start_time=lo,
+                    end_time=hi,
+                    rate=source.hourly_rate,
+                    currency=source.currency,
+                    fx_rate=None if source.currency == "EUR" else fx_of.get((source.id, day)),
+                    task_id=timers[0].task_id,
+                )
+            )
+    return blocks
 
 
 def _positions(rows: list[tuple[int, bool, int | None]]) -> dict[int, int]:
@@ -370,19 +413,12 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         {
             "task_id": m.task_id,
             "started_at": m.started_at.isoformat(),
-            "last_seen_at": None if m.last_seen_at is None else m.last_seen_at.isoformat(),
-            "noticed_at": None if m.noticed_at is None else m.noticed_at.isoformat(),
-            "ended_at": None if m.ended_at is None else m.ended_at.isoformat(),
-            "end_source": m.end_source,
+            "ended_at": m.ended_at.isoformat(),
             "label": m.label,
         }
         for m in session.scalars(
             select(MachineSpan).order_by(MachineSpan.started_at, MachineSpan.id)
         )
-    ]
-    freelance_timers = [
-        {"task_id": t.task_id, "started_at": t.started_at.isoformat()}
-        for t in session.scalars(select(FreelanceTimer).order_by(FreelanceTimer.id))
     ]
     freelance_client_timer = [
         {"source_id": c.source_id, "date": c.date.isoformat(), "minutes": c.minutes}
@@ -437,7 +473,6 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         "freelance_projects": freelance_projects,
         "freelance_tasks": freelance_tasks,
         "freelance_machine_spans": freelance_machine_spans,
-        "freelance_timers": freelance_timers,
         "freelance_client_timer": freelance_client_timer,
     }
 
@@ -473,8 +508,7 @@ def restore_backup(
     session.execute(delete(Break))
     session.execute(delete(WorkEntry))
     session.execute(delete(Plan))
-    # What hangs from a task goes before the tasks: tasks, spans and the timer are data.
-    session.execute(delete(FreelanceTimer))
+    # What hangs from a task goes before the tasks: tasks and spans are data.
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlockTask))
@@ -760,22 +794,26 @@ def restore_backup(
             )
         )
     session.flush()
+    # Nothing runs any more: what an older file says is still running ends at the moment of the
+    # restore (the rule of migration 0020).
+    closed_at = task_range.now_minute()
     for m in payload.freelance_machine_spans:
+        ended_at = m.ended_at if m.ended_at is not None else max(closed_at, m.started_at)
         session.add(
             MachineSpan(
                 task_id=m.task_id,
                 started_at=m.started_at,
                 last_seen_at=m.last_seen_at,
                 noticed_at=m.noticed_at,
-                ended_at=m.ended_at,
-                end_source=m.end_source,
+                ended_at=ended_at,
+                end_source=m.end_source or "typed",
                 label=m.label,
             )
         )
     for c in payload.freelance_client_timer:
         session.add(ClientTimerDay(source_id=c.source_id, date=c.date, minutes=c.minutes))
-    for t in timers:
-        session.add(FreelanceTimer(task_id=t.task_id, started_at=t.started_at))
+    for block in _running_time_as_blocks(payload, timers, task_project, project_source, closed_at):
+        session.add(block)
     for b in payload.freelance_blocks:
         session.add(
             FreelanceBlock(

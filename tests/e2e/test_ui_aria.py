@@ -93,7 +93,10 @@ HEADS = {
     "tasks": """
 - /children: equal
 - heading "Tasks" [level=2]
-- button "+ New task"
+- button "Zoom out"
+- button "Zoom in"
+- button "Now"
+- button "New task"
 """,
     "freelance": """
 - /children: equal

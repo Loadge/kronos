@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 import app.services.clock as clock
 import pytest
-from app.models import FreelanceBlock, FreelanceTimer, MachineSpan
+from app.models import FreelanceBlock, MachineSpan
 from sqlalchemy import text
 
 from tests.api.test_task_pay import PER_TASK, _summary, _task_pay
@@ -125,14 +125,15 @@ class TestTheStart:
         t = put(client, f"/tasks/{desk['a']}", {"started_at": "2026-12-02T19:30"})
         assert t["started_at"] == "2026-12-02T19:30:00"
 
-    def test_a_machine_span_and_my_running_time_hold_the_start_too(self, client, desk):
-        post(client, f"/tasks/{desk['a']}/machine/start", {"at": "2026-12-02T20:00"}, 201)
+    def test_a_machine_span_holds_the_start_too(self, client, desk):
+        post(
+            client,
+            f"/tasks/{desk['a']}/machine-spans",
+            {"started_at": "2026-12-02T20:00", "ended_at": "2026-12-02T20:30"},
+            201,
+        )
         r = client.put(f"/api/freelance/tasks/{desk['a']}", json={"started_at": "2026-12-02T20:01"})
         refused(r, "'task A' has time from 2026-12-02 20:00: it cannot start after that")
-        b = make_task(client, desk, "task B", "2026-12-04T08:00")
-        post(client, f"/tasks/{b}/here", {"at": "2026-12-04T09:00"})
-        r = client.put(f"/api/freelance/tasks/{b}", json={"started_at": "2026-12-04T09:01"})
-        refused(r, "'task B' has time from 2026-12-04 09:00: it cannot start after that")
 
     def test_hours_without_a_time_hold_the_start_at_midnight_of_their_day(self, client, desk):
         post(client, "/blocks", block_body(desk, "2026-12-03", None, None, desk["a"], hours=2), 201)
@@ -175,18 +176,14 @@ class TestABlockOfMine:
             post(client, "/blocks", block_body(desk, day, start, end, desk["a"]), 201)
         assert len(blocks_of(client)) == 2
 
-    def test_created_after_now_on_an_open_task_is_refused(self, client, desk):
+    def test_created_after_now_on_an_open_task_is_a_plan(self, client, desk):
+        """An open task has no end: a block ahead of now is written, and marked planned."""
         body = block_body(desk, "2026-12-04", "12:30", "13:00", desk["a"])
-        refused(
-            client.post("/api/freelance/blocks", json=body),
-            "'task A' is still open: 2026-12-04 13:00 has not happened yet",
-        )
-        body = block_body(desk, "2026-12-04", "12:00", "12:03", desk["a"])
-        refused(
-            client.post("/api/freelance/blocks", json=body),
-            "'task A' is still open: 2026-12-04 12:03 has not happened yet",
-        )
-        assert blocks_of(client) == []
+        ahead = post(client, "/blocks", body, 201)
+        assert (ahead["planned"], ahead["counted_minutes"], ahead["minutes"]) == (True, 0, 30)
+        far = block_body(desk, "2027-03-01", "08:00", "09:00", desk["a"])
+        assert post(client, "/blocks", far, 201)["planned"] is True
+        assert len(blocks_of(client)) == 2
 
     def test_created_after_the_submission_it_is_refused(self, client, desk):
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T10:00"})
@@ -205,13 +202,12 @@ class TestABlockOfMine:
             ),
             "'task A' starts at 2026-12-02 19:07: 2026-12-01 is before it",
         )
-        refused(
-            client.post(
-                "/api/freelance/blocks",
-                json=block_body(desk, "2026-12-05", None, None, desk["a"], hours=1),
-            ),
-            "'task A' is still open: 2026-12-05 has not happened yet",
+        # An open task has no last day: hours on the 5th are a plan (until they are deleted).
+        ahead = post(
+            client, "/blocks", block_body(desk, "2026-12-05", None, None, desk["a"], hours=1), 201
         )
+        assert ahead["planned"] is True
+        client.delete(f"/api/freelance/blocks/{ahead['id']}")
         for day in ("2026-12-02", "2026-12-04"):  # the days of the range, ends included
             post(client, "/blocks", block_body(desk, day, None, None, desk["a"], hours=1), 201)
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-04T09:00"})
@@ -243,12 +239,13 @@ class TestABlockOfMine:
             ),
             BEFORE,
         )
+        post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T12:00"})
         refused(
             client.put(
                 f"/api/freelance{path}",
                 json=block_body(desk, "2026-12-04", "12:30", "13:00", desk["a"]),
             ),
-            "'task A' is still open: 2026-12-04 13:00 has not happened yet",
+            "'task A' was submitted at 2026-12-03 12:00: this is after it",
         )
         kept = get(client, path)
         assert (kept["date"], kept["start_time"], kept["end_time"]) == (
@@ -340,13 +337,13 @@ class TestMyTime:
         refused(client.post(f"/api/freelance/tasks/{desk['a']}/my-time", json=body), BEFORE)
         assert blocks_of(client) == []
 
-    def test_after_now_on_an_open_task_it_is_refused(self, client, desk):
+    def test_after_now_on_an_open_task_it_is_a_plan(self, client, desk):
         body = {"start": "2026-12-04T11:00", "end": "2026-12-04T13:00"}
-        refused(
-            client.post(f"/api/freelance/tasks/{desk['a']}/my-time", json=body),
-            "'task A' is still open: 2026-12-04 13:00 has not happened yet",
-        )
-        assert blocks_of(client) == []
+        out = post(client, f"/tasks/{desk['a']}/my-time", body)
+        assert [(o["start_time"], o["end_time"], o["planned"]) for o in out] == [
+            ("11:00", "13:00", False)
+        ]  # it started before now (12:00): it straddles it, counted up to now
+        assert out[0]["counted_minutes"] == 60 and out[0]["minutes"] == 120
 
     def test_after_the_submission_it_is_refused(self, client, desk):
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T10:00"})
@@ -382,12 +379,18 @@ class TestMyTime:
 
 class TestAMachineSpan:
     def test_started_before_the_task_began_it_is_refused(self, client, desk):
+        path = f"/api/freelance/tasks/{desk['a']}/machine-spans"
         r = client.post(
-            f"/api/freelance/tasks/{desk['a']}/machine/start", json={"at": "2026-12-02T19:00"}
+            path, json={"started_at": "2026-12-02T19:00", "ended_at": "2026-12-02T19:30"}
         )
         refused(r, BEFORE)
         assert spans_of(client, desk["a"]) == []
-        post(client, f"/tasks/{desk['a']}/machine/start", {"at": "2026-12-02T19:07"}, 201)
+        post(
+            client,
+            f"/tasks/{desk['a']}/machine-spans",
+            {"started_at": "2026-12-02T19:07", "ended_at": "2026-12-02T19:30"},
+            201,
+        )
 
     def test_written_in_one_call_it_is_checked_at_both_ends(self, client, desk):
         path = f"/api/freelance/tasks/{desk['a']}/machine-spans"
@@ -427,16 +430,22 @@ class TestAMachineSpan:
         )
         assert ok["minutes"] == 60
 
-    def test_an_open_task_has_no_span_ending_in_the_future(self, client, desk):
-        r = client.post(
-            f"/api/freelance/tasks/{desk['a']}/machine-spans",
-            json={
-                "started_at": "2026-12-04T11:00",
-                "ended_at": "2026-12-04T12:03",
-                "end_source": "typed",
-            },
+    def test_an_open_task_takes_a_span_ahead_of_now_as_a_plan(self, client, desk):
+        out = post(
+            client,
+            f"/tasks/{desk['a']}/machine-spans",
+            {"started_at": "2026-12-04T11:00", "ended_at": "2026-12-04T14:00"},
+            201,
         )
-        assert r.status_code == 422 and "has not happened yet" in r.json()["detail"]
+        # It began before now (12:00): straddling it, counted up to now.
+        assert (out["planned"], out["minutes"], out["counted_minutes"]) == (False, 180, 60)
+        ahead = post(
+            client,
+            f"/tasks/{desk['a']}/machine-spans",
+            {"started_at": "2026-12-05T11:00", "ended_at": "2026-12-05T14:00"},
+            201,
+        )
+        assert (ahead["planned"], ahead["counted_minutes"]) == (True, 0)
 
     def test_corrected_out_of_the_range_it_is_refused_and_a_label_is_not_checked(
         self, client, desk, db_session
@@ -474,55 +483,6 @@ class TestAMachineSpan:
             "label": "old",
         }
         assert put(client, f"/machine-spans/{old.id}", same)["label"] == "old"
-
-    def test_ended_a_span_that_began_before_the_task_is_refused(self, client, desk, db_session):
-        old = MachineSpan(task_id=desk["a"], started_at=datetime(2026, 12, 1, 9, 0))
-        db_session.add(old)
-        db_session.commit()
-        r = client.post(f"/api/freelance/tasks/{desk['a']}/machine/end", json={"source": "typed"})
-        refused(r, BEFORE)
-        assert spans_of(client, desk["a"])[0]["running"] is True
-
-
-# ---------- my running time -----------------------------------------------------------------------
-
-
-class TestMyRunningTime:
-    def test_starting_before_the_task_began_is_refused(self, client, desk):
-        r = client.post(f"/api/freelance/tasks/{desk['a']}/here", json={"at": "2026-12-02T19:00"})
-        refused(r, BEFORE)
-        assert get(client, "/timer") is None
-        post(client, f"/tasks/{desk['a']}/here", {"at": "2026-12-02T19:07"})
-        assert get(client, "/timer")["started_at"] == "2026-12-02T19:07:00"
-
-    def test_the_stretch_is_checked_on_every_task_it_is_on_when_it_stops(
-        self, client, desk, db_session
-    ):
-        # My running time from before the task began (older data): stopping it is refused and the
-        # time keeps running, so nothing is lost and nothing out of range is written.
-        db_session.add(FreelanceTimer(task_id=desk["a"], started_at=datetime(2026, 12, 2, 18, 0)))
-        db_session.commit()
-        r = client.post("/api/freelance/timer/stop", json={"at": "2026-12-02T19:30"})
-        refused(r, BEFORE)
-        assert blocks_of(client) == []
-        assert get(client, "/timer")["started_at"] == "2026-12-02T18:00:00"
-
-    def test_a_stop_inside_the_range_makes_its_blocks(self, client, desk):
-        post(client, f"/tasks/{desk['a']}/here", {"at": "2026-12-02T23:30"})
-        out = post(client, "/timer/stop", {"at": "2026-12-03T00:30"})
-        assert [(b["date"], b["start_time"], b["end_time"]) for b in out["blocks"]] == [
-            ("2026-12-02", "23:30", "23:59"),
-            ("2026-12-03", "00:00", "00:30"),
-        ]
-
-    def test_going_also_on_a_task_that_began_later_is_refused(self, client, desk):
-        b = make_task(client, desk, "task B", "2026-12-03T08:00")
-        post(client, f"/tasks/{desk['a']}/here", {"at": "2026-12-02T19:10"})
-        r = client.post(
-            f"/api/freelance/tasks/{b}/here", json={"also": True, "at": "2026-12-03T07:00"}
-        )
-        refused(r, "'task B' starts at 2026-12-03 08:00: this is before it")
-        assert [t["task_name"] for t in get(client, "/timer")["tasks"]] == ["task A"]
 
 
 # ---------- submitting ------------------------------------------------------------------------
@@ -592,19 +552,15 @@ class TestSubmit:
         )
         assert r.status_code == 422
 
-    def test_a_machine_still_running_is_refused_as_before(self, client, desk):
-        post(client, f"/tasks/{desk['a']}/machine/start", {"at": "2026-12-03T09:00"}, 201)
+    def test_with_plans_after_the_moment_of_submission_it_is_refused(self, client, desk):
+        post(client, "/blocks", block_body(desk, "2026-12-04", "13:00", "14:00", desk["a"]), 201)
         r = client.post(f"/api/freelance/tasks/{desk['a']}/submit", json={})
-        assert r.status_code == 409 and "still running" in r.text
-
-    def test_my_running_time_stops_at_the_moment_of_the_submission(self, client, desk):
-        post(client, f"/tasks/{desk['a']}/here", {"at": "2026-12-04T10:00"})
-        r = client.post(f"/api/freelance/tasks/{desk['a']}/submit", json={"at": "2026-12-04T09:00"})
-        assert r.status_code == 422  # it cannot stop before it started
-        t = post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-04T11:00"})
-        assert (t["my_minutes"], t["running_since"]) == (60, None)
-        (b,) = blocks_of(client)
-        assert (b["start_time"], b["end_time"]) == ("10:00", "11:00")
+        refused(
+            r,
+            "'task A' has planned blocks after it: time until 2026-12-04 14:00; "
+            "move or remove them first",
+        )
+        assert get(client, f"/tasks/{desk['a']}")["state"] == "open"
 
     def test_reopen_clears_the_moment_with_the_day_and_a_verdict_stays_a_day(self, client, desk):
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T17:30"})
@@ -701,25 +657,30 @@ class TestTheMoney:
 
 
 class TestTheBenchRange:
-    def test_from_is_the_earliest_start_and_blocks_cover_the_whole_range(self, client, desk):
+    def test_from_is_the_earliest_open_start_and_blocks_are_those_of_the_range(self, client, desk):
         b = make_task(client, desk, "task B", "2026-12-03T08:00")
         post(client, "/blocks", block_body(desk, "2026-12-02", "20:00", "21:00", desk["a"]), 201)
         post(client, "/blocks", block_body(desk, "2026-12-03", "09:00", "10:00", b), 201)
         post(client, "/blocks", block_body(desk, "2026-12-03", "11:00", "12:00", None), 201)
         post(client, "/blocks", block_body(desk, "2026-12-01", "11:00", "12:00", None), 201)
-        out = get(client, "/bench?day=2026-12-03")
-        assert out["from"] == "2026-12-02T19:07:00" and out["day"] == "2026-12-03"
-        assert [(x["date"], x["start_time"], x["task_name"]) for x in out["blocks"]] == [
-            ("2026-12-02", "20:00", "task A"),
-            ("2026-12-03", "09:00", "task B"),
-            ("2026-12-03", "11:00", None),
+        out = get(client, "/bench")
+        assert (out["from"], out["to"]) == ("2026-12-02", "2026-12-11")
+        by_name = {t["name"]: t for t in out["tasks"]}
+        assert [(x["date"], x["start_time"]) for x in by_name["task A"]["blocks"]] == [
+            ("2026-12-02", "20:00")
         ]
-        by_name = {t["name"]: (t["started_at"], t["submitted_at"]) for t in out["tasks"]}
-        assert by_name["task B"] == ("2026-12-03T08:00:00", None)
+        assert [(x["date"], x["start_time"]) for x in by_name["task B"]["blocks"]] == [
+            ("2026-12-03", "09:00")
+        ]
+        assert [(x["date"], x["start_time"]) for x in out["loose_blocks"]] == [
+            ("2026-12-03", "11:00")
+        ]
+        assert by_name["task B"]["started_at"] == "2026-12-03T08:00:00"
+        assert by_name["task B"]["submitted_at"] is None
 
     def test_a_submitted_task_is_listed_with_its_end(self, client, desk):
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T10:00"})
-        out = get(client, "/bench")
+        out = get(client, "/bench?from=2026-12-02&to=2026-12-04")
         row = next(t for t in out["tasks"] if t["name"] == "task A")
         assert (row["started_at"], row["submitted_at"]) == (
             "2026-12-02T19:07:00",
@@ -731,11 +692,11 @@ class TestTheBenchRange:
 
 
 class TestTheBackup:
-    def test_a_version_11_file_is_an_identity(self, client, desk):
+    def test_a_version_12_file_is_an_identity(self, client, desk):
         post(client, "/blocks", block_body(desk, "2026-12-02", "20:00", "21:00", desk["a"]), 201)
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T17:30"})
         first = client.get("/api/backup").json()
-        assert first["version"] == 11
+        assert first["version"] == 12
         tasks = {t["name"]: t for t in first["freelance_tasks"]}
         assert tasks["task A"]["started_at"] == "2026-12-02T19:07:00"
         assert tasks["task A"]["submitted_at"] == "2026-12-03T17:30:00"
@@ -820,9 +781,9 @@ class TestTheBackup:
         assert "not on its day" in r.text
         assert _stable(client.get("/api/backup").json()) == before
 
-    def test_version_12_is_not_supported(self, client):
-        r = client.post("/api/restore", json={"version": 12, "entries": []})
-        assert r.status_code == 422 and "supported: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11" in r.text
+    def test_version_13_is_not_supported(self, client):
+        r = client.post("/api/restore", json={"version": 13, "entries": []})
+        assert r.status_code == 422 and "supported: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12" in r.text
 
 
 # ---------- the migration -----------------------------------------------------------------------

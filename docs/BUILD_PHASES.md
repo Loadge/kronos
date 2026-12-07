@@ -295,6 +295,69 @@ stretch is his, the machine's, or nothing. Three things were missing for that, p
 **Decided (Miguel, 2026-12-05).** Gaps are not stored: "más simple, igual de intuitivo". The pill is global
 and hides where a page has one side only.
 
+### Phase 72 — Tasks by hand
+
+Tasks stops being a stopwatch (Miguel, 2026-12-07): "me lo voy a dejar corriendo sin querer y una tarea va a
+ser monstruosamente larga y siempre tendré que estar arreglando detrás". Time on a task is written by hand,
+mostly back in time, sometimes ahead. Nothing can be left running, because nothing runs.
+
+**What.**
+- The live clocks go, from the page, the API and the CLI: "I'm here", "Also", "Run / Done" with its three
+  ends, "Still here?" and the chip. A block always has a start and an end. A machine span that is running
+  when the migration runs is closed at that moment, and my running time becomes a block up to it.
+- The page is a tape: one horizontal strip of time that scrolls left and right, in the brass of the year
+  dial, with one lane per task (my blocks on the upper row, the machine's on the lower one, striped). Under
+  it, the task that is picked: one figure (what counts against the target), its range as a text that opens
+  to be typed, Submit, and the list of its blocks as plain lines. Only the picked block shows its fields.
+- A block ahead of now is a plan: drawn dashed, and it counts no hours and no money until its time comes.
+  Then it is a block like any other, without anybody touching it. A block that straddles now counts up to now.
+- My blocks never overlap one another, whatever their tasks. A block of mine can belong to several tasks
+  (a letter chip per task on its row), and then it is one block that shows on each of their lanes.
+- The machine may overlap anything, except another machine block of its own task: two of those that overlap
+  become one, from the earlier start to the later end. This also happens when a block of mine is turned
+  into a machine block over one.
+- A submitted task shows Accepted / Rejected / Reopen and what it pays.
+- The client timer's total leaves the page. The API and the CLI keep it.
+
+**Decided on the mockups (Miguel, 2026-12-07, five rounds).** No live clocks anywhere. Machine may overlap,
+I may not. The future is a plan. Timeline plus list, scrolling, in the dial's style. Then, after "less is
+more" (jakub.kr): no fixed pointer, no "block at pointer", one figure per task, list rows as text, no legend.
+Motion only on what is rare (a merge, a task deleted, a submit); none on dragging, picking and scrolling.
+
+**Variations to prove** (each with a test at the level that fits: rule, API, CLI, page).
+- Overlap of mine: same task, another task, touching ends (allowed), across midnight, a shared block against
+  a block of one of its tasks, moving, resizing, changing kind from machine to mine onto a block of mine.
+- Machine merge: partial, one inside the other, a chain of three, touching ends (not merged), another task
+  (not merged), on create, on move, on resize, on mine turned machine, on a shared block turned machine
+  (it stays on one task), labels that differ.
+- Plans: wholly ahead, straddling now, becoming real as the clock passes, in hours, in money, in the week
+  totals, in the minimum, on a submitted task (refused), submit with plans ahead (refused).
+- Range: before the start, after the submission, the start moved past the first block, a shared block
+  that fits one task and not the other.
+- Migration: nothing running, my time running on one task, on two, a machine running, both, a machine
+  running for days, running time that would overlap a block written by hand, down and up again, a backup
+  of the old version with live clocks restored into the new one.
+- An agent: rebuild a past week, plan tomorrow, refused calls say why, the old live commands are gone
+  and say what to use.
+- The page: empty, one task, five tasks, a block of a few minutes, a task of two weeks, phone width,
+  keyboard only, reduced motion.
+
+**Built (2026-12-07), waiting for Miguel on INT.** Migration 0020 and backup version 12 close whatever was
+running. A plan in another currency is saved without an exchange rate and takes the rate of its own day
+when that day comes. `PUT /tasks/{id}` takes `submitted_at`, which is how the range text corrects it.
+
+**Known limits.**
+- A block entered as hours (no start and end) is not drawn on the tape or listed under it; it still counts.
+- A project's rules (minimum, target, pay) are set by the API and the CLI only. The old page had cards for
+  them; the tape does not.
+- Machine blocks of one task that were already stored overlapping are not merged by the migration. They
+  merge the next time one of them is written.
+- A block of mine cannot cross midnight on the tape (the page says so). A machine block can.
+- In Days and in the day panel, the row of a plan shows its whole hours with no "planned" word. Only the
+  totals leave it out.
+- The Tasks page has no screenshot baseline. Its look is held by the geometry audit.
+- Not tried: touch on a real phone (double tap is written, not tested), Android.
+
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
 **Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.

@@ -64,7 +64,8 @@ class TestFormatting:
                 "end": "2026-12-02T19:16:00",
                 "minutes": 9,
                 "label": None,
-                "running": False,
+                "counted_minutes": 9,
+                "planned": False,
             },
             {
                 "kind": "machine",
@@ -73,16 +74,28 @@ class TestFormatting:
                 "end": "2026-12-03T01:12:00",
                 "minutes": 284,
                 "label": "1A",
-                "running": False,
+                "counted_minutes": 284,
+                "planned": False,
             },
             {
                 "kind": "machine",
                 "date": "2026-12-03",
                 "start": "2026-12-03T02:30:00",
-                "end": None,
+                "end": "2026-12-03T03:00:00",
                 "minutes": 30,
                 "label": None,
-                "running": True,
+                "counted_minutes": 0,
+                "planned": True,
+            },
+            {
+                "kind": "me",
+                "date": "2026-12-03",
+                "start": "2026-12-03T01:00:00",
+                "end": "2026-12-03T02:00:00",
+                "minutes": 60,
+                "label": None,
+                "counted_minutes": 20,
+                "planned": False,
             },
             {
                 "kind": "me",
@@ -91,7 +104,8 @@ class TestFormatting:
                 "end": None,
                 "minutes": 90,
                 "label": "typed as hours",
-                "running": False,
+                "counted_minutes": 90,
+                "planned": False,
             },
         ]
         assert k.log_table(rows).splitlines() == [
@@ -99,7 +113,8 @@ class TestFormatting:
             "| --- | --- | --- | --- | --- | --- |",
             "| 2026-12-02 | 19:07 | 19:16 | me | 9 |  |",
             "| 2026-12-02 | 20:28 | 2026-12-03 01:12 | machine | 284 | 1A |",
-            "| 2026-12-03 | 02:30 | running | machine | 30 |  |",
+            "| 2026-12-03 | 02:30 | 03:00 | machine planned | 30 |  |",
+            "| 2026-12-03 | 01:00 | 02:00 | me | 60 (20 so far) |  |",
             "| 2026-12-01 |  |  | me | 90 | typed as hours |",
         ]
 
@@ -114,18 +129,20 @@ class TestFormatting:
             "machine_minutes": 97,
             "left_to_min": 114,
             "left_to_target": 234,
-            "running_since": "2026-12-02T21:00:00",
-            "machine_running": True,
+            "planned_my_minutes": 120,
+            "planned_machine_minutes": 0,
         }
         assert k.task_line(task) == (
             "task A  [given up]  task 2:06 (mine 0:29, machine 1:37)"
-            " · from 2026-12-02 19:07 · 1:54 to the minimum · I am here, machine running"
+            " · from 2026-12-02 19:07 · 1:54 to the minimum · planned mine 2:00"
         )
         sent = {**task, "submitted_at": "2026-12-04T17:30:00", "left_to_min": None}
         assert k.task_line({**sent, "left_to_target": None}).endswith(
-            "machine 1:37) · from 2026-12-02 19:07 to 2026-12-04 17:30 · I am here, machine running"
+            "machine 1:37) · from 2026-12-02 19:07 to 2026-12-04 17:30 · planned mine 2:00"
         )
-        done = {**task, "left_to_min": 0, "running_since": None, "machine_running": False}
+        both = {**task, "planned_machine_minutes": 90}
+        assert k.task_line(both).endswith(" · planned mine 2:00, machine 1:30")
+        done = {**task, "left_to_min": 0, "planned_my_minutes": 0}
         assert k.task_line(done).endswith("· 3:54 to the target")
         assert k.task_line({**done, "left_to_target": 0}).endswith("· target reached")
         no_target = {**done, "left_to_target": None}
@@ -183,15 +200,22 @@ class TestParser:
         parser = k.build_parser()
         assert parser.parse_args(["task"]).func is k.cmd_task_list
         assert parser.parse_args(["project"]).func is k.cmd_project_list
-        assert parser.parse_args(["task", "leave", "--at", "20:28"]).func is k.cmd_task_leave
 
-    def test_the_machine_takes_its_action_before_the_name(self):
-        args = k.build_parser().parse_args(
-            ["task", "machine", "end", "task A", "--source", "file", "--at", "1:12"]
+    @pytest.mark.parametrize("name", ["here", "leave", "machine"])
+    def test_the_live_commands_stay_as_names_that_answer_with_what_to_use(self, name):
+        args, extra = k.build_parser().parse_known_args(
+            ["task", name, "end", "task A", "--also", "--at", "1:12"]
         )
-        assert (args.what, args.name, args.source, args.at) == ("end", "task A", "file", "1:12")
-        with pytest.raises(SystemExit):
-            k.build_parser().parse_args(["task", "machine", "pause", "task A"])
+        assert (
+            args.func is k.cmd_task_gone
+            and args.gone is True
+            and extra == ["--also", "--at", "1:12"]
+        )
+        with pytest.raises(k.Fail) as exc:
+            k.cmd_task_gone(None, args)
+        assert exc.value.code == k.EXIT_USAGE
+        assert str(exc.value).startswith(f"`task {name}` is gone: ")
+        assert "`task span add" in str(exc.value) and "\n" not in str(exc.value)
 
 
 def _per_task(*argv: str):
@@ -374,17 +398,25 @@ class TestMoneyOfARange:
                 "project_name": "Reviews",
                 "task_name": "task A",
                 "minutes": 60,
+                "counted_minutes": 60,
             }
         ]
         money = {
             "Reviews / task A": {"earned": 100.0, "currency": "USD"},
             "Reviews / task C": {"earned": 7.0, "currency": "USD"},
         }
+        none = {"planned_mine": 0, "planned_machine": 0}
         assert k.span_totals(spans, money)["tasks"] == {
-            "Reviews / task A": {"mine": 60, "machine": 0, "earned": 100.0, "currency": "USD"},
-            "Reviews / task C": {"mine": 0, "machine": 0, "earned": 7.0, "currency": "USD"},
+            "Reviews / task A": {
+                "mine": 60, "machine": 0, **none, "earned": 100.0, "currency": "USD"
+            },
+            "Reviews / task C": {
+                "mine": 0, "machine": 0, **none, "earned": 7.0, "currency": "USD"
+            },
+        }  # fmt: skip
+        assert k.span_totals(spans)["tasks"] == {
+            "Reviews / task A": {"mine": 60, "machine": 0, **none}
         }
-        assert k.span_totals(spans)["tasks"] == {"Reviews / task A": {"mine": 60, "machine": 0}}
 
 
 class TestTheRange:

@@ -1,4 +1,4 @@
-"""Writing a machine span of the past in one call, and reading every span of some days back.
+"""Writing a machine span in one call, and reading every span of some days back.
 
 The clock is fixed with ``app.services.clock.FIXED_NOW`` at 19:00 on 2026-12-02; minutes are
 counted by hand.
@@ -64,7 +64,6 @@ class TestCreateSpan:
             desk["a"],
             started_at=f"{DAY}T10:00",
             ended_at=f"{DAY}T11:30",
-            end_source="file",
             label=" 1A ",
         )
         assert r.status_code == 201
@@ -72,49 +71,39 @@ class TestCreateSpan:
         assert got["task_id"] == desk["a"]
         assert got["started_at"].startswith(f"{DAY}T10:00")
         assert got["ended_at"].startswith(f"{DAY}T11:30")
-        assert (got["end_source"], got["label"]) == ("file", "1A")
-        assert (got["running"], got["minutes"]) == (False, 90)
+        assert got["label"] == "1A"
+        assert (got["minutes"], got["counted_minutes"], got["planned"]) == (90, 90, False)
+        assert got["merged"] == []
         task = client.get("/api/freelance/tasks?state=all").json()[0]
         assert [m["id"] for m in task["machine_spans"]] == [got["id"]]
 
-    def test_a_span_without_an_end_is_running_and_counted_to_now(self, client, desk):
+    def test_a_span_without_an_end_is_422_because_nothing_runs(self, client, desk):
         r = span(client, desk["a"], started_at=f"{DAY}T17:00")
-        assert r.status_code == 201
-        got = r.json()
-        assert (got["running"], got["ended_at"], got["end_source"]) == (True, None, None)
-        assert got["minutes"] == 120  # 17:00 to the fixed 19:00
+        assert r.status_code == 422
+        assert client.get("/api/freelance/tasks?state=all").json()[0]["machine_spans"] == []
 
-    def test_the_same_start_twice_is_a_409_and_nothing_doubles(self, client, desk):
-        body = {"started_at": f"{DAY}T10:00", "ended_at": f"{DAY}T11:00", "end_source": "typed"}
-        assert span(client, desk["a"], **body).status_code == 201
+    def test_the_same_span_twice_is_one_span(self, client, desk):
+        body = {"started_at": f"{DAY}T10:00", "ended_at": f"{DAY}T11:00"}
+        first = span(client, desk["a"], **body)
+        assert first.status_code == 201
         again = span(client, desk["a"], **body)
-        assert again.status_code == 409
-        assert again.json()["detail"] == (
-            "'task A' already has a machine span that starts at 2026-12-02 10:00"
-        )
+        assert again.status_code == 201
+        assert again.json()["merged"] == [first.json()["id"]]  # the one written keeps its id
         task = client.get("/api/freelance/tasks?state=all").json()
         assert [len(t["machine_spans"]) for t in task if t["name"] == "task A"] == [1]
 
     def test_the_same_start_on_another_task_is_fine(self, client, desk):
-        body = {"started_at": f"{DAY}T10:00", "ended_at": f"{DAY}T11:00", "end_source": "typed"}
+        body = {"started_at": f"{DAY}T10:00", "ended_at": f"{DAY}T11:00"}
         assert span(client, desk["a"], **body).status_code == 201
         assert span(client, desk["b"], **body).status_code == 201
 
-    def test_a_moment_in_the_future_is_refused(self, client, desk):
-        r = span(client, desk["a"], started_at=f"{DAY}T19:03")
-        assert r.status_code == 422
-        assert r.json()["detail"] == "2026-12-02T19:03 has not happened yet"
-        late_end = span(
-            client,
-            desk["a"],
-            started_at=f"{DAY}T18:00",
-            ended_at=f"{DAY}T19:30",
-            end_source="typed",
-        )
-        assert late_end.status_code == 422
-        assert "has not happened yet" in late_end.json()["detail"]
-        # Two minutes of slack: 19:02 passes.
-        assert span(client, desk["a"], started_at=f"{DAY}T19:02").status_code == 201
+    def test_a_moment_in_the_future_is_a_plan(self, client, desk):
+        ahead = span(client, desk["a"], started_at=f"{DAY}T19:03", ended_at=f"{DAY}T20:00")
+        assert ahead.status_code == 201
+        assert (ahead.json()["planned"], ahead.json()["counted_minutes"]) == (True, 0)
+        straddling = span(client, desk["b"], started_at=f"{DAY}T18:00", ended_at=f"{DAY}T19:30")
+        assert straddling.status_code == 201
+        assert (straddling.json()["planned"], straddling.json()["counted_minutes"]) == (False, 60)
 
     def test_an_end_before_the_start_is_422(self, client, desk):
         r = span(
@@ -122,17 +111,12 @@ class TestCreateSpan:
             desk["a"],
             started_at=f"{DAY}T11:00",
             ended_at=f"{DAY}T10:00",
-            end_source="typed",
         )
         assert r.status_code == 422
         assert client.get("/api/freelance/tasks?state=all").json()[0]["machine_spans"] == []
 
-    def test_an_end_without_its_source_is_422(self, client, desk):
-        r = span(client, desk["a"], started_at=f"{DAY}T10:00", ended_at=f"{DAY}T11:00")
-        assert r.status_code == 422
-
     def test_an_unknown_task_is_404(self, client, desk):
-        r = span(client, 9999, started_at=f"{DAY}T10:00")
+        r = span(client, 9999, started_at=f"{DAY}T10:00", ended_at=f"{DAY}T11:00")
         assert r.status_code == 404
         assert r.json()["detail"] == "task not found"
 
@@ -160,7 +144,7 @@ class TestListSpans:
         assert hours["date"] == DAY and hours["source_name"] == "Northwind"
         assert with_task["start"].startswith(f"{DAY}T10:00")
         assert with_task["end"].startswith(f"{DAY}T11:00")
-        assert (with_task["minutes"], with_task["notes"], with_task["running"]) == (
+        assert (with_task["minutes"], with_task["notes"], with_task["planned"]) == (
             60,
             "first",
             False,
@@ -173,15 +157,14 @@ class TestListSpans:
             None,
         )
         assert (no_task["source_name"], no_task["minutes"]) == ("Southbank", 30)
-        assert with_task["label"] is None and with_task["end_source"] is None
+        assert with_task["label"] is None
 
-    def test_a_machine_span_has_its_task_label_and_end_source(self, client, desk):
+    def test_a_machine_span_has_its_task_and_label(self, client, desk):
         made = span(
             client,
             desk["a"],
             started_at=f"{DAY}T14:00",
             ended_at=f"{DAY}T15:15",
-            end_source="seen",
             label="1B",
         ).json()
         (got,) = self.get(client, DAY).json()
@@ -192,8 +175,8 @@ class TestListSpans:
             "Reviews",
             "Northwind",
         )
-        assert (got["label"], got["end_source"], got["notes"]) == ("1B", "seen", None)
-        assert (got["minutes"], got["running"]) == (75, False)
+        assert (got["label"], got["notes"]) == ("1B", None)
+        assert (got["minutes"], got["planned"]) == (75, False)
 
     def test_a_machine_span_that_starts_before_from_and_ends_inside_is_listed(self, client, desk):
         span(
@@ -201,7 +184,6 @@ class TestListSpans:
             desk["a"],
             started_at=f"{EVE}T22:00",
             ended_at=f"{DAY}T01:00",
-            end_source="file",
         )
         (got,) = self.get(client, DAY).json()
         assert got["date"] == EVE  # the day it starts on
@@ -214,18 +196,13 @@ class TestListSpans:
             desk["a"],
             started_at=f"{EVE}T21:00",
             ended_at=f"{EVE}T23:00",
-            end_source="file",
         )
-        span(
-            client, desk["b"], started_at=f"{DAY}T17:00", ended_at=f"{DAY}T18:00", end_source="file"
-        )
+        span(client, desk["b"], started_at=f"{DAY}T17:00", ended_at=f"{DAY}T18:00")
         assert [s["task_name"] for s in self.get(client, DAY).json()] == ["task B"]
         assert [s["task_name"] for s in self.get(client, EVE, EVE).json()] == ["task A"]
 
     def test_the_span_of_a_closed_task_is_listed(self, client, desk):
-        span(
-            client, desk["b"], started_at=f"{DAY}T14:00", ended_at=f"{DAY}T15:00", end_source="file"
-        )
+        span(client, desk["b"], started_at=f"{DAY}T14:00", ended_at=f"{DAY}T15:00")
         assert client.post(f"/api/freelance/tasks/{desk['b']}/submit", json={}).status_code == 200
         verdict = client.post(
             f"/api/freelance/tasks/{desk['b']}/verdict", json={"verdict": "accepted"}
@@ -234,11 +211,22 @@ class TestListSpans:
         (got,) = self.get(client, DAY).json()
         assert (got["task_name"], got["minutes"]) == ("task B", 60)
 
-    def test_a_running_span_is_listed_with_no_end_and_counted_to_now(self, client, desk):
-        span(client, desk["a"], started_at=f"{DAY}T17:00")
-        (got,) = self.get(client, DAY).json()
-        assert (got["running"], got["end"], got["end_source"]) == (True, None, None)
-        assert got["minutes"] == 120
+    def test_a_span_ahead_of_now_is_listed_as_planned_and_counts_nothing(self, client, desk):
+        span(client, desk["a"], started_at=f"{DAY}T20:00", ended_at=f"{DAY}T21:00")
+        block(client, desk["north"], "21:00", "22:00", task_id=desk["a"])
+        by_kind = {s["kind"]: s for s in self.get(client, DAY).json()}
+        mine, machine = by_kind["me"], by_kind["machine"]
+        assert (machine["kind"], machine["planned"], machine["counted_minutes"]) == (
+            "machine",
+            True,
+            0,
+        )
+        assert (mine["kind"], mine["planned"], mine["counted_minutes"], mine["minutes"]) == (
+            "me",
+            True,
+            0,
+            60,
+        )
 
     def test_everything_comes_oldest_first(self, client, desk):
         span(
@@ -246,7 +234,6 @@ class TestListSpans:
             desk["a"],
             started_at=f"{DAY}T17:00",
             ended_at=f"{DAY}T18:00",
-            end_source="typed",
         )
         block(client, desk["north"], "12:00", "12:30")
         span(
@@ -254,7 +241,6 @@ class TestListSpans:
             desk["b"],
             started_at=f"{EVE}T22:00",
             ended_at=f"{DAY}T01:00",
-            end_source="typed",
         )
         block(client, desk["north"], "09:00", "10:00", task_id=desk["a"])
         block(client, desk["north"], None, None, hours=1)

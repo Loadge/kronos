@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
@@ -31,7 +31,7 @@ from app.models import (
     FreelanceTaxYear,
     IncomeSource,
 )
-from app.services import currencies, tax, taxes
+from app.services import currencies, plan, tax, taxes
 from app.services import tasks as task_math
 from app.services.clock import local_now
 from app.services.tax import Figures, TaxParams, money
@@ -104,13 +104,19 @@ def tax_inputs_for(session: Session, year: int, country: str = taxes.SPAIN) -> T
 
 
 def blocks_between(session: Session, start: date, end: date) -> list[FreelanceBlock]:
-    return list(
-        session.scalars(
+    """The blocks of [start, end] that count: one that starts at or after now is a plan and counts
+    nothing, so it is left out. One that straddles now is here: only its part up to now counts
+    (``FreelanceBlock.counted_minutes``)."""
+    now = local_now().replace(tzinfo=None, second=0, microsecond=0)
+    return [
+        b
+        for b in session.scalars(
             select(FreelanceBlock)
             .where(FreelanceBlock.date >= start, FreelanceBlock.date <= end)
             .order_by(FreelanceBlock.date, FreelanceBlock.id)
         )
-    )
+        if not b.is_planned(now)
+    ]
 
 
 def monday_of(d: date) -> date:
@@ -185,32 +191,31 @@ def _at(day: date, hhmm: str) -> datetime:
     return datetime(day.year, day.month, day.day, int(hhmm[:2]), int(hhmm[3:]))
 
 
-def task_time(
-    task: FreelanceTask,
-    rule,
-    now: datetime,
-    running_since: datetime | None = None,
-) -> task_math.Figures:
-    """The time figures of a task under ``rule``: its blocks and machine spans, plus my running
-    time since ``running_since``, counted up to ``now``. The one reading behind the task's page
-    and its money."""
+def task_time(task: FreelanceTask, rule, now: datetime) -> task_math.Figures:
+    """The time figures of a task under ``rule``: its blocks and machine spans, the part of each
+    that is up to ``now`` (``services.plan``). What is ahead of now counts nothing and is reported
+    apart, as planned minutes. The one reading behind the task's page and its money."""
     blocks = sorted(task.all_blocks, key=lambda b: (b.date, b.start_time or "", b.id))
-    my_spans = [
+    mine = [
         (_at(b.date, b.start_time), _at(b.date, b.end_time))
         for b in blocks
         if b.start_time and b.end_time
     ]
-    untimed = sum(b.minutes for b in blocks if not (b.start_time and b.end_time))
-    if running_since is not None:
-        my_spans.append((running_since, now))
-    machine = [(m.started_at, m.ended_at or now) for m in task.machine_spans]
-    return task_math.task_figures(
-        my_spans=my_spans,
-        untimed_minutes=untimed,
-        machine_spans=machine,
+    untimed = [b for b in blocks if not (b.start_time and b.end_time)]
+    machine = [(m.started_at, m.ended_at or m.started_at) for m in task.machine_spans]
+    f = task_math.task_figures(
+        my_spans=plan.clip_all(mine, now),
+        untimed_minutes=sum(b.counted_minutes(now) for b in untimed),
+        machine_spans=plan.clip_all(machine, now),
         counts_machine=bool(rule.counts_machine) if rule else False,
         min_hours=rule.min_hours if rule else None,
         target_hours=rule.target_hours if rule else None,
+    )
+    return replace(
+        f,
+        planned_my_minutes=task_math.join_minutes(plan.ahead_all(mine, now))
+        + sum(plan.block_planned_minutes(b.date, None, None, b.minutes, now) for b in untimed),
+        planned_machine_minutes=task_math.join_minutes(plan.ahead_all(machine, now)),
     )
 
 
@@ -303,7 +308,7 @@ def money_lines(session: Session, start: date, end: date) -> list[Line]:
     source: its blocks bill nothing by themselves.
     """
     first, last = monday_of(start), monday_of(end) + timedelta(days=6)
-    blocks = blocks_between(session, first, last)
+    blocks = blocks_between(session, first, last)  # a plan counts nothing: it is not here
     payouts = {
         (p.source_id, p.week_start): p
         for p in session.scalars(
@@ -322,14 +327,15 @@ def money_lines(session: Session, start: date, end: date) -> list[Line]:
         payout = payouts.get((sid, week))
         if payout is None:
             for b, est in zip(group, ests, strict=True):
+                minutes = b.counted_minutes()
                 lines.append(
-                    Line(b.date, sid, b.id, b.minutes, b.amount, est, est, False, None, b.currency)
+                    Line(b.date, sid, b.id, minutes, b.amount, est, est, False, None, b.currency)
                 )
             continue
         if all(e is not None for e in ests) and sum(ests) > 0:
             weights = list(ests)
         else:
-            weights = [float(b.minutes) for b in group]
+            weights = [float(b.counted_minutes()) for b in group]
         payout_eur = payout.amount_eur
         eur_shares = (
             None if payout_eur is None else split_cents(round(money(payout_eur) * 100), weights)
@@ -348,7 +354,7 @@ def money_lines(session: Session, start: date, end: date) -> list[Line]:
                     b.date,
                     sid,
                     b.id,
-                    b.minutes,
+                    b.counted_minutes(),
                     amount_shares[i] / scale,
                     est,
                     eur,
@@ -502,7 +508,7 @@ def billed_for(p: FreelancePayout, blocks: list[FreelanceBlock]) -> Billed:
         effective = None if cur == "EUR" or not billed or not got else round(amount / got, 4)
     return Billed(
         blocks=len(blocks),
-        minutes=sum(b.minutes for b in blocks),
+        minutes=sum(b.counted_minutes() for b in blocks),
         currency=cur,
         amount=amount,
         estimate_eur=estimate_eur,

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.config import TEMPLATES_DIR
 from app.database import get_session
 from app.models import FreelanceBlock, FreelancePayout, IncomeSource, WorkEntry
+from app.routers.freelance import rates_due
 from app.services import numbers
 from app.services.clock import local_today
 from app.services.freelance import money_lines
@@ -135,7 +136,12 @@ def _period(from_: date | None, to: date | None, today: date) -> tuple[date, dat
     return start, end
 
 
-@router.get("/timesheet/freelance", response_class=HTMLResponse, include_in_schema=False)
+@router.get(
+    "/timesheet/freelance",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+    dependencies=[Depends(rates_due)],
+)
 def freelance_timesheet(
     request: Request,
     from_: date | None = Query(None, alias="from"),
@@ -166,13 +172,19 @@ def freelance_timesheet(
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "sources must be ids separated by commas"
             ) from exc
-    blocks = session.scalars(
-        select(FreelanceBlock).where(
-            FreelanceBlock.date >= start,
-            FreelanceBlock.date <= end,
-            FreelanceBlock.source_id.in_(wanted) if wanted else false(),
+    # What is printed is what counts: a block that starts at or after now is a plan and is left out,
+    # one that straddles now is printed with the hours up to now.
+    blocks = [
+        b
+        for b in session.scalars(
+            select(FreelanceBlock).where(
+                FreelanceBlock.date >= start,
+                FreelanceBlock.date <= end,
+                FreelanceBlock.source_id.in_(wanted) if wanted else false(),
+            )
         )
-    ).all()
+        if not b.is_planned()
+    ]
     lines = [ln for ln in money_lines(session, start, end) if ln.source_id in wanted]
     payout_ids = {ln.payout_id for ln in lines if ln.payout_id is not None}
     sheet = build_freelance_timesheet(

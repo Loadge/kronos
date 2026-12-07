@@ -120,7 +120,9 @@ class TestOffUntilASourceExists:
 class TestLogPanel:
     def test_add_edit_remove_and_undo_a_block_on_a_logged_day(self, page, base_url):
         _source(base_url)  # 60 EUR/h
-        iso = MONDAY.isoformat()
+        # A day of last week: every time of it has passed on any clock, so its blocks count
+        # (one later today would be a plan, worth nothing yet).
+        iso = (MONDAY - datetime.timedelta(days=7)).isoformat()
         with httpx.Client(base_url=base_url) as c:
             r = c.post(
                 "/api/entries",
@@ -198,6 +200,30 @@ class TestLogPanel:
             1.25,
             60,
         )
+
+    def test_a_plan_adds_no_hours_to_the_totals_the_page_shows(self, page, base_url):
+        """A block ahead of now counts no money on the server; the page's own sums of hours must
+        agree, or a day would read hours worked at nothing an hour."""
+        src = _source(base_url)
+        past = (MONDAY - datetime.timedelta(days=7)).isoformat()
+        ahead = (TODAY + datetime.timedelta(days=1)).isoformat()
+        _block(base_url, date=past, source_id=src, start_time="09:00", end_time="10:00")
+        _block(base_url, date=ahead, source_id=src, start_time="09:00", end_time="11:00")
+        _open_log_day(page, base_url, past)
+        page.wait_for_function(
+            "Alpine.$data(document.querySelector('main')).blocks.length === 2", timeout=5000
+        )
+        got = page.evaluate(
+            """([past, ahead]) => {
+                const d = Alpine.$data(document.querySelector('main'));
+                const on = iso => d.blocks.filter(b => b.date === iso);
+                return [d.blockHours(on(past)), d.blockHours(on(ahead)), d.blockHours(d.blocks),
+                        d.flLines(on(ahead)).reduce((t, l) => t + l.minutes, 0),
+                        on(ahead)[0].planned, on(ahead)[0].hours];
+            }""",
+            [past, ahead],
+        )
+        assert got == [1, 0, 1, 0, True, 2]
 
     def test_a_block_on_a_day_without_an_entry(self, page, base_url):
         """A Saturday of freelance work needs no employee entry, and creates none."""

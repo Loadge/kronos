@@ -184,11 +184,11 @@ class TestAWeekRebuiltFromNothing:
         )  # fmt: skip
         run(
             "task", "span", "add", "cli task A", "--machine",
-            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00", "--end-source", "file",
+            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00",
         )  # fmt: skip
         run(
             "task", "span", "add", "cli task A", "--machine", "--label", "1A",
-            "--from", f"{TUE}T20:00", "--to", f"{WED}T01:00", "--end-source", "file",
+            "--from", f"{TUE}T20:00", "--to", f"{WED}T01:00",
         )  # fmt: skip
         run("task", "span", "add", "cli task B", "--from", f"{WED}T09:00", "--to", f"{WED}T09:30")
         run("task", "span", "add", "cli task B", "--hours", "2", "--on", THU)
@@ -204,11 +204,13 @@ class TestAWeekRebuiltFromNothing:
         week = _week(run)
         assert (week["from"], week["to"]) == (MON, SUN)
         assert len(week["spans"]) == 8  # 3 + 2 blocks, 3 machine spans
+        none = {"planned_mine": 0, "planned_machine": 0}
         assert week["totals"] == {
             "clock": {SOURCE: 299},
+            "planned": {},
             "tasks": {
-                "CLI Reviews / cli task A": {"mine": 149, "machine": 390},
-                "CLI Reviews / cli task B": {"mine": 150, "machine": 60},
+                "CLI Reviews / cli task A": {"mine": 149, "machine": 390, **none},
+                "CLI Reviews / cli task B": {"mine": 150, "machine": 60, **none},
             },
         }
         assert week["client_timer"] == []
@@ -250,7 +252,7 @@ class TestAWeekRebuiltFromNothing:
         assert f"{TUE}  my clock 0:40" in out
         assert "my clock   CLI Spans Co  1:40" in out
         assert "task       CLI Reviews / cli task A  mine 1:40, machine 5:00" in out
-        assert "20:00-2026-11-25 01:00 (typed)  machine" in out
+        assert "20:00-2026-11-25 01:00  machine" in out
         day = run("task", "day", TUE).stdout
         assert f"{TUE}  my clock 0:40" in day and f"{MON}  my clock" not in day
         assert "machine   5:00" in day
@@ -258,7 +260,7 @@ class TestAWeekRebuiltFromNothing:
     def test_an_empty_week_says_so(self, run, desk):
         out = run("task", "week", MON).stdout
         assert f"no spans from {MON} to {SUN}" in out
-        assert _week(run, MON)["totals"] == {"clock": {}, "tasks": {}}
+        assert _week(run, MON)["totals"] == {"clock": {}, "planned": {}, "tasks": {}}
 
 
 class TestAWeekRebuiltOverBlocksThatExist:
@@ -335,9 +337,7 @@ class TestAWeekRebuiltOverBlocksThatExist:
 
 
 class TestRepeatingAWriteDoesNotDouble:
-    def test_a_timed_span_twice_is_kept_and_a_machine_span_twice_is_refused(
-        self, run, desk, base_url
-    ):
+    def test_a_timed_span_twice_is_kept_and_a_machine_span_twice_is_one(self, run, desk, base_url):
         timed = (
             "task",
             "span",
@@ -350,22 +350,24 @@ class TestRepeatingAWriteDoesNotDouble:
         )
         machine = (
             "task", "span", "add", "cli task A", "--machine",
-            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00", "--end-source", "file",
+            "--from", f"{MON}T10:30", "--to", f"{MON}T12:00",
         )  # fmt: skip
         run(*timed)
-        run(*machine)
-        before = _spans(base_url)
+        first = run(*machine).stdout
+        assert "merged" not in first
+
+        def shape() -> list[tuple]:
+            return [(s["kind"], s["start"], s["end"], s["minutes"]) for s in _spans(base_url)]
+
+        before = shape()
         assert len(before) == 2
 
         again = run(*timed)
         assert f"· cli task A · {MON} 10:00-11:00 · already there" in again.stdout
         assert again.stdout.startswith("kept      b") and "added" not in again.stdout
-        twice = run(*machine, check=False)
-        assert twice.returncode == 1
-        assert twice.stderr.strip() == (
-            f"kronos: 'cli task A' already has a machine span that starts at {MON} 10:30"
-        )
-        assert _spans(base_url) == before
+        twice = run(*machine)  # the same span again overlaps the first: they become one
+        assert re.search(r"merged    m\d+ into m\d+", twice.stdout)
+        assert shape() == before
         a = _task(run, "cli task A")
         assert (a["my_minutes"], a["machine_minutes"], a["task_minutes"]) == (60, 90, 120)
 
@@ -411,37 +413,23 @@ class TestRepeatingAWriteDoesNotDouble:
         assert run(*cut).stdout.count("added     b") == 2
         assert sorted(s["minutes"] for s in _spans(base_url)) == [20, 40, 49]
 
-    def test_a_cut_refused_by_my_running_time_writes_nothing(self, run, desk, base_url):
-        """My running time is refused by the server, which writes the whole span in one
-        transaction: the first day's block does not stay."""
-        today = datetime.date.today() - datetime.timedelta(days=1)  # the span stays in the past
-        yesterday = (today - datetime.timedelta(days=1)).isoformat()
-        run("task", "here", "cli task B", "--at", f"{today.isoformat()}T00:01")
-        cut = run(
-            "task", "span", "add", "cli task A",
-            "--from", f"{yesterday}T23:10", "--to", f"{today.isoformat()}T00:40", check=False,
-        )  # fmt: skip
-        assert cut.returncode == 1
-        assert cut.stderr.strip().startswith(
-            "kronos: nothing was written: it overlaps my running time"
-        )
-        assert _spans(base_url, yesterday, today.isoformat()) == []
-        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_name"] == "cli task B"
-        run("task", "leave", "--at", f"{today.isoformat()}T00:01")
-
-    def test_two_machines_that_start_in_the_same_minute_differ_by_label(self, run, desk, base_url):
-        def machine(label: str, check: bool = True):
+    def test_two_machines_of_one_task_over_each_other_become_one_with_the_last_label(
+        self, run, desk, base_url
+    ):
+        def machine(label: str, start: str, end: str):
             return run(
                 "task", "span", "add", "cli task A", "--machine", "--label", label,
-                "--from", f"{MON}T20:28", "--to", f"{MON}T21:00", check=check,
+                "--from", f"{MON}T{start}", "--to", f"{MON}T{end}",
             )  # fmt: skip
 
-        machine("1A")
-        machine("1B")
-        twice = machine("1B", check=False)
-        assert twice.returncode == 1
-        assert "already has a machine span labelled '1B' that starts at" in twice.stderr
-        assert sorted(s["label"] for s in _spans(base_url)) == ["1A", "1B"]
+        machine("1A", "20:28", "21:00")
+        out = machine("1B", "20:40", "21:30").stdout
+        assert re.search(r"merged    m\d+ into m\d+", out)
+        (only,) = _spans(base_url)
+        assert (only["label"], only["start"][11:16], only["end"][11:16]) == ("1B", "20:28", "21:30")
+        touching = machine("1C", "21:30", "22:00").stdout  # only touches: stays apart
+        assert "merged" not in touching
+        assert sorted(s["label"] for s in _spans(base_url)) == ["1B", "1C"]
 
 
 class TestMovingAndRemoving:
@@ -493,16 +481,16 @@ class TestMovingAndRemoving:
         first = next(s for s in _spans(base_url) if s["id"] == b)
         assert (first["start"][:16], first["end"][:16]) == (f"{MON}T10:00", f"{MON}T11:00")
 
-    def test_a_machine_span_moves_its_end_and_the_source_of_it(self, run, desk, base_url):
+    def test_a_machine_span_moves_its_end_and_keeps_its_label(self, run, desk, base_url):
         (m,) = _add(
             run, "cli task A", "--machine", "--label", "1A",
-            "--from", f"{MON}T10:00", "--to", f"{MON}T12:00", "--end-source", "seen",
+            "--from", f"{MON}T10:00", "--to", f"{MON}T12:00",
         )  # fmt: skip
-        out = run("task", "span", "move", m, "--to", f"{TUE}T01:00", "--end-source", "file").stdout
-        assert out.strip() == f"moved     {m} · from {MON} 10:00 to {TUE} 01:00 (file)"
+        out = run("task", "span", "move", m, "--to", f"{TUE}T01:00").stdout
+        assert out.strip() == f"moved     {m} · from {MON} 10:00 to {TUE} 01:00"
         (moved,) = _spans(base_url)
         assert (moved["start"][:16], moved["end"][:16]) == (f"{MON}T10:00", f"{TUE}T01:00")
-        assert (moved["end_source"], moved["label"], moved["minutes"]) == ("file", "1A", 900)
+        assert (moved["label"], moved["minutes"]) == ("1A", 900)
 
         run("task", "span", "move", m, "--from", "09:30")  # the day of its start
         (earlier,) = _spans(base_url)
@@ -513,6 +501,18 @@ class TestMovingAndRemoving:
         before = run("task", "span", "move", m, "--to", f"{MON}T09:00", check=False)
         assert before.returncode == 1  # an end before the start
         assert _spans(base_url)[0]["end"][:16] == f"{TUE}T01:00"
+
+    def test_a_machine_span_moved_over_another_of_its_task_swallows_it(self, run, desk, base_url):
+        (first,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00"
+        )
+        (second,) = _add(
+            run, "cli task A", "--machine", "--from", f"{MON}T12:00", "--to", f"{MON}T13:00"
+        )
+        out = run("task", "span", "move", second, "--from", "10:30").stdout
+        assert f"merged    {first} into {second}" in out
+        (only,) = _spans(base_url)
+        assert (only["id"], only["start"][11:16], only["end"][11:16]) == (second, "10:00", "13:00")
 
     def test_rm_takes_a_block_and_a_machine_span_and_only_that(self, run, desk, base_url):
         (keep,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
@@ -572,15 +572,15 @@ class TestSplitting:
     ):
         (m,) = _add(
             run, "cli task A", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00",
-            "--label", "1A", "--end-source", "file",
+            "--label", "1A",
         )  # fmt: skip
         out = run("task", "span", "split", m, "--at", "10:20").stdout.splitlines()
-        assert out[0].startswith(f"split     {m} · from {MON} 10:00 to {MON} 10:20 (typed)")
-        assert out[1].endswith(f"from {MON} 10:20 to {MON} 11:00 (file) · 0:40")
+        assert out[0].startswith(f"split     {m} · from {MON} 10:00 to {MON} 10:20")
+        assert out[1].endswith(f"from {MON} 10:20 to {MON} 11:00 · 0:40")
         spans = _spans(base_url)
-        assert [(s["start"][11:16], s["end"][11:16], s["end_source"]) for s in spans] == [
-            ("10:00", "10:20", "typed"),
-            ("10:20", "11:00", "file"),
+        assert [(s["start"][11:16], s["end"][11:16]) for s in spans] == [
+            ("10:00", "10:20"),
+            ("10:20", "11:00"),
         ]
         assert {s["label"] for s in spans} == {"1A"}
         assert _task(run, "cli task A")["machine_minutes"] == 60
@@ -595,13 +595,11 @@ class TestSplitting:
     def test_what_cannot_be_cut_exits_1_and_changes_nothing(self, run, desk, base_url):
         (b,) = _add(run, "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
         (hours,) = _add(run, "cli task B", "--hours", "2", "--on", TUE)
-        (running,) = _add(run, "cli task B", "--machine", "--from", f"{TUE}T10:00")
         before = _spans(base_url)
         for argv, words in [
             ([b, "--at", "11:00"], "is not inside the block"),
             ([b, "--at", "09:00"], "is not inside the block"),
             ([hours], "has no times to cut"),
-            ([running], "is still running"),
         ]:
             r = run("task", "span", "split", *argv, check=False)
             assert r.returncode == 1, (argv, r.stderr)
@@ -671,16 +669,8 @@ class TestRemovingATask:
                 "block_minutes": 60,
                 "machine_spans": 1,
                 "shared_blocks_kept": 1,
-                "running": False,
             },
         }
-
-    def test_my_running_time_on_it_stops_without_a_block(self, run, desk, base_url):
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
-        out = run("task", "rm", "cli task A").stdout
-        assert "my running time on it" in out
-        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
-        assert _spans(base_url, YESTERDAY, YESTERDAY) == []
 
     def test_a_dry_run_says_what_would_go_and_removes_nothing(self, run, desk, base_url):
         self._desk_with_time(run, base_url)
@@ -705,44 +695,6 @@ class TestRemovingATask:
         r = run("--target", "prod", "task", "rm", "nope", check=False)
         assert r.returncode == 1 and "no task named 'nope'" in r.stderr
         assert not (run.backups / "prod").exists()
-
-
-class TestNoneOfItStopsTheTimer:
-    def test_a_past_day_is_rebuilt_while_a_timer_runs(self, run, desk, base_url):
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
-        before = httpx.get(f"{base_url}/api/freelance/timer").json()
-        assert before["task_id"] is not None
-
-        (b,) = _add(run, "cli task B", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
-        run("task", "span", "move", b, "--to", "11:20")
-        (hours,) = _add(run, "cli task B", "--hours", "1", "--on", MON)
-        run("task", "adopt", hours, "--off")
-        (m,) = _add(
-            run, "cli task B", "--machine", "--from", f"{MON}T10:00", "--to", f"{MON}T12:00"
-        )
-        run("task", "span", "move", m, "--to", f"{MON}T12:30")
-        run("task", "client", MON, "1:00")
-        run("task", "span", "rm", hours)
-        run("task", "day", MON)
-        run("task", "submit", "cli task B", "--on", TUE)
-        run("task", "verdict", "cli task B", "accepted", "--on", WED)
-
-        after = httpx.get(f"{base_url}/api/freelance/timer").json()
-        assert after is not None
-        assert after["task_id"] == before["task_id"]
-        assert after["started_at"] == before["started_at"]
-        assert after["started_at"].startswith(f"{YESTERDAY}T10:00")
-        assert _task(run, "cli task A")["running_since"].startswith(f"{YESTERDAY}T10:00")
-
-    def test_a_block_that_would_run_into_the_timer_is_refused(self, run, desk, base_url):
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
-        r = run(
-            "task", "span", "add", "cli task B", "--from", f"{YESTERDAY}T09:00",
-            "--to", f"{YESTERDAY}T10:30", check=False,
-        )  # fmt: skip
-        assert r.returncode == 1
-        assert f"it overlaps my running time on 'cli task A', since {YESTERDAY} 10:00" in r.stderr
-        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_id"] is not None
 
 
 class TestTheClientTimer:
@@ -797,9 +749,21 @@ class TestDryRun:
             ("task", "span", "add", "cli task B", "--from", f"{TUE}T09:00", "--to", f"{TUE}T10:00"),
             ("task", "span", "add", "cli task B", "--from", f"{TUE}T23:00", "--to", f"{WED}T00:30"),
             ("task", "span", "add", "cli task B", "--hours", "2", "--on", TUE),
-            ("task", "span", "add", "cli task B", "--machine", "--from", f"{TUE}T09:00"),
+            (
+                "task",
+                "span",
+                "add",
+                "cli task B",
+                "--machine",
+                "--from",
+                f"{TUE}T09:00",
+                "--to",
+                f"{TUE}T10:00",
+            ),  # fmt: skip
             ("task", "span", "move", b, "--to", "11:30"),
-            ("task", "span", "move", m, "--to", f"{MON}T14:00", "--end-source", "file"),
+            ("task", "span", "move", m, "--to", f"{MON}T14:00"),
+            ("task", "span", "kind", b, "machine"),
+            ("task", "span", "kind", m, "you"),
             ("task", "span", "rm", b),
             ("task", "span", "rm", m),
             ("task", "adopt", b, "cli task B"),
@@ -871,7 +835,7 @@ class TestTheSafetyBackupOnProd:
         (snapshot,) = prod.glob("kronos_backup_*.json")
         assert f"backup  {snapshot}" in first.stdout and "less than" not in first.stdout
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["freelance_timers"] == []  # taken before the write
+        assert "freelance_timers" not in before  # taken before the write
         assert all(not b.get("task_id") for b in before.get("freelance_blocks", []))
         taken = snapshot.stat().st_mtime_ns
 
@@ -936,36 +900,43 @@ class TestTheSafetyBackupOnProd:
 
 class TestWhatTheGuideSaysIsTrue:
     def test_the_refusals_of_its_table(self, run, desk, base_url):
-        # it overlaps the block of ...: covered above. A running time and a moment to come:
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
-        running = run(
-            "task", "span", "add", "cli task B", "--from", f"{YESTERDAY}T11:00",
-            "--to", f"{YESTERDAY}T12:00", check=False,
-        )  # fmt: skip
-        assert running.returncode == 1 and "it overlaps my running time on" in running.stderr
+        # a plan after the moment of submission, and a moment to come that cannot be submitted at
         tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
-        future = run(
-            "task", "span", "add", "cli task B", "--machine", "--from", f"{tomorrow}T10:00",
-            check=False,
-        )  # fmt: skip
+        run(
+            "task",
+            "span",
+            "add",
+            "cli task A",
+            "--from",
+            f"{tomorrow}T10:00",
+            "--to",
+            f"{tomorrow}T11:00",
+        )
+        plans = run("task", "submit", "cli task A", check=False)
+        assert plans.returncode == 1 and "has planned blocks after it" in plans.stderr
+        future = run("task", "submit", "cli task A", "--at", f"{tomorrow}T12:00", check=False)
         assert future.returncode == 1 and "has not happened yet" in future.stderr
-        run("task", "leave", "--at", f"{YESTERDAY}T10:30")
+        assert _task(run, "cli task A")["state"] == "open"
 
-    def test_a_block_of_mine_dated_ahead_is_held_to_its_task_and_stored_without_one(
+    def test_a_block_of_mine_dated_ahead_is_a_plan_on_an_open_task_and_refused_on_a_submitted_one(
         self, run, desk, base_url
     ):
-        """The guide says so: time on a task lies in the task's range, a block with no task is
-        stored as typed."""
+        """The guide says so: an open task takes time ahead of now as a plan, once submitted it
+        takes nothing after its submission; a block with no task is stored as typed."""
         tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
         r = run(
             "task", "span", "add", "cli task B", "--from", f"{tomorrow}T10:00",
+            "--to", f"{tomorrow}T11:00",
+        )  # fmt: skip
+        assert "· planned" in r.stdout
+        run("task", "span", "rm", f"b{_spans(base_url, tomorrow, tomorrow)[0]['id'][1:]}")
+        run("task", "submit", "cli task B", "--at", f"{YESTERDAY}T12:00")
+        late = run(
+            "task", "span", "add", "cli task B", "--from", f"{tomorrow}T10:00",
             "--to", f"{tomorrow}T11:00", check=False,
         )  # fmt: skip
-        assert r.returncode == 1
-        assert (
-            f"kronos: nothing was written: 'cli task B' is still open: {tomorrow} 11:00 "
-            "has not happened yet"
-        ) in r.stderr
+        assert late.returncode == 1
+        assert f"was submitted at {YESTERDAY} 12:00: this is after it" in late.stderr
         source = next(
             s["id"]
             for s in httpx.get(f"{base_url}/api/freelance/sources").json()
@@ -988,31 +959,6 @@ class TestWhatTheGuideSaysIsTrue:
             "--to", f"{TUE}T00:00", check=False,
         )  # fmt: skip
         assert r.returncode == 2 and "leaves no minute to keep" in r.stderr
-
-    def test_moving_a_machine_end_keeps_how_it_was_known(self, run, desk):
-        run(
-            "task", "span", "add", "cli task B", "--machine", "--from", f"{MON}T10:00",
-            "--to", f"{MON}T12:00", "--end-source", "file",
-        )  # fmt: skip
-        spans = json.loads(run("--json", "task", "day", MON).stdout)["spans"]
-        ident = next(s["id"] for s in spans if s["kind"] == "machine")
-        kept = run("task", "span", "move", ident, "--to", f"{MON}T11:30").stdout
-        assert f"to {MON} 11:30 (file)" in kept
-        told = run("task", "span", "move", ident, "--to", f"{MON}T11:00", "--end-source", "typed")
-        assert f"to {MON} 11:00 (typed)" in told.stdout
-
-    def test_a_timer_cannot_stop_over_a_block(self, run, desk, base_url):
-        _timed(base_url, YESTERDAY, "17:00", "18:00")
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T16:30")
-        stop = run("task", "leave", check=False)
-        assert stop.returncode == 1
-        assert (
-            f"the time on 'cli task A' cannot stop there: it overlaps the block of 17:00-18:00 "
-            f"on {YESTERDAY}" in stop.stderr
-        )
-        assert httpx.get(f"{base_url}/api/freelance/timer").json()["task_id"] is not None
-        run("task", "leave", "--at", f"{YESTERDAY}T17:00")
-        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
 
     def test_a_task_with_time_is_not_deleted(self, run, desk, base_url):
         run("task", "span", "add", "cli task A", "--from", f"{MON}T10:00", "--to", f"{MON}T11:00")
@@ -1044,7 +990,7 @@ class TestWhatTheGuideSaysIsTrue:
         # The synopsis line is a template, not a command.
         commands = [x for x in lines if "<command>" not in x]
         assert len(lines) - len(commands) == 1
-        assert len(commands) == 43  # counted by hand: a guide that lost a block fails here
+        assert len(commands) == 36  # counted by hand: a guide that lost a block fails here
         funcs = set()
         for line in commands:
             argv = shlex.split(line, comments=True)[2:]
@@ -1070,9 +1016,10 @@ class TestWhatTheGuideSaysIsTrue:
             if shlex.split(x, comments=True)[3:5] in (["span", "add"], ["span", "move"])
             or shlex.split(x, comments=True)[3:5] in (["span", "rm"], ["adopt", "b5"])
         ]
-        assert len(spans) == 12  # five add, two move, one rm, four adopt
+        assert len(spans) == 13  # six add, two move, one rm, four adopt
         words = [shlex.split(x, comments=True) for x in commands]
         assert len([w for w in words if w[3:5] == ["span", "split"]]) == 3
+        assert len([w for w in words if w[3:5] == ["span", "kind"]]) == 2
         assert len([w for w in words if w[3:4] == ["rm"]]) == 2  # `task rm`, plain and --dry-run
 
     def test_the_guide_check_can_fail(self):
@@ -1085,3 +1032,76 @@ class TestWhatTheGuideSaysIsTrue:
         with pytest.raises(SystemExit) as exc:
             cli.build_parser().parse_args(bad[2:])
         assert exc.value.code == 2
+
+
+class TestPlanningAhead:
+    """An agent plans tomorrow: the block says planned, counts nothing, and is a block like any
+    other once its time comes."""
+
+    def test_a_plan_is_written_listed_apart_and_counts_nothing(self, run, desk, base_url):
+        tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        out = run(
+            "task", "span", "add", "cli task A", "--from", f"{tomorrow}T09:00",
+            "--to", f"{tomorrow}T11:00",
+        ).stdout  # fmt: skip
+        assert re.search(
+            rf"added     b\d+ · cli task A · {tomorrow} 09:00-11:00 · 2:00 · planned", out
+        )
+        run(
+            "task", "span", "add", "cli task A", "--machine", "--label", "1A",
+            "--from", f"{tomorrow}T10:00", "--to", f"{tomorrow}T12:00",
+        )  # fmt: skip
+        a = _task(run, "cli task A")
+        assert (a["my_minutes"], a["machine_minutes"], a["task_minutes"]) == (0, 0, 0)
+        assert (a["planned_my_minutes"], a["planned_machine_minutes"]) == (120, 120)
+        line = run("task").stdout
+        assert (
+            "task 0:00 (mine 0:00, machine 0:00)" in line
+            and "planned mine 2:00, machine 2:00" in line
+        )
+        day = run("task", "day", tomorrow).stdout
+        assert f"{tomorrow}  my clock 0:00 · planned 2:00" in day
+        assert "planned  " in day and "my clock   CLI Spans Co  0:00, planned 2:00" in day
+        assert "mine 0:00, machine 0:00, planned mine 2:00, machine 2:00" in day
+        doc = json.loads(run("--json", "task", "day", tomorrow).stdout)
+        assert doc["totals"]["clock"] == {SOURCE: 0} and doc["totals"]["planned"] == {SOURCE: 120}
+        assert [s["planned"] for s in doc["spans"]] == [True, True]
+        shown = run("task", "show", "cli task A").stdout
+        assert f"| {tomorrow} | 09:00 | 11:00 | me planned | 120 |  |" in shown
+
+    def test_a_plan_can_be_moved_and_removed_and_blocks_the_submission_until_it_is_gone(
+        self, run, desk, base_url
+    ):
+        tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        (b,) = _add(run, "cli task A", "--from", f"{tomorrow}T09:00", "--to", f"{tomorrow}T10:00")
+        moved = run("task", "span", "move", b, "--to", "10:30").stdout
+        assert moved.strip().endswith("1:30 · planned")
+        refused = run("task", "submit", "cli task A", check=False)
+        assert refused.returncode == 1 and "has planned blocks after it" in refused.stderr
+        run("task", "span", "rm", b)
+        assert "[submitted]" in run("task", "submit", "cli task A").stdout
+
+    def test_a_block_that_straddles_now_says_how_much_of_it_counts(self, run, desk, base_url):
+        stamp = httpx.get(f"{base_url}/api/freelance/bench").json()["now"]  # the server's clock
+        now = datetime.datetime.fromisoformat(stamp)
+        if now.hour in (0, 23):  # a span over a midnight is two blocks: not what this looks at
+            pytest.skip("too near midnight for one block to hold the span")
+        start = now - datetime.timedelta(hours=1)
+        end = now + datetime.timedelta(hours=1)
+        run(
+            "task", "span", "add", "cli task A", "--from", start.strftime("%Y-%m-%dT%H:%M"),
+            "--to", end.strftime("%Y-%m-%dT%H:%M"),
+        )  # fmt: skip
+        a = _task(run, "cli task A")
+        assert 59 <= a["my_minutes"] <= 61 and 59 <= a["planned_my_minutes"] <= 61
+        assert "so far" in run("task", "day", now.date().isoformat()).stdout
+
+
+class TestTheLiveCommandsAreGone:
+    @pytest.mark.parametrize("name", ["here", "leave", "machine"])
+    def test_they_exit_2_with_one_line_saying_what_to_use(self, run, desk, base_url, name):
+        r = run("task", name, "cli task A", "--at", "10:00", check=False)
+        assert r.returncode == 2
+        assert r.stderr.startswith(f"kronos: `task {name}` is gone: ")
+        assert "`task span add" in r.stderr and len(r.stderr.strip().splitlines()) == 1
+        assert _spans(base_url) == []

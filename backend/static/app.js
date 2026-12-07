@@ -261,7 +261,7 @@ function drTicks(lo) {
 
 function app() {
   return {
-    ...kronosBench(),   // bench.js: the Tasks page
+    ...kronosTape(),   // tape.js: the Tasks page
     // ---------- nav + global state ---------------------------------------
     tab: 'dashboard',
     error: null,
@@ -658,7 +658,7 @@ function app() {
       else if (t === 'log') this.loadDays(); // fire-and-forget: entries needed by calendar
       else if (t === 'days') await this.loadDays();
       else if (t === 'analytics') await this.loadAnalytics();
-      else if (t === 'tasks') await this.benchStart();
+      else if (t === 'tasks') await this.tapeStart();
       else if (t === 'freelance') await this.loadFreelance();
       else if (t === 'settings') { await this.loadSettings(); this.loadHolidayData(); this.loadSettingsGroupData(); }
     },
@@ -3682,7 +3682,7 @@ function app() {
           const mine = w.blocks.filter(b => b.source_id === s.id);
           const p = w.payouts.find(x => x.source_id === s.id) || null;
           if (!mine.length && !p) continue;
-          const minutes = p ? p.minutes : mine.reduce((t, b) => t + b.minutes, 0);
+          const minutes = p ? p.minutes : mine.reduce((t, b) => t + (b.counted_minutes ?? b.minutes), 0);
           const estimate = p ? p.estimate_amount : this._r2(mine.reduce((t, b) => t + b.amount, 0));
           // The gap, the DIFF chip and € / h of a line come from its payout cell (payRow), not from here.
           lines.push({ key: s.id, source: s, currency: s.currency, hours: this._r2(minutes / 60), estimate, payout: p,
@@ -3857,7 +3857,7 @@ function app() {
       const blocks = this.blocks;
       if (_pay.marksOf !== blocks) {
         const marks = {};
-        for (const b of blocks) (marks[b.source_id + '|' + this._mondayIso(new Date(b.date + 'T12:00:00'))] ||= []).push([b.id, b.minutes, b.amount, b.currency]);
+        for (const b of blocks) (marks[b.source_id + '|' + this._mondayIso(new Date(b.date + 'T12:00:00'))] ||= []).push([b.id, (b.counted_minutes ?? b.minutes), b.amount, b.currency]);
         for (const k of Object.keys(marks)) marks[k].sort((x, y) => x[0] - y[0]);
         _pay.marksOf = blocks;
         _pay.marks = marks;
@@ -4181,7 +4181,7 @@ function app() {
         const k = this.payKey(b.source_id, monday);
         if (!seen.has(k)) seen.set(k, { key: k, source_id: b.source_id, week: monday, minutes: 0, amount: 0, blocks: [] });
         const w = seen.get(k);
-        w.minutes += b.minutes; w.amount += b.amount || 0; w.blocks.push(b);
+        w.minutes += (b.counted_minutes ?? b.minutes); w.amount += b.amount || 0; w.blocks.push(b);
       }
       const order = this.sources.map(s => s.id);
       const crowd = {};
@@ -4545,7 +4545,7 @@ function app() {
       // freelance hours per day / per month in the window, stacked on the employee's bars
       const flVis = this.hasFreelance() ? this.anFlVisible() : [];
       const flByDay = {};
-      for (const b of flVis) flByDay[b.date] = (flByDay[b.date] || 0) + b.minutes / 60;
+      for (const b of flVis) flByDay[b.date] = (flByDay[b.date] || 0) + (b.counted_minutes ?? b.minutes) / 60;
       const flMonths = this.anFlMonths(flVis), flMonthMap = Object.fromEntries(flMonths.map(m => [m.key, m]));
       let lo = 0, hi = 0, series = [], s = '';
       if (this.an.mode === 'income') {
@@ -4886,7 +4886,7 @@ function app() {
       // Day cells — the employee's day, or (the switch) the freelance hours of the day
       const flMode = this.hmMode === 'freelance' && this.hasFreelance();
       const flByDay = {};
-      if (flMode) for (const b of this.blocks) if (b.date.startsWith(String(year))) flByDay[b.date] = (flByDay[b.date] || 0) + b.minutes / 60;
+      if (flMode) for (const b of this.blocks) if (b.date.startsWith(String(year))) flByDay[b.date] = (flByDay[b.date] || 0) + (b.counted_minutes ?? b.minutes) / 60;
       for (const day of rawDays) {
         const entry = map[day.iso];
         const draft = entry ? null : drafts[day.iso];
@@ -5535,13 +5535,13 @@ function app() {
 
     // ---------- blocks of a day ------------------------------------------------
     blocksOn(iso) { return this.blocks.filter(b => b.date === iso); },
-    blockHours(list) { return Math.round(list.reduce((s, b) => s + b.minutes, 0) / 60 * 100) / 100; },
+    blockHours(list) { return Math.round(list.reduce((s, b) => s + (b.counted_minutes ?? b.minutes), 0) / 60 * 100) / 100; },
     // The one money rule of the client (the server's): a block counts its effective_eur (its
     // share of the week's payout when there is one), and a payout for a week with no blocks
     // counts as a line of its own, dated on the week's Sunday. `opts` ({sources: Set|null,
     // from, to}) says which of those payout-only lines belong; without it there are none.
     flLines(blocks, opts = null) {
-      const lines = blocks.map(b => ({ date: b.date, source_id: b.source_id, minutes: b.minutes, eur: b.effective_eur ?? null, paid: b.payout_id != null, block: b }));
+      const lines = blocks.map(b => ({ date: b.date, source_id: b.source_id, minutes: (b.counted_minutes ?? b.minutes), eur: b.effective_eur ?? null, paid: b.payout_id != null, block: b }));
       if (!opts) return lines;
       for (const p of this.payouts) {
         if (p.blocks !== 0) continue;

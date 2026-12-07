@@ -134,9 +134,10 @@ class TestWritingOverWhatIsThere:
         ]
         week = json.loads(run("--json", "task", "day", MON).stdout)
         assert week["totals"]["clock"] == {SOURCE: 90}
+        none = {"planned_mine": 0, "planned_machine": 0}
         assert week["totals"]["tasks"] == {
-            "CLI Reviews / cli task A": {"mine": 60, "machine": 0},
-            "CLI Reviews / cli task B": {"mine": 60, "machine": 0},
+            "CLI Reviews / cli task A": {"mine": 60, "machine": 0, **none},
+            "CLI Reviews / cli task B": {"mine": 60, "machine": 0, **none},
         }
         text = run("task", "day", MON).stdout
         assert "cli task A + cli task B" in text and f"{MON}  my clock 1:30" in text
@@ -184,20 +185,15 @@ class TestWritingOverWhatIsThere:
         assert (hours.returncode, machine.returncode) == (2, 2)
 
 
-class TestAsItHappens:
-    def test_here_also_and_leave_by_name_make_three_blocks(self, run, desk, base_url):
-        """A from 09:00; B too from 09:20; A leaves at 09:50; both done at 10:10: A alone
-        09:00-09:20 (20), A + B 09:20-09:50 (30), B alone 09:50-10:10 (20). A has 50, B has 50."""
-        run("task", "here", "cli task A", "--at", f"{MON}T09:00")
-        also = run("task", "here", "cli task B", "--also", "--at", f"{MON}T09:20").stdout
-        assert "here      cli task B" in also
-        listing = run("task").stdout
-        assert "on cli task A + cli task B for" in listing
-        left = run("task", "leave", "cli task A", "--at", f"{MON}T09:50").stdout
-        assert "left      cli task A · 2026-11-23 09:20-09:50 (cli task A + cli task B)" in left
-        assert "on cli task B for" in run("task").stdout
-        done = run("task", "leave", "--at", f"{MON}T10:10").stdout
-        assert "left      cli task B · 2026-11-23 09:50-10:10" in done
+class TestTwoTasksAtOnce:
+    def test_two_tasks_with_overlap_make_three_blocks(self, run, desk, base_url):
+        """A 09:00-09:50 and B shares 09:20-10:10: A alone 09:00-09:20 (20), A + B 09:20-09:50
+        (30), B alone 09:50-10:10 (20). A has 50, B has 50, my clock is 70."""
+        run("task", "span", "add", "cli task A", "--from", f"{MON}T09:00", "--to", f"{MON}T09:50")
+        run(
+            "task", "span", "add", "cli task B", "--from", f"{MON}T09:20", "--to", f"{MON}T10:10",
+            "--share",
+        )  # fmt: skip
         assert _day(base_url) == [
             ("09:00", "09:20", "cli task A"),
             ("09:20", "09:50", "cli task A + cli task B"),
@@ -210,20 +206,6 @@ class TestAsItHappens:
         assert json.loads(run("--json", "task", "day", MON).stdout)["totals"]["clock"] == {
             SOURCE: 70
         }
-
-    def test_here_without_also_stops_both(self, run, desk, base_url):
-        run("task", "here", "cli task A", "--at", f"{MON}T09:00")
-        run("task", "here", "cli task B", "--also", "--at", f"{MON}T09:00")
-        run("task", "here", "cli task C", "--at", f"{MON}T09:40")
-        assert _day(base_url) == [("09:00", "09:40", "cli task A + cli task B")]
-        assert "on cli task C for" in run("task").stdout
-        run("task", "leave", "--at", f"{MON}T09:40")
-
-    def test_leaving_a_task_i_am_not_on_is_refused(self, run, desk):
-        run("task", "here", "cli task A", "--at", f"{MON}T09:00")
-        r = run("task", "leave", "cli task B", "--at", f"{MON}T09:30", check=False)
-        assert r.returncode == 1 and "I am not on that task" in r.stderr
-        run("task", "leave", "--at", f"{MON}T09:30")
 
 
 class TestRegroupingAfterwards:

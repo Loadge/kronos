@@ -363,6 +363,8 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
+# 12: nothing runs: no running time (``freelance_timers``), every machine span closed;
+# 11: a task's range (``started_at``, ``submitted_at``);
 # 10: shared time (a block's other tasks, several running tasks);
 # 9: what a task pays (six fields on a rule); 8: the client timer's totals;
 # 7: projects, tasks, machine spans and my running time;
@@ -370,8 +372,8 @@ class ConfigIn(BaseModel):
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 11
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+BACKUP_VERSION = 12
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 
 
 class PlanIn(BaseModel):
@@ -416,8 +418,9 @@ class RestoreIn(BaseModel):
     freelance_projects: list[FreelanceProjectBackup] = Field(default_factory=list)
     freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
     freelance_machine_spans: list[MachineSpanBackup] = Field(default_factory=list)
-    # Version 10: one row per task I am on. A file of version 9 or older has the single
-    # ``freelance_timer`` instead, and still restores.
+    # Versions 10 and 11: one row per task I am on; a file of version 9 or older has the single
+    # ``freelance_timer`` instead. Version 12 writes none. A file that has running time restores
+    # it as blocks up to the moment of the restore: nothing runs any more.
     freelance_timers: list[FreelanceTimerBackup] = Field(default_factory=list)
     freelance_timer: FreelanceTimerBackup | None = (
         None  # read from version 9 and older; not written
@@ -788,15 +791,17 @@ class FreelanceBlockOut(BaseModel):
     date: date_
     source_id: int
     source_name: str
-    minutes: int
+    minutes: int  # the whole block
     hours: float
+    counted_minutes: int  # the part of it that is up to now: what the totals count
+    planned: bool  # it starts at or after now: a plan, counts nothing yet
     start_time: str | None
     end_time: str | None
     notes: str | None
     rate: float
     currency: str
     fx_rate: float | None  # USD per EUR on the block's date; None for EUR or when unknown
-    amount: float  # in the block's currency, to the cent
+    amount: float  # in the block's currency, to the cent, for the part that counts now
     amount_eur: float | None  # None for a USD block without a rate
     effective_eur: float | None  # what counts: its share of the week's payout, else amount_eur
     payout_id: int | None  # the payout of its source and week, when there is one
@@ -920,15 +925,17 @@ class FreelanceTaskIn(BaseModel):
 
 
 class FreelanceTaskUpdate(BaseModel):
-    """Rename the task and/or move the start of its range; at least one of them."""
+    """Rename the task, move the start of its range and/or correct when it was submitted; at
+    least one of them."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     started_at: LocalMinute | None = None
+    submitted_at: LocalMinute | None = None
 
     @model_validator(mode="after")
     def _something(self):
-        if self.name is None and self.started_at is None:
-            raise ValueError("give a name or a started_at")
+        if self.name is None and self.started_at is None and self.submitted_at is None:
+            raise ValueError("give a name, a started_at or a submitted_at")
         return self
 
 
@@ -939,24 +946,58 @@ class TaskBlockOut(BaseModel):
     date: date_
     start_time: str | None
     end_time: str | None
-    minutes: int
+    minutes: int  # the whole block
+    counted_minutes: int  # the part of it that is up to now
+    planned: bool  # it starts at or after now: a plan
     notes: str | None
     task_name: str | None = None  # its first task
     also: list[AlsoTask] = Field(default_factory=list)  # the other tasks it is shared with
+    task_ids: list[int] = Field(default_factory=list)  # every task it is on, the first first
 
 
 class MachineSpanOut(BaseModel):
+    """A machine span: closed, written by hand, in the past or ahead of now. ``merged`` lists the
+    spans of the same task that the write swallowed because they overlapped it (empty on a read)."""
+
     id: int
     task_id: int
     started_at: datetime_
-    last_seen_at: datetime_ | None
-    noticed_at: datetime_ | None
-    ended_at: datetime_ | None
-    end_source: str | None
+    ended_at: datetime_
     label: str | None
-    running: bool
-    counted_to: datetime_  # where its time is counted to right now: its end, or now while it runs
-    minutes: int
+    minutes: int  # the whole span
+    counted_minutes: int  # the part of it that is up to now
+    planned: bool  # it starts at or after now: a plan
+    merged: list[int] = Field(default_factory=list)
+
+
+class MachineSpanIn(BaseModel):
+    """Body for writing a machine span (POST /tasks/{id}/machine-spans, PUT /machine-spans/{id}):
+    the span as it should be, closed, in the past or ahead of now."""
+
+    started_at: LocalMinute
+    ended_at: LocalMinute
+    label: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if self.ended_at < self.started_at:
+            raise ValueError("ended_at must not be before started_at")
+        return self
+
+
+class ToMachineIn(BaseModel):
+    """Body for POST /blocks/{id}/to-machine: the task the block becomes a machine span of (the
+    block's first task when left out)."""
+
+    task_id: int | None = None
+
+
+class ToMachineOut(BaseModel):
+    """The machine span a block became, and the block as it stands (null when it was only on that
+    task, so nothing of it is left)."""
+
+    span: MachineSpanOut
+    block: FreelanceBlockOut | None
 
 
 class TaskPayEventOut(BaseModel):
@@ -981,8 +1022,9 @@ class TaskPayOut(BaseModel):
 
 
 class FreelanceTaskOut(BaseModel):
-    """A task with its figures, which are live: my running time and a running machine span are
-    counted up to now."""
+    """A task with its figures, which are the part of its time that is up to now. What is ahead of
+    now is a plan: it counts nothing, and is reported apart (``planned_my_minutes``,
+    ``planned_machine_minutes``)."""
 
     id: int
     project_id: int
@@ -992,7 +1034,7 @@ class FreelanceTaskOut(BaseModel):
     name: str
     state: str  # open, submitted, accepted, rejected, given_up
     started_at: datetime_  # the range of the task: from here ...
-    submitted_at: datetime_ | None  # ... to here, or to now while it is open
+    submitted_at: datetime_ | None  # ... to here; an open task has no end
     submitted_on: date_ | None
     verdict: str | None
     verdict_on: date_ | None
@@ -1003,11 +1045,11 @@ class FreelanceTaskOut(BaseModel):
     my_minutes: int
     machine_minutes: int
     task_minutes: int
+    planned_my_minutes: int  # my time ahead of now: counts nothing yet
+    planned_machine_minutes: int
     left_to_min: int | None
     left_to_target: int | None
     under_minimum: bool  # there is a minimum and the task has not reached it
-    running_since: datetime_ | None  # my running time on this task, when I am on it
-    machine_running: bool
     blocks: list[TaskBlockOut]
     machine_spans: list[MachineSpanOut]
     pay: TaskPayOut
@@ -1017,37 +1059,6 @@ class AtIn(BaseModel):
     """A moment, or now when it is left out."""
 
     at: LocalMinute | None = None
-
-
-class HereIn(AtIn):
-    """Body for POST /tasks/{id}/here. ``also`` true: I am on this task too, at the same time as
-    the ones I am on. False: this one only."""
-
-    also: bool = False
-
-
-class StopIn(AtIn):
-    """Body for POST /timer/stop. ``task_id`` null stops everything; a task id leaves only it."""
-
-    task_id: int | None = None
-
-
-class TimerTaskOut(BaseModel):
-    task_id: int
-    task_name: str
-    project_name: str
-
-
-class TimerOut(BaseModel):
-    """My running time. ``task_id`` / ``task_name`` / ``project_name`` are the first task I am on
-    (the one I have been on longest); ``tasks`` lists every task I am on."""
-
-    task_id: int
-    task_name: str
-    project_name: str
-    started_at: datetime_
-    minutes: int  # so far
-    tasks: list[TimerTaskOut] = Field(default_factory=list)
 
 
 class MyTimeIn(BaseModel):
@@ -1077,8 +1088,7 @@ class ClientTimerIn(BaseModel):
 
 class ClientTimerOut(BaseModel):
     """A day of a source: the client timer's total as typed (null when none was), my clock of
-    that day for the source (its blocks, plus my running time when it is on one of its tasks)
-    and the gap, typed minus mine."""
+    that day for the source (its blocks, up to now) and the gap, typed minus mine."""
 
     source_id: int
     source_name: str
@@ -1106,95 +1116,76 @@ class MyTimeBlockOut(FreelanceBlockOut):
 
 
 class BenchBlockOut(BaseModel):
-    """A block of mine on the bench's day, with or without a task."""
+    """A block of mine as the bench draws it, with every task it is on (``task_ids``, the first
+    first; empty for a block with no task). ``planned``: it starts at or after now."""
 
     id: int
     date: date_
     source_id: int
     start_time: str | None
     end_time: str | None
-    minutes: int
-    task_id: int | None
+    minutes: int  # the whole block
+    counted_minutes: int  # the part up to now
+    planned: bool
+    task_id: int | None  # its first task
     task_name: str | None
     notes: str | None
     also: list[AlsoTask] = Field(default_factory=list)  # the other tasks it is shared with
+    task_ids: list[int] = Field(default_factory=list)
+
+
+class BenchTaskOut(BaseModel):
+    """A task of the bench: its figure (what counts against the target, up to now), what it pays
+    and, between ``from`` and ``to``, its blocks of mine and its machine spans."""
+
+    id: int
+    name: str
+    project_id: int
+    project_name: str
+    source_id: int
+    source_name: str
+    position: int  # where it sits among the tasks of its project: the page's colour index
+    state: str  # open, submitted, accepted, rejected, given_up
+    started_at: datetime_
+    submitted_at: datetime_ | None
+    verdict: str | None
+    verdict_on: date_ | None
+    counted_minutes: int  # the task's figure: my time and, by the rule, the machine's, up to now
+    my_minutes: int
+    machine_minutes: int
+    planned_my_minutes: int
+    planned_machine_minutes: int
+    target_minutes: int | None
+    minimum_minutes: int | None
+    under_minimum: bool
+    pays: float  # the task's rows of GET /task-money added up (0 until it pays something)
+    currency: str
+    pay: TaskPayOut
+    blocks: list[BenchBlockOut]
+    machine_spans: list[MachineSpanOut]
 
 
 class BenchOut(BaseModel):
     """Everything the bench draws, read in one go so the page and the server agree on now.
 
-    ``all_waiting`` is true when I am on no task and every open task has its machine running:
-    there is nothing for me to do, so the client's timer should not be running either.
-    """
+    ``tasks`` are the open ones and the ones submitted between ``from`` and ``to``. Their blocks
+    and spans are the ones that touch those days; ``loose_blocks`` are my blocks of those days that
+    are on no task."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     now: datetime_
-    day: date_  # only the day of ``client_timer``
-    from_: datetime_ | None = Field(default=None, alias="from")  # earliest start of ``tasks``
-    timer: TimerOut | None
-    tasks: list[FreelanceTaskOut]  # open first, then the ones awaiting a verdict
-    blocks: list[BenchBlockOut]  # mine from ``from``'s day to today, every source, any task
+    from_: date_ = Field(alias="from")
+    to: date_
+    tasks: list[BenchTaskOut]
+    loose_blocks: list[BenchBlockOut]
     projects: list[FreelanceProjectOut]
-    client_timer: list[ClientTimerOut]  # one per source with a project, for ``day``
-    all_waiting: bool
 
 
 class ClientTimerBackup(BaseModel):
     source_id: int
     date: date_
     minutes: int = Field(..., ge=0, le=24 * 60)
-
-
-class TimerStopOut(BaseModel):
-    """What stopping my time made: one block per calendar day it covered (none when it stopped
-    in the minute it started)."""
-
-    task: FreelanceTaskOut
-    blocks: list[TaskBlockOut]
-
-
-class MachineStartIn(AtIn):
-    label: str | None = Field(default=None, max_length=40)
-
-
-class MachineEndIn(BaseModel):
-    """How a machine span ends. ``source`` 'seen' ends it at the last time it was seen running
-    and takes no ``at``; 'file' needs ``at`` (the time of the last file its turn wrote); 'typed',
-    the default, takes ``at`` or now. ``noticed_at`` is when it was found finished: now unless
-    given."""
-
-    source: EndSource = "typed"
-    at: LocalMinute | None = None
-    noticed_at: LocalMinute | None = None
-
-    @model_validator(mode="after")
-    def _shape(self):
-        if self.source == "seen" and self.at is not None:
-            raise ValueError("source 'seen' takes no time: it ends at the last time it was seen")
-        if self.source == "file" and self.at is None:
-            raise ValueError("source 'file' needs `at`, the time of the last file written")
-        return self
-
-
-class MachineSpanUpdate(BaseModel):
-    """Body for PUT /api/freelance/machine-spans/{id}: the span as it should be. Without
-    ``ended_at`` it is running again."""
-
-    started_at: LocalMinute
-    ended_at: LocalMinute | None = None
-    end_source: EndSource | None = None
-    last_seen_at: LocalMinute | None = None
-    noticed_at: LocalMinute | None = None
-    label: str | None = Field(default=None, max_length=40)
-
-    @model_validator(mode="after")
-    def _shape(self):
-        if (self.ended_at is None) != (self.end_source is None):
-            raise ValueError("give both ended_at and end_source, or neither")
-        if self.ended_at is not None and self.ended_at < self.started_at:
-            raise ValueError("ended_at must not be before started_at")
-        return self
 
 
 class SubmitIn(BaseModel):
@@ -1222,10 +1213,11 @@ class TaskLogRow(BaseModel):
     kind: Literal["me", "machine"]
     date: date_
     start: datetime_ | None  # None for a block entered as hours
-    end: datetime_ | None  # None while it runs, or for a block entered as hours
-    minutes: int
+    end: datetime_ | None  # None for a block entered as hours
+    minutes: int  # the whole span
+    counted_minutes: int  # the part up to now
+    planned: bool  # it starts at or after now
     label: str | None
-    running: bool
     task_name: str | None = None  # a block's first task
     also: list[AlsoTask] = Field(default_factory=list)  # a block's other tasks
 
@@ -1233,7 +1225,8 @@ class TaskLogRow(BaseModel):
 class SpanOut(BaseModel):
     """One span of time as an agent reads it back: a block of mine (``id`` 'b12') or a machine
     span ('m7'), with the task it belongs to, if any. ``start`` and ``end`` are null for a block
-    entered as hours; ``end`` is null while a machine runs."""
+    entered as hours. ``minutes`` is the whole span, ``counted_minutes`` the part up to now and
+    ``planned`` says it starts at or after now."""
 
     id: str
     kind: Literal["me", "machine"]
@@ -1241,14 +1234,14 @@ class SpanOut(BaseModel):
     start: datetime_ | None
     end: datetime_ | None
     minutes: int
-    running: bool
+    counted_minutes: int
+    planned: bool
     source_id: int
     source_name: str
     project_name: str | None
     task_id: int | None
     task_name: str | None
     label: str | None  # a machine span's label
-    end_source: EndSource | None
     notes: str | None  # a block's note
     also: list[AlsoTask] = Field(default_factory=list)  # a block's other tasks
 
@@ -1285,6 +1278,10 @@ class FreelanceTaskBackup(BaseModel):
 
 
 class MachineSpanBackup(BaseModel):
+    """A machine span. Version 12 writes ``task_id``, ``started_at``, ``ended_at`` and ``label``;
+    the rest is what an older file says. An older file may hold a span that was still running
+    (no ``ended_at``): a restore closes it at the moment of the restore."""
+
     task_id: int
     started_at: LocalMinute
     last_seen_at: LocalMinute | None = None
@@ -1295,8 +1292,8 @@ class MachineSpanBackup(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self):
-        if (self.ended_at is None) != (self.end_source is None):
-            raise ValueError("ended_at and end_source go together")
+        if self.ended_at is None and self.end_source is not None:
+            raise ValueError("an end_source needs the ended_at it says how was known")
         if self.ended_at is not None and self.ended_at < self.started_at:
             raise ValueError("ended_at must not be before started_at")
         return self

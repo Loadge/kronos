@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
+from .services import plan
 
 
 class DayType(StrEnum):
@@ -330,6 +331,17 @@ class FreelanceBlock(Base):
     def hours(self) -> float:
         return round(self.minutes / 60.0, 4)
 
+    def counted_minutes(self, now: datetime | None = None) -> int:
+        """The minutes of the block that count at ``now`` (the clock's now when left out): the
+        part up to now. A block wholly ahead counts nothing. The one reading behind every total."""
+        return plan.block_counted_minutes(
+            self.date, self.start_time, self.end_time, self.minutes, now or _now_minute()
+        )
+
+    def is_planned(self, now: datetime | None = None) -> bool:
+        """The block starts at or after ``now``: it is a plan and counts nothing yet."""
+        return plan.block_is_planned(self.date, self.start_time, now or _now_minute())
+
     @property
     def pays_per_task(self) -> bool:
         """Whether the block's task is paid by its project's per-task rule, which bills the task
@@ -343,12 +355,13 @@ class FreelanceBlock(Base):
 
     @property
     def amount(self) -> float:
-        """What the block bills by the hour, in its own currency (unrounded). A block of a task
-        that is paid per task bills nothing by itself: its minutes still count as hours, and the
-        money is the task's (``services.tasks.task_pay``)."""
+        """What the block bills by the hour, in its own currency (unrounded), for the part of it
+        that counts now: a block ahead bills nothing yet. A block of a task that is paid per task
+        bills nothing by itself: its minutes still count as hours, and the money is the task's
+        (``services.tasks.task_pay``)."""
         if self.pays_per_task:
             return 0.0
-        return self.rate * self.minutes / 60.0
+        return self.rate * self.counted_minutes() / 60.0
 
     @property
     def amount_eur(self) -> float | None:
@@ -497,7 +510,8 @@ class FreelanceTask(Base):
 
     It is open until ``submitted_on`` is set. A ``verdict`` ('accepted', 'rejected' or
     'given_up') comes with the day it was known, ``verdict_on``. A task with blocks or machine
-    spans cannot be deleted. My running time on a task lives in ``FreelanceTimer`` until it stops.
+    spans cannot be deleted. Nothing runs: time on a task is written as closed blocks and spans,
+    in the past or ahead of now.
     """
 
     __tablename__ = "freelance_tasks"
@@ -563,26 +577,6 @@ class FreelanceTask(Base):
         return "submitted" if self.submitted_on else "open"
 
 
-class FreelanceTimer(Base):
-    """My time that is running right now: a task I am on and since when.
-
-    One row per task I am on, all with the same ``started_at`` (the start of the current
-    stretch). It is not a block yet, so no total counts it; when the stretch ends it becomes
-    one block per calendar day it covered, shared by the tasks I was on. ``started_at`` is the
-    wall clock in the app's time zone, to the minute.
-    """
-
-    __tablename__ = "freelance_timers"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    task_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("freelance_tasks.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-
-    task: Mapped[FreelanceTask] = relationship()
-
-
 class ClientTimerDay(Base):
     """What the client's own timer showed for one day of one source, typed by hand.
 
@@ -607,12 +601,14 @@ class MachineSpan(Base):
     """Time a machine works on a task while I may be elsewhere (a model writing an answer, a
     build). It is never my hours; whether it counts for the task is the project's rule.
 
-    It runs from ``started_at`` until ``ended_at``, which can be days apart. While it runs,
-    ``last_seen_at`` is the last time it was seen running. ``ended_at`` is where its time stops
-    counting and ``end_source`` says how that is known: 'file' (the last file its turn wrote),
-    'seen' (the last time it was seen running) or 'typed'. ``noticed_at`` is when it was found
-    finished, which can be later than ``ended_at``: the stretch between the two is a pause and
-    counts nothing. All four are the wall clock in the app's time zone, to the minute.
+    It runs from ``started_at`` to ``ended_at`` (days apart at most), both written by hand, in the
+    past or ahead of now. Nothing runs: every span has ``ended_at``. ``end_source`` is 'typed' on
+    every span written now (the value of an end typed by hand). ``last_seen_at``, ``noticed_at``
+    and the 'file' and 'seen' sources are what a live span once kept: the columns stay, since
+    dropping them costs more than it gives, and nothing reads them. Two spans of one task never
+    overlap: a write that would make them overlap merges them into the one that was written
+    (``routers.tasks.merge_spans``). All the moments are the wall clock in the app's time zone,
+    to the minute.
     """
 
     __tablename__ = "freelance_machine_spans"
@@ -641,10 +637,6 @@ class MachineSpan(Base):
     label: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     task: Mapped[FreelanceTask] = relationship(back_populates="machine_spans")
-
-    @property
-    def is_running(self) -> bool:
-        return self.ended_at is None
 
 
 class FreelancePayout(Base):

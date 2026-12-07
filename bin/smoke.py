@@ -213,7 +213,7 @@ def check_api_freelance_bench(status: int, body: bytes) -> str | None:
     if (err := _check_json(status, body, dict)) is not None:
         return err
     data = json.loads(body)
-    missing = {"now", "day", "tasks", "blocks", "client_timer"} - set(data)
+    missing = {"now", "from", "to", "tasks", "loose_blocks", "projects"} - set(data)
     return f"the bench lacks {sorted(missing)}" if missing else None
 
 

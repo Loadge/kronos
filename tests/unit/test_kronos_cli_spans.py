@@ -96,16 +96,18 @@ def _span(**over) -> dict:
         "start": "2026-11-24T19:07:00",
         "end": "2026-11-24T19:16:00",
         "minutes": 9,
-        "running": False,
+        "counted_minutes": 9,
+        "planned": False,
         "source_id": 1,
         "source_name": "Northwind",
         "project_name": "Reviews",
         "task_id": 1,
         "task_name": "task A",
         "label": None,
-        "end_source": None,
         "notes": None,
     }
+    if "minutes" in over:  # what has been counted is all of it, unless the test says otherwise
+        base["counted_minutes"] = over["minutes"]
     return {**base, **over}
 
 
@@ -126,7 +128,7 @@ class TestSpanLine:
         line = k.span_line(_span(id="b4", start=None, end=None, minutes=120))
         assert line == "   b4       -       me        2:00  Northwind / task A"
 
-    def test_a_machine_span_across_midnight_shows_its_end_day_and_source(self):
+    def test_a_machine_span_across_midnight_shows_its_end_day(self):
         line = k.span_line(
             _span(
                 id="m7",
@@ -135,25 +137,23 @@ class TestSpanLine:
                 end="2026-11-25T01:12:00",
                 minutes=284,
                 label="1A",
-                end_source="file",
             )
         )
-        assert line == (
-            "   m7  20:28-2026-11-25 01:12 (file)  machine   4:44  Northwind / task A  · 1A"
-        )
+        assert line == "   m7  20:28-2026-11-25 01:12  machine   4:44  Northwind / task A  · 1A"
 
-    def test_a_running_machine_span(self):
+    def test_a_span_ahead_of_now_says_planned(self):
         line = k.span_line(
-            _span(
-                id="m8",
-                kind="machine",
-                start="2026-11-24T17:00:00",
-                end=None,
-                running=True,
-                minutes=120,
-            )
-        )
-        assert line == "   m8  17:00-running  machine   2:00  Northwind / task A"
+            _span(id="b9", date="2026-11-25", start="2026-11-25T10:00:00",
+                  end="2026-11-25T11:00:00", minutes=60, counted_minutes=0, planned=True)
+        )  # fmt: skip
+        assert line == "   b9  10:00-11:00  me        1:00  planned  Northwind / task A"
+
+    def test_a_span_that_straddles_now_says_how_much_has_come(self):
+        line = k.span_line(
+            _span(id="m3", kind="machine", start="2026-11-24T11:00:00", end="2026-11-24T14:00:00",
+                  minutes=180, counted_minutes=60)
+        )  # fmt: skip
+        assert line == "   m3  11:00-14:00  machine   3:00  1:00 so far  Northwind / task A"
 
     def test_a_span_that_starts_on_another_day_than_its_date_says_so(self):
         line = k.span_line(
@@ -177,16 +177,38 @@ class TestSpanTotals:
             _span(id="m3", kind="machine", minutes=6),  # a second machine span of task A
         ]
         # my clock counts every block of mine, with or without a task, and no machine minute.
+        none = {"planned_mine": 0, "planned_machine": 0}
         assert k.span_totals(spans) == {
             "clock": {"Northwind": 105, "Southbank": 45},
+            "planned": {},
             "tasks": {
-                "Reviews / task A": {"mine": 60, "machine": 290},
-                "Reviews / task B": {"mine": 15, "machine": 10},
+                "Reviews / task A": {"mine": 60, "machine": 290, **none},
+                "Reviews / task B": {"mine": 15, "machine": 10, **none},
+            },
+        }
+
+    def test_only_what_has_come_counts_and_what_is_ahead_is_added_apart(self):
+        spans = [
+            _span(id="b1", minutes=60),  # behind: 60
+            _span(id="b2", minutes=120, counted_minutes=30),  # straddles now: 30 behind, 90 ahead
+            _span(id="b3", minutes=60, counted_minutes=0, planned=True),  # ahead: 60
+            _span(id="m1", kind="machine", minutes=100, counted_minutes=0, planned=True),
+        ]
+        assert k.span_totals(spans) == {
+            "clock": {"Northwind": 90},
+            "planned": {"Northwind": 150},
+            "tasks": {
+                "Reviews / task A": {
+                    "mine": 90,
+                    "machine": 0,
+                    "planned_mine": 150,
+                    "planned_machine": 100,
+                }
             },
         }
 
     def test_nothing_adds_up_to_nothing(self):
-        assert k.span_totals([]) == {"clock": {}, "tasks": {}}
+        assert k.span_totals([]) == {"clock": {}, "planned": {}, "tasks": {}}
 
 
 def _name(stamp: str, suffix: str = "") -> str:
@@ -265,21 +287,15 @@ class TestParser:
         assert (a.what, a.ref, a.start, a.end, a.note) == (
             "add", "task A", "2026-11-24T23:10", "00:40", "late"
         )  # fmt: skip
-        assert (a.machine, a.hours, a.on, a.label, a.end_source) == (
-            False,
-            None,
-            None,
-            None,
-            None,  # typed is filled in when a machine span is added
-        )
+        assert (a.machine, a.hours, a.on, a.label) == (False, None, None, None)
 
     def test_span_add_a_machine_span(self):
         a = parse(
             "task", "span", "add", "task A", "--machine", "--from", "20:28", "--to", "01:12",
-            "--label", "1A", "--end-source", "file", "--project", "Reviews",
+            "--label", "1A", "--project", "Reviews",
         )  # fmt: skip
         assert a.machine is True
-        assert (a.label, a.end_source, a.project) == ("1A", "file", "Reviews")
+        assert (a.label, a.project) == ("1A", "Reviews")
 
     def test_span_add_hours_on_a_day(self):
         a = parse("task", "span", "add", "task B", "--hours", "2", "--on", "2026-11-26")
@@ -308,7 +324,7 @@ class TestParser:
         "argv",
         [
             ["task", "span", "swap", "b1"],
-            ["task", "span", "add", "task A", "--end-source", "guess"],
+            ["task", "span", "add", "task A", "--end-source", "file"],  # no end has a source
             ["task", "span", "add"],
             ["task", "span"],
         ],
@@ -317,6 +333,14 @@ class TestParser:
         with pytest.raises(SystemExit) as exc:
             parse(*argv)
         assert exc.value.code == 2
+
+    def test_span_kind(self):
+        a = parse("task", "span", "kind", "b12", "machine", "--task", "task B")
+        assert (a.func, a.what, a.ref, a.becomes, a.task) == (
+            k.cmd_task_span, "kind", "b12", "machine", "task B"
+        )  # fmt: skip
+        assert parse("task", "span", "kind", "m7", "you").becomes == "you"
+        assert parse("--target", "int", "task", "span", "kind", "m7", "you").target == "int"
 
     def test_adopt(self):
         a = parse("task", "adopt", "b5", "task B")
@@ -378,7 +402,6 @@ class TestWhatDeletingATaskTakes:
             "name": "task A",
             "blocks": [own, shared, second_of],
             "machine_spans": [{"id": 4}, {"id": 5}],
-            "running_since": None,
             **extra,
         }
 
@@ -388,20 +411,16 @@ class TestWhatDeletingATaskTakes:
             "block_minutes": 60,
             "machine_spans": 2,
             "shared_blocks_kept": 2,
-            "running": False,
         }
 
     def test_the_sentence(self):
-        what = k._what_goes_with(self._task(running_since="2026-12-02T09:00:00"))
+        what = k._what_goes_with(self._task())
         assert k._goes_text(what) == (
-            "1 block (1:00), 2 machine spans, my running time on it; "
-            "2 shared blocks stay on the other tasks"
+            "1 block (1:00), 2 machine spans; 2 shared blocks stay on the other tasks"
         )
 
     def test_a_task_with_nothing(self):
-        what = k._what_goes_with(
-            {"name": "task A", "blocks": [], "machine_spans": [], "running_since": None}
-        )
+        what = k._what_goes_with({"name": "task A", "blocks": [], "machine_spans": []})
         assert k._goes_text(what) == "0 blocks (0:00), 0 machine spans"
 
 

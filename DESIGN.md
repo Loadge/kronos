@@ -32,7 +32,11 @@ a component.
 - The day ribbon (`.dr`) draws the day in Days: a brass bar you can drag, notches for breaks, a flag where
   the target is reached, and the surplus in lit coin after it. It only writes what the time fields write.
 - The year dial (`.yd`, `dial.js`) opens from the logo: the year as a chronograph whose outer ring turns,
-  one day per detent. It is the one place with brushed metal: the `--k-metal-*` tokens stay inside it.
+  one day per detent. It is the one place with brushed metal: the `--k-metal-*` tokens stay inside it and the
+  bezel of the Tasks tape (`.tp-bezel`, `.tp-knurl`), which wears the same brass and knurling.
+- The Tasks tape (`.tp`) is one strip of time, one lane per task. A task takes one of seven colours
+  (`--k-task-0` to `--k-task-6`) by its position. Mine is solid, the machine's is striped and a plan is dashed.
+  It is the one page where nothing animates but a merge, a submit and a deleted task.
 - Lists and accounts have their own pieces: the dotted handle that puts a list in order (`.grip`), the four
   account boxes of an income source (`.chain`, `.slot`), the account name that is dragged into a box
   (`.acct-chip`) and the seal that a Confirm drops in Weeks (`.seal`). `UI_GUIDE.md` describes each one

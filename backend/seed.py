@@ -5,7 +5,8 @@ Usage:
     python -m seed                      # from inside backend/
     make seed                           # Makefile wrapper
 
-Drops existing work_entries + breaks rows and freelance blocks first, so it's idempotent.
+Drops existing work_entries + breaks rows, freelance blocks, machine spans and tasks first, so
+it's idempotent (the projects and their rules stay and are found again).
 Preserves the `settings` table; creates two sample income sources only when there are none, and
 with them two accounts (only when there are none), the chains of the sources and payouts saved as
 chains of legs.
@@ -17,7 +18,7 @@ import random
 import sys
 import threading
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 # Make `app.*` importable whether run as a script or module.
@@ -32,7 +33,11 @@ from app.models import (  # noqa: E402
     DayType,
     FreelanceBlock,
     FreelancePayout,
+    FreelanceProject,
+    FreelanceProjectRule,
+    FreelanceTask,
     IncomeSource,
+    MachineSpan,
     Plan,
     WorkEntry,
 )
@@ -191,7 +196,7 @@ def build_plans(today: date | None = None) -> list[Plan]:
 # Sample income sources: a client paying in dollars and a local one in euros. The USD
 # blocks carry a fixed exchange rate so the seed never touches the network.
 SAMPLE_SOURCES = (
-    ("Northwind Labs", 95.0, "USD", True),
+    ("Northwind", 95.0, "USD", True),
     ("Local consulting", 60.0, "EUR", False),
 )
 SAMPLE_FX = 1.1172  # USD per EUR (ECB, 2026-10-30)
@@ -202,7 +207,7 @@ SAMPLE_ACCOUNTS = (
 )
 # Where each sample source is usually paid through, by account name, in order.
 SAMPLE_CHAINS = {
-    "Northwind Labs": ("Stripe", "Deutsche Bank"),
+    "Northwind": ("Stripe", "Deutsche Bank"),
     "Local consulting": ("Deutsche Bank",),
 }
 
@@ -365,11 +370,12 @@ def build_freelance(session: Session, today: date | None = None) -> list[Freelan
         d += timedelta(days=1)
     session.add_all(blocks)
     session.flush()
+    by_name = {s.name: s for s in sources}
+    blocks += build_tasks(session, by_name.get(TASK_SOURCE), today)
     # Accounts, chains and payouts go with the sample sources only (just created, or still there
     # from an earlier seed: the wipe takes the payouts and their legs with the blocks, so a
     # re-seed puts them back, and the accounts and chains are still there). Anyone else's
     # sources get blocks and nothing more.
-    by_name = {s.name: s for s in sources}
     if set(by_name) == {name for name, *_ in SAMPLE_SOURCES}:
         accounts = make_sample_accounts(session)
         if accounts is not None:
@@ -377,6 +383,161 @@ def build_freelance(session: Session, today: date | None = None) -> list[Freelan
             _add_sample_payouts(
                 session, [by_name[name] for name, *_ in SAMPLE_SOURCES], blocks, today
             )
+    return blocks
+
+
+# The source of the sample tasks, and the sample tasks themselves. Blocks and spans are closed,
+# written by hand, and placed by days back from "today" so the page always has a past, a plan for
+# tomorrow and a task that is done.
+TASK_SOURCE = "Northwind"
+REVIEWS_RULE = {"counts_machine": True, "min_hours": 4.0, "target_hours": 6.0}
+AUDITS_RULE = {
+    "counts_machine": False,
+    "target_hours": 3.0,
+    "pay_per_task": True,
+    "on_submit": 100.0,
+    "on_accept": 400.0,
+}
+
+
+def _workday(today: date, back: int, evening: bool = False) -> date:
+    """The day ``back`` days before ``today``, pulled further back onto a weekday (an evening
+    onto a Monday, Wednesday or Friday: the sample evenings of Tuesday and Thursday and the
+    Saturday mornings belong to the plain blocks)."""
+    d = today - timedelta(days=back)
+    while d.weekday() >= 5 or (evening and d.weekday() not in (0, 2, 4)):
+        d -= timedelta(days=1)
+    return d
+
+
+def _at(day: date, hhmm: str) -> datetime:
+    return datetime.combine(day, time(int(hhmm[:2]), int(hhmm[3:])))
+
+
+def _get_or_make_project(
+    session: Session, source: IncomeSource, name: str, rule: dict, since: date
+) -> FreelanceProject:
+    project = session.scalar(
+        select(FreelanceProject).where(
+            FreelanceProject.source_id == source.id, FreelanceProject.name == name
+        )
+    )
+    if project is None:
+        project = FreelanceProject(source_id=source.id, name=name)
+        project.rules.append(FreelanceProjectRule(valid_from=since, **rule))
+        session.add(project)
+        session.flush()
+    return project
+
+
+def build_tasks(session: Session, source: IncomeSource | None, today: date) -> list[FreelanceBlock]:
+    """Tasks written by hand on the source "Northwind" (made when it is not there): the project
+    Reviews (the machine counts, at least 4 h, aiming for 6 h) with the tasks A, B and C, and the
+    project Audits (my time only, aiming for 3 h, 100 on submit and 400 on acceptance) with D, done
+    and accepted, and E. Nothing runs: every block has its start and end, every machine span is
+    closed, and tomorrow holds a plan (blocks of mine and a machine span) that counts nothing yet.
+    Task A has been open for twelve days, with blocks over the two weeks. Blocks of mine never
+    overlap: each sits in its own hours of the day, and the days are weekdays (evenings on
+    Monday, Wednesday and Friday), clear of the plain sample blocks. Does nothing when the tasks
+    are there already. Adds to ``session`` (flushed, not committed) and returns the blocks."""
+    if source is None:
+        source = IncomeSource(name=TASK_SOURCE, hourly_rate=95.0, currency="USD")
+        session.add(source)
+        session.flush()
+    if session.scalar(select(FreelanceTask.id).limit(1)):
+        return []
+    since = today - timedelta(days=30)
+    reviews = _get_or_make_project(session, source, "Reviews", REVIEWS_RULE, since)
+    audits = _get_or_make_project(session, source, "Audits", AUDITS_RULE, since)
+
+    def wd(back: int, evening: bool = False) -> date:
+        return _workday(today, back, evening)
+
+    tomorrow = today + timedelta(days=1)
+    # name -> (project, the day it began, the hour)
+    begins = {
+        "task A": (reviews, wd(12), "08:30"),
+        "task B": (reviews, wd(9), "08:30"),
+        "task C": (reviews, wd(6), "08:30"),
+        "task D": (audits, wd(8), "08:30"),
+        "task E": (audits, wd(3), "08:30"),
+    }
+    tasks: dict[str, FreelanceTask] = {}
+    for position, (name, (project, day, hhmm)) in enumerate(begins.items()):
+        task = FreelanceTask(
+            project_id=project.id, name=name, started_at=_at(day, hhmm), position=position
+        )
+        session.add(task)
+        tasks[name] = task
+    session.flush()
+
+    # (day, start, end, first task, shared with, note)
+    mine: list[tuple[date, str, str, str, str | None, str | None]] = [
+        (wd(12), "09:00", "11:00", "task A", None, "first pass"),
+        (wd(10), "11:30", "13:00", "task A", None, None),
+        (wd(8), "09:00", "11:00", "task D", None, None),
+        (wd(7), "14:00", "16:00", "task A", "task B", "one session for two tasks"),
+        (wd(6), "16:00", "17:30", "task D", None, None),
+        (wd(5), "11:30", "13:30", "task B", None, None),
+        (wd(4, True), "19:00", "20:30", "task A", None, "evening"),
+        (wd(4), "09:00", "10:00", "task D", None, None),
+        (wd(3, True), "20:30", "22:00", "task C", None, None),
+        (wd(2), "10:30", "12:00", "task C", None, None),
+        (wd(1), "14:00", "16:00", "task E", None, None),
+        (tomorrow, "10:00", "12:00", "task A", None, "plan"),
+        (tomorrow, "14:00", "15:30", "task E", None, "plan"),
+    ]
+    blocks: list[FreelanceBlock] = []
+    for day, start, end, first, also, note in mine:
+        minutes = int((_at(day, end) - _at(day, start)).total_seconds() // 60)
+        block = FreelanceBlock(
+            date=day,
+            source_id=source.id,
+            minutes=minutes,
+            start_time=start,
+            end_time=end,
+            notes=note,
+            rate=source.hourly_rate,
+            currency=source.currency,
+            fx_rate=SAMPLE_FX if source.currency == "USD" else None,
+        )
+        block.add_task(tasks[first])
+        if also:
+            block.add_task(tasks[also])
+        blocks.append(block)
+    session.add_all(blocks)
+
+    # (task, day, start, end, label); the end may fall on the next day
+    spans = [
+        ("task A", wd(12), "09:30", "12:30", "pass 1"),
+        ("task A", wd(7), "15:00", "18:00", "pass 2"),
+        ("task B", wd(5), "12:00", "14:30", "run"),
+        ("task B", wd(3), "22:00", "+01:30", "overnight"),
+        ("task C", wd(6), "11:45", "13:30", None),
+        ("task D", wd(8), "10:00", "12:00", None),
+        ("task D", wd(4), "09:00", "10:30", None),
+        ("task E", wd(1), "15:00", "17:00", None),
+        ("task B", tomorrow, "10:30", "13:00", "plan"),
+    ]
+    for name, day, start, end, label in spans:
+        stop = _at(day + timedelta(days=1), end[1:]) if end.startswith("+") else _at(day, end)
+        session.add(
+            MachineSpan(
+                task_id=tasks[name].id,
+                started_at=_at(day, start),
+                ended_at=stop,
+                end_source="typed",
+                label=label,
+            )
+        )
+
+    # Task D is done: submitted after its last block and span, accepted the day after.
+    done = tasks["task D"]
+    done.submitted_at = _at(today - timedelta(days=3), "12:00")
+    done.submitted_on = done.submitted_at.date()
+    done.verdict = "accepted"
+    done.verdict_on = today - timedelta(days=1)
+    session.flush()
     return blocks
 
 
@@ -435,8 +596,14 @@ def main() -> None:
             session.delete(p)
         for p in session.query(FreelancePayout).all():
             session.delete(p)
+        for s in session.query(MachineSpan).all():
+            session.delete(s)
         for b in session.query(FreelanceBlock).all():
             session.delete(b)
+        session.flush()
+        for t in session.query(FreelanceTask).all():
+            session.delete(t)
+        session.flush()
         entries = build_entries()
         plans = build_plans()
         session.add_all(entries)

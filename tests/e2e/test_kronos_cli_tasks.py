@@ -112,19 +112,21 @@ def _task(run, name: str) -> dict:
 
 
 def _an_hour_and_a_machine(run) -> None:
-    run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
-    run("task", "machine", "start", "cli task A", "--at", f"{YESTERDAY}T10:30", "--label", "1A")
-    run("task", "leave", "--at", f"{YESTERDAY}T11:00")
+    """Task A: an hour of mine, 10:00 to 11:00, and its machine's 10:30 to 12:00 (label 1A)."""
     run(
         "task",
-        "machine",
-        "end",
+        "span",
+        "add",
         "cli task A",
-        "--source",
-        "file",
-        "--at",
-        f"{YESTERDAY} 12:00",
+        "--from",
+        f"{YESTERDAY}T10:00",
+        "--to",
+        f"{YESTERDAY}T11:00",
     )
+    run(
+        "task", "span", "add", "cli task A", "--machine", "--label", "1A",
+        "--from", f"{YESTERDAY}T10:30", "--to", f"{YESTERDAY}T12:00",
+    )  # fmt: skip
 
 
 class TestADayOfTasks:
@@ -145,19 +147,43 @@ class TestADayOfTasks:
         assert f"| {YESTERDAY} | 10:00 | 11:00 | me | 60 |  |" in shown
         assert f"| {YESTERDAY} | 10:30 | 12:00 | machine | 90 | 1A |" in shown
 
-    def test_here_on_another_task_leaves_the_first(self, run, desk):
-        run("task", "here", "cli task A", "--at", f"{YESTERDAY}T09:00")
-        out = run("task", "here", "CLI TASK B", "--at", f"{YESTERDAY}T09:20").stdout
-        assert "cli task B" in out and "I am here" in out
-        assert _task(run, "cli task A")["blocks"][0]["minutes"] == 20
-        listing = run("task").stdout
-        assert f"{SOURCE} / CLI Reviews" in listing and "on cli task B for" in listing
-        left = run("task", "leave", "--at", f"{YESTERDAY}T09:50").stdout
-        assert f"left      cli task B · {YESTERDAY} 09:20-09:50" in left
+    @pytest.mark.parametrize(
+        ("argv", "use"),
+        [
+            (
+                ("task", "here", "cli task A", "--at", "10:00"),
+                "`task span add NAME --from T --to T`",
+            ),
+            (("task", "leave", "--at", "10:05"), "`task span add NAME --from T --to T`"),
+            (
+                ("task", "machine", "start", "cli task A", "--label", "1A"),
+                "`task span add NAME --machine --from T --to T`",
+            ),
+            (
+                ("task", "machine", "end", "cli task A", "--source", "file", "--at", "1:12"),
+                "--machine",
+            ),
+        ],
+    )
+    def test_the_live_commands_are_gone_and_say_what_to_use(self, run, desk, base_url, argv, use):
+        r = run(*argv, check=False)
+        assert r.returncode == 2 and r.stdout == ""
+        assert r.stderr.count("\n") == 1  # one line
+        assert f"kronos: `task {argv[1]}` is gone: " in r.stderr and use in r.stderr
+        assert httpx.get(f"{base_url}/api/freelance/blocks").json() == []
+        assert httpx.get(f"{base_url}/api/freelance/timer").status_code == 404
 
     def test_submit_under_the_minimum_warns_and_goes_ahead(self, run, desk):
-        run("task", "here", "cli task B", "--at", f"{YESTERDAY}T09:00")
-        run("task", "leave", "--at", f"{YESTERDAY}T09:10")
+        run(
+            "task",
+            "span",
+            "add",
+            "cli task B",
+            "--from",
+            f"{YESTERDAY}T09:00",
+            "--to",
+            f"{YESTERDAY}T09:10",
+        )
         out = run("task", "submit", "cli task B", "--on", YESTERDAY).stdout
         assert "[submitted]" in out and "warning   under the minimum of 1 h" in out
         assert "[accepted]" in run("task", "verdict", "cli task B", "accepted").stdout
@@ -174,10 +200,13 @@ class TestADayOfTasks:
 
 class TestDryRunAndSafety:
     def test_dry_run_prints_the_request_and_writes_nothing(self, run, desk, base_url):
-        out = run("task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00", "--dry-run").stdout
+        out = run(
+            "task", "span", "add", "cli task A", "--from", f"{YESTERDAY}T10:00",
+            "--to", f"{YESTERDAY}T11:00", "--dry-run",
+        ).stdout  # fmt: skip
         assert "dry-run  POST /api/freelance/tasks/" in out
-        assert f'"at": "{YESTERDAY}T10:00"' in out
-        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
+        assert f'"start": "{YESTERDAY}T10:00"' in out
+        assert httpx.get(f"{base_url}/api/freelance/blocks").json() == []
         as_json = json.loads(
             run("--json", "task", "new", "ghost", "--project", "CLI Reviews", "--dry-run").stdout
         )
@@ -187,36 +216,50 @@ class TestDryRunAndSafety:
     def test_a_write_to_prod_takes_a_backup_first(self, run, desk):
         prod = run.backups / "prod"
         assert not prod.exists()
-        run("--target", "prod", "task", "here", "cli task A", "--at", f"{YESTERDAY}T10:00")
+        span = ("task", "span", "add", "cli task A", "--from", f"{YESTERDAY}T10:00")
+        run("--target", "prod", *span, "--to", f"{YESTERDAY}T10:05")
         (snapshot,) = prod.glob("kronos_backup_*.json")
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["version"] == 11 and before["freelance_timers"] == []  # taken before
-        run("--target", "int", "task", "leave", "--at", f"{YESTERDAY}T10:05")
+        assert before["version"] == 12 and before["freelance_blocks"] == []  # taken before
+        assert "freelance_timers" not in before
+        int_span = ("task", "span", "add", "cli task A", "--from", f"{YESTERDAY}T11:00")
+        run("--target", "int", *int_span, "--to", f"{YESTERDAY}T11:05")
         assert not (run.backups / "int").exists()
 
 
 class TestErrors:
     def test_an_unknown_task_and_a_refused_write(self, run, desk):
-        missing = run("task", "here", "no such task", check=False)
+        missing = run("task", "submit", "no such task", check=False)
         assert missing.returncode == 1 and "no task named 'no such task'" in missing.stderr
-        nothing = run("--json", "task", "leave", check=False)
+        nothing = run("--json", "task", "span", "rm", "b999", check=False)
         assert nothing.returncode == 1
-        assert json.loads(nothing.stdout) == {
-            "error": "no time is running",
-            "exit": 1,
-            "status": 409,
-        }
+        assert json.loads(nothing.stdout) == {"error": "block not found", "exit": 1, "status": 404}
 
     def test_usage_errors_exit_2_before_any_request(self, run, desk, base_url):
-        seen = run(
-            "task", "machine", "end", "cli task A", "--source", "seen", "--at", "10:00", check=False
+        no_end = run(
+            "task", "span", "add", "cli task A", "--machine", "--from", "10:00", check=False
         )
-        assert seen.returncode == 2 and "takes no --at" in seen.stderr
-        file = run("task", "machine", "end", "cli task A", "--source", "file", check=False)
-        assert file.returncode == 2 and "needs --at" in file.stderr
-        bad = run("task", "here", "cli task A", "--at", "half past ten", check=False)
+        assert no_end.returncode == 2 and "a machine span needs --from and --to" in no_end.stderr
+        bad = run(
+            "task",
+            "span",
+            "add",
+            "cli task A",
+            "--from",
+            "half past ten",
+            "--to",
+            "11:00",
+            check=False,
+        )
         assert bad.returncode == 2
-        assert httpx.get(f"{base_url}/api/freelance/timer").json() is None
+        old_flag = run(
+            "task", "span", "add", "cli task A", "--machine", "--from", "10:00", "--to", "11:00",
+            "--end-source", "file", check=False,
+        )  # fmt: skip
+        assert (
+            old_flag.returncode == 2 and "unrecognized arguments: --end-source" in old_flag.stderr
+        )
+        assert httpx.get(f"{base_url}/api/freelance/blocks").json() == []
 
 
 DAY2 = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
@@ -270,6 +313,8 @@ class TestMoney:
         assert totals["CLI Pay / pay A"] == {
             "mine": 60,
             "machine": 0,
+            "planned_mine": 0,
+            "planned_machine": 0,
             "earned": 500.0,
             "currency": "EUR",
         }
@@ -300,7 +345,12 @@ class TestMoney:
         out = run("task", "submit", "hr A", "--on", DAY3).stdout
         assert "earned" not in out and "unpaid" not in out
         totals = json.loads(run("--json", "task", "week", DAY3).stdout)["totals"]["tasks"]
-        assert totals["CLI Hour / hr A"] == {"mine": 60, "machine": 0}
+        assert totals["CLI Hour / hr A"] == {
+            "mine": 60,
+            "machine": 0,
+            "planned_mine": 0,
+            "planned_machine": 0,
+        }
 
     @pytest.mark.parametrize(
         "flags",
@@ -333,8 +383,10 @@ class TestTheRangeOfATask:
     @pytest.fixture
     def ranged(self, run, desk):
         run("task", "new", "range A", "--project", "CLI Reviews", "--from", f"{YESTERDAY}T09:00")
-        run("task", "here", "range A", "--at", f"{YESTERDAY}T10:00")
-        run("task", "leave", "--at", f"{YESTERDAY}T11:00")
+        run(
+            "task", "span", "add", "range A", "--from", f"{YESTERDAY}T10:00",
+            "--to", f"{YESTERDAY}T11:00",
+        )  # fmt: skip
 
     def test_new_from_says_where_it_began(self, run, desk):
         out = run(
