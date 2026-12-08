@@ -215,13 +215,13 @@
                      :style="(r.kind === 'bhead' || r.kind === 'block') && r.week in daysWave ? '--wd:' + daysWave[r.week] + 'ms' : ''">
                 <template x-if="r.kind === 'sep'">
                   <tr class="month-sep">
-                    <td colspan="11">
-                      <span class="month-sep-name" x-text="r.label"></span>
+                    <td colspan="11"><div class="eng">
+                      <span class="month-sep-name" x-text="r.label"></span><i class="eng-line" aria-hidden="true"></i>
                       <span class="month-sep-sum metric">
                         <span x-text="r.count + (r.count === 1 ? ' block' : ' blocks')"></span> ·
                         <b x-text="fmtHours(r.hours)"></b> · <b class="fl-money" x-text="fmtMoney(r.eur)"></b>
                         <template x-for="f in r.from" :key="f.id"><span class="muted" x-text="' · ' + fmtMoney(f.eur) + ' of it from ' + f.id"></span></template>
-                      </span>
+                      </span></div>
                     </td>
                   </tr>
                 </template>
@@ -229,7 +229,7 @@
                   <tr class="wk-row" :id="'wk-' + r.week" :class="[r.current ? 'cur' : '', r.open ? 'open' : '', r.week === daysFlashWeek ? 'week-flash' : '']" :data-week="r.id">
                     <td colspan="11">
                       <div class="wk-line wk-main" data-testid="wk-main" @click="daysWeekToggle(r.week)"
-                        :class="r.lines.length === 1 && r.lines[0].payout ? 'has-pay' : ''"
+                        :class="[r.lines.length === 1 && r.lines[0].payout ? 'has-pay' : '', r.tag === 'paid out' ? 'is-paid' : '']"
                         :style="r.lines.length === 1 ? '--src:' + sourceColor(r.lines[0].source.id) : null"
                         :title="r.lines.length === 1 ? r.lines[0].source.name : null"
                         :data-source="r.lines.length === 1 ? r.lines[0].source.name : null">
@@ -285,7 +285,7 @@
                   </tr>
                 </template>
                 <template x-if="r.kind === 'block'">
-                  <tr class="day-row blk" :class="r.last ? 'blk-last' : ''" @click="openBlockInLog(r.b)" :title="'Edit this block in Days'" :style="'--src:' + sourceColor(r.b.source_id)">
+                  <tr class="day-row blk" :class="[r.last ? 'blk-last' : '', r.b.planned ? 'is-plan' : '']" @click="openBlockInLog(r.b)" :title="'Edit this block in Days'" :style="'--src:' + sourceColor(r.b.source_id)">
                     <td class="metric" x-text="r.b.date"></td>
                     <td class="dow" x-text="r.dow"></td>
                     <td><span class="fl-dot" aria-hidden="true"></span> <span class="blk-src" :title="r.b.source_name" x-text="r.b.source_name"></span></td>
@@ -411,18 +411,18 @@
             </template>
             <template x-if="r.kind === 'sep'">
               <tr class="month-sep">
-                <td colspan="12">
-                  <span class="month-sep-name" x-text="r.label"></span>
+                <td colspan="12"><div class="eng">
+                  <span class="month-sep-name" x-text="r.label"></span><i class="eng-line" aria-hidden="true"></i>
                   <span class="month-sep-sum metric">
                     <span x-text="r.count + (r.count === 1 ? ' day' : ' days')"></span> ·
                     <b x-text="fmtPlain(r.net) + 'h'"></b> / <span x-text="fmtPlain(r.target) + 'h'"></span> ·
                     <b :class="surplusClass(r.surplus)" x-text="formatSurplus(r.surplus)"></b>
-                  </span>
+                  </span></div>
                 </td>
               </tr>
             </template>
             <template x-if="r.kind === 'entry'">
-              <tr class="day-row" :class="[r.e.day_type !== 'work' ? 'non-work' : '', r.e._saving ? 'row-saving' : '']"
+              <tr class="day-row" :class="[r.e.day_type !== 'work' ? 'non-work' : '', r.e._saving ? 'row-saving' : '', 'is-' + surplusClass(r.e.surplus_hours), 'dt-' + r.e.day_type]"
                   @click="editEntry(r.e)" :title="'Edit ' + r.e.date">
                 <td class="metric" x-text="r.e.date"></td>
                 <td class="dow" x-text="r.e._dow"></td>

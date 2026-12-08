@@ -6286,3 +6286,45 @@ body.dragging-acct .slot.over {
   .tp-form label { flex: 1 1 100%; }
   .tp-form input:not([type="checkbox"]), .tp-form select { width: 100%; }
 }
+
+/* ── The ledger (DESIGN.md) on Weeks and on the freelance blocks of Days ──────────────────────────
+   A group is engraved once (a brass label and a hairline), a row is a plate with a spine: its colour says
+   whose it is, its pattern how real it is (solid counted or paid, striped estimated, dashed a plan). */
+.eng { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.7rem; }
+.eng-line { flex: 1 1 2rem; height: 1px; background: var(--k-metal-line); }
+.days-table tr.month-sep td { padding: 0.9rem 0.6rem 0.35rem 0; background: transparent; border-top: 0; border-bottom: 0; }
+.month-sep-name { margin-right: 0; font-size: 0.8rem; }
+
+.days-table tr.day-row { --spine: var(--k-muted); }
+.days-table tr.day-row.is-surplus { --spine: var(--k-surplus); }
+.days-table tr.day-row.is-deficit { --spine: var(--k-deficit); }
+.days-table tr.day-row.dt-vacation { --spine: var(--k-vacation); }
+.days-table tr.day-row.dt-sick { --spine: var(--k-sick); }
+.days-table tr.day-row.dt-holiday { --spine: var(--k-holiday); }
+.days-table tr.day-row.dt-flex { --spine: var(--k-flex); }
+.days-table--fl tr.day-row.blk { --spine: var(--src, var(--k-coin)); }
+.days-table tr.day-row td { background-color: var(--k-surface); background-clip: padding-box; border-bottom: 3px solid var(--k-bg); }
+.days-table tr.day-row td:first-child { background-image: linear-gradient(var(--spine), var(--spine)); background-size: 3px 100%; background-repeat: no-repeat; box-shadow: none; }
+.days-table tr.day-row.is-plan td:first-child { background-image: repeating-linear-gradient(180deg, var(--spine) 0 5px, transparent 5px 9px); }
+.days-table tr.day-row:hover { background: transparent; }
+.days-table tr.day-row:hover td { background-color: color-mix(in srgb, var(--k-brass) 9%, var(--k-surface)); }
+.days-table tr.day-row:hover td:first-child { box-shadow: none; }
+.days-table--fl tr.day-row.is-plan td.fl-money { color: var(--k-muted); }
+
+/* a week of payouts: teal and solid once it is paid out, brass and striped while it is an estimate */
+.wk-line { background-image: repeating-linear-gradient(180deg, var(--k-coin) 0 3px, transparent 3px 6px); background-size: 3px 100%; background-repeat: no-repeat; }
+.wk-line.has-pay, .wk-line.is-paid { background-image: linear-gradient(var(--paid), var(--paid)); }
+
+.fl-block { padding: 0.45rem 0.5rem 0.45rem 0.6rem; margin: 0 0 3px; background-color: var(--k-surface); border-bottom: 0; border-left: 3px solid var(--src, var(--k-coin)); }
+.fl-block.is-plan { border-left-style: dashed; }
+.fl-block.is-plan .fl-amt:not(.deficit) { color: var(--k-muted); }
+.fl-block.is-editing { background-color: color-mix(in srgb, var(--k-coin) 10%, var(--k-surface)); border-radius: 0; }
+
+@media (max-width: 640px) {
+  /* a row is two lines in a grid here: the plate and the spine are the row's, not its cells' */
+  .days-table tr.day-row { margin: 0 0 3px; border-bottom: 0; background-color: var(--k-surface); background-image: linear-gradient(var(--spine), var(--spine)); background-size: 3px 100%; background-repeat: no-repeat; }
+  .days-table tr.day-row.is-plan { background-image: repeating-linear-gradient(180deg, var(--spine) 0 5px, transparent 5px 9px); }
+  .days-table tr.day-row td, .days-table tr.day-row:hover td { background-color: transparent; background-image: none; border-bottom: 0; }
+  .days-table tr.day-row td:first-child, .days-table tr.day-row.is-plan td:first-child { background-image: none; }
+  .days-table tr.day-row:hover { background-color: color-mix(in srgb, var(--k-brass) 9%, var(--k-surface)); }
+}

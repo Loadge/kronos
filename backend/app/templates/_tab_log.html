@@ -402,7 +402,7 @@
 
         <ul class="fl-list" x-show="flDayBlocks().length">
           <template x-for="b in flDayBlocks()" :key="b.id">
-            <li class="fl-block" :data-id="b.id" :class="flForm.id === b.id ? 'is-editing' : ''" :style="'--src:' + sourceColor(b.source_id)">
+            <li class="fl-block" :data-id="b.id" :class="[flForm.id === b.id ? 'is-editing' : '', b.planned ? 'is-plan' : '']" :style="'--src:' + sourceColor(b.source_id)">
               <span class="fl-dot" aria-hidden="true"></span>
               <span class="fl-src" x-text="b.source_name"></span>
               <span class="fl-dur metric">

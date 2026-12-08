@@ -55,8 +55,9 @@ a component.
 Any list whose rows are things with a time or an amount (blocks, days, payouts, entries) is drawn as a
 ledger. Miguel picked it on mockups for the list under the Tasks tape (2026-12-08), where the rows were
 "indistinguishable from one another", and asked for the same look wherever it applies. The list of a
-task (`.tp-list`) is the reference; Weeks, the freelance blocks in Days and the payouts are to follow it
-when they are next touched.
+task (`.tp-list`) is the reference. Weeks (months engraved, a day or a block as a plate, the line of a
+week of payouts) and the freelance blocks of Days follow it; `tests/e2e/test_ledger.py` holds them to it.
+In a table the spine is drawn on the first cell (`--spine`), and on a phone on the row itself.
 
 - **An engraved heading instead of a repeated column.** What several rows share (the day, the month, the
   week) is said once, above them: a small label in brass with letter spacing and a brass hairline

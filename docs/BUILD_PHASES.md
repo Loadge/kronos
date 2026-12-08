@@ -366,6 +366,45 @@ when that day comes. `PUT /tasks/{id}` takes `submitted_at`, which is how the ra
 - The Tasks page has no screenshot baseline. Its look is held by the geometry audit.
 - Not tried: touch on a real phone (double tap is written, not tested), Android.
 
+### Phase 74 — The ledger
+
+The list under the Tasks tape got a look of its own on 2026-12-08 (a heading per day, a plate with a
+spine per block), and Miguel asked for the same wherever it applies, before the phases already written:
+"quiero hacer los temas estéticos antes". `DESIGN.md` has the style under "The ledger". This phase takes
+it to the lists of Weeks and to the freelance blocks of Days. It changes how they look and nothing else:
+no figure, no column and no behaviour moves.
+
+**What.**
+- Weeks, both modes: a month is engraved once (its name in brass, a hairline, its sums at the end of the
+  line) and no longer a band.
+- Weeks, Employee: a day is a plate with a spine. The spine is green or red by the day's balance, muted
+  when it is on target, and takes the colour of the day type on a day that is not work.
+- Weeks, Freelance: the line of a week is teal and solid once it is paid out, brass and striped while it
+  is an estimate. A block is a plate with the spine of its income source, dashed while it is a plan, and
+  then its money is muted.
+- Days: the freelance blocks of the day are plates with the same spines.
+- On a phone a row is two lines, so the plate and the spine belong to the row, not to its cells.
+
+**Decided on the mockups (Miguel, 2026-12-08).** Variant A of three for Tasks ("Ledger"), then the same
+on mockups of Weeks, Days and the payouts. Left out on purpose: Dashboard and the Freelance page, which
+are figures, charts and a calculator, and the Weeks table keeps its columns and its ISO dates.
+
+**Variations to prove** (in `tests/e2e/test_ledger.py`, on a server with a frozen clock).
+- A day: surplus, deficit, on target, vacation, sick, flex.
+- A month: the label, the hairline between it and the sums, no band.
+- A week of payouts: paid out, estimated.
+- A block: counted, a plan, of a second source, of a week already paid out (its money is an estimate).
+- The blocks of a day in Days: a plan and a block entered as hours.
+- A phone, both modes: the spine is drawn once, nothing scrolls sideways.
+
+**Known limits.**
+- A holiday and a partial day are not in the test data; they take the same rule as the other day types.
+- A week with several income sources draws a spine on each source line; the mockup showed one source.
+- The mockup wrote a day as "Tue 8". The table keeps "2026-12-08 Tue": the date column is what its
+  sorting and half the suite read.
+- The screenshot baselines of Weeks and Days are Linux-only and were redone in this phase; look at them
+  before trusting them.
+
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
 **Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.
