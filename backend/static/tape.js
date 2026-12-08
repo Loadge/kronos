@@ -264,11 +264,17 @@ function kronosTape() {
       const pt = byId.get(this.tapePicked) || null;
       let panel = null;
       if (pt) {
+        let lastDay = '';
         const rows = all.filter(it => it.tasks.includes(pt.id)).map(it => {
           const day = tapeDate(it.s), endDay = tapeDate(it.e);
+          // the day is said once, over the first line of it
+          const head = day === lastDay ? '' : tapeDayLong(it.s);
+          lastDay = day;
           const sel = this.tapeSel === it.key;
           return {
-            key: it.key, kind: it.kind, id: it.id, sel,
+            key: it.key, kind: it.kind, id: it.id, sel, head,
+            plate: `tp-c${pt.position % TAPE_COLOURS} ${it.kind === 'me' ? 'is-me' : 'is-machine'}${it.planned ? ' is-plan' : ''}`,
+            kindText: it.kind === 'me' ? 'You' : 'Machine', kindTitle: it.kind === 'me' ? 'Turn into a machine block' : 'Turn into a block of mine',
             text: `${tapeSpanText(it.s, it.e)} · ${it.kind === 'me' ? 'you' : 'machine'}`
               + (it.tasks.length > 1 ? ` · ${it.tasks.map(x => letterOf.get(x)).join(' ')}` : '')
               + ` · ${tapeHM(it.e - it.s)}${it.planned ? ' planned' : ''}`,
@@ -479,10 +485,12 @@ function kronosTape() {
     tapeRowEdit(ev, key) {
       const row = ev.target.closest('.tp-row');
       const q = l => row.querySelector(`[aria-label="${l}"]`);
-      const day = q('Day').value, st = q('Start').value, en = q('End').value, ed = q('End day');
+      const it = this._tapeItems[key];
+      // the Day field is on the picked line only: a line that is not picked keeps the day of its block
+      const dayEl = q('Day'), day = dayEl ? dayEl.value : it ? tapeDate(it.s) : '';
+      const st = q('Start').value, en = q('End').value, ed = q('End day');
       if (!day || !st || !en) { this._tapeRestoreRows(); return; }
       const s = tapeMin(`${day}T${st}`), e = tapeMin(`${ed && ed.value ? ed.value : day}T${en}`);
-      const it = this._tapeItems[key];
       if (e <= s) { this.tapeSay('The end must be after the start'); this._tapeRestoreRows(); return; }
       if (it && it.s === s && it.e === e) return;
       this.tapeWrite(it, s, e);

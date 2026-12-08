@@ -6204,17 +6204,33 @@ body.dragging-acct .slot.over {
 .tp .tp-text:hover, .tp .tp-text:focus-visible { color: var(--k-brass); background: none; }
 .tp .tp-range { text-decoration: underline dotted; text-underline-offset: 3px; }
 .tp-list { list-style: none; margin: 0; padding: 0; }
-.tp-line { margin: 0; padding: 0; list-style: none; border-radius: 6px; }
+.tp-line { margin: 0; padding: 0; list-style: none; }
+/* the ledger (DESIGN.md): the day engraved once over its lines, each line a plate with a spine of the
+   task's colour: solid mine, striped the machine's, dashed a plan */
+.tp-day { display: flex; align-items: center; gap: 0.6rem; margin: 0.75rem 0 0.3rem; font-size: 0.75rem; font-variant: small-caps; letter-spacing: 0.08em; color: var(--k-brass); white-space: nowrap; }
+.tp-day::after { content: ""; flex: 1 1 0; height: 1px; background: var(--k-metal-line); }
+.tp-line:first-child .tp-day { margin-top: 0.2rem; }
+.tp-plate { margin: 0 0 3px; background: var(--k-surface); border-left: 3px solid var(--c); }
+.tp-plate.is-machine { border-image: repeating-linear-gradient(180deg, var(--c) 0 3px, transparent 3px 6px) 1; }
+.tp-plate.is-plan { border-left-style: dashed; border-image: none; }
+.tp-line.is-on .tp-plate { background: color-mix(in srgb, var(--k-brass) 10%, var(--k-surface)); }
 .tp .tp-linebtn { display: flex; width: 100%; min-height: 28px; padding: 0.2rem 0.4rem; }
-.tp-line.is-on { padding: 0.4rem; background: color-mix(in srgb, var(--k-brass) 8%, var(--k-surface)); }
 .tp-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
 .tp-body .tp-fields input[aria-label], .tp-body .tp-fields select[aria-label] { width: auto; height: 2rem; margin: 0; padding: 0 0.5rem; border-radius: 6px; font-size: 0.8rem; }
 .tp-body .tp-fields select[aria-label] { padding-right: 1.9rem; }
 .tp-body .tp-fields input.tp-note { flex: 1 1 5rem; min-width: 5rem; }
 .tp-mu { color: var(--k-muted); }
-.tp-row { padding: 0.2rem 0.4rem; }
-.tp-line.is-on .tp-row { padding: 0; }
-.tp-dur { flex: none; width: 2.8rem; text-align: right; font-size: 0.85rem; color: var(--k-text); }
+.tp-row { padding: 0.25rem 0.6rem; }
+.tp-dur { flex: none; width: 3.2rem; text-align: right; font-size: 0.95rem; color: var(--k-brass); }
+.tp-plate.is-plan .tp-dur { color: var(--k-muted); }
+.tp .tp-kind { flex: none; display: inline-flex; align-items: center; justify-content: flex-start; gap: 0.4rem; width: 6rem; height: 2rem; margin: 0; padding: 0 0.3rem; border: 0; border-radius: 6px; background: transparent; color: var(--k-text); font-size: 0.8rem; cursor: pointer; }
+.tp .tp-kind.is-machine { color: var(--k-muted); }
+.tp .tp-kind:hover, .tp .tp-kind:focus-visible { color: var(--k-brass); background: transparent; }
+.tp .tp-kind:focus-visible { outline: 2px solid var(--k-brass); outline-offset: 1px; }
+.tp-ico { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.tp .tp-more { flex: none; flex-wrap: nowrap; }
+.tp .tp-btn.tp-primary { background: var(--k-brass); border-color: var(--k-brass); color: var(--k-bg); font-weight: 700; }
+.tp .tp-btn.tp-primary:hover, .tp .tp-btn.tp-primary:focus-visible { background: var(--k-brass); color: var(--k-bg); filter: brightness(1.08); }
 .tp-plan { flex: none; width: 1.8rem; font-size: 0.75rem; color: var(--k-muted); }
 /* the list is a table: a field has the same width on every line, and a line without one leaves its room */
 .tp-pad { flex: none; display: block; height: 1px; }
@@ -6261,7 +6277,8 @@ body.dragging-acct .slot.over {
   .page-head-controls .tp-tool, .page-head-controls button.tp-new { min-width: 44px; height: 44px; font-size: 0.85rem; }
   .tp .tp-btn { height: 44px; }
   .tp .tp-btn.tp-x { width: 44px; }
-  .tp-row { padding: 0; }
+  .tp .tp-kind { height: 44px; }
+  .tp-row { padding: 0.4rem; }
   .tp .tp-chip { width: 44px; height: 44px; }
   .tp-body .tp-fields input[aria-label], .tp-body .tp-fields select[aria-label] { height: 44px; }
   .tp .tp-linebtn { min-height: 44px; }

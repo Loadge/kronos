@@ -102,19 +102,6 @@
       <span class="tp-title" data-testid="tp-title" x-text="tapeV.panel.name"></span>
       <span class="tp-figure metric" data-testid="tp-figure" :class="{ 'is-met': tapeV.panel.met, 'tp-fx-submit': tapeV.panel.fx }" x-text="tapeV.panel.figure"></span>
       <template x-if="tapeV.panel.pays"><span class="tp-pays metric" data-testid="tp-pays" x-text="tapeV.panel.pays"></span></template>
-      <span class="tp-spacer"></span>
-      <template x-if="!tapeDel">
-        <button type="button" class="tp-btn tp-del" @click="tapeDelAsk()">Delete task</button>
-      </template>
-      <template x-if="tapeDel">
-        <span class="tp-ask" role="group" aria-label="Delete task">
-          <span data-testid="tp-delq" x-text="tapeDel.text"></span>
-          <button type="button" class="tp-btn tp-danger" @click="tapeDelYes()">Delete</button>
-          <button type="button" class="tp-btn tp-del-no" @click="tapeDelNo()">Cancel</button>
-        </span>
-      </template>
-    </div>
-    <div class="tp-head">
       <template x-if="!tapeRangeOpen && !tapeWide">
         <button type="button" class="tp-text tp-range" data-testid="tp-range" aria-label="Range" @click="tapeRangeOpen = true; $nextTick(() => { const i = document.querySelector('.tp-rangeform input'); if (i) i.focus(); })" x-text="tapeV.panel.range"></button>
       </template>
@@ -140,7 +127,7 @@
       </template>
       <span class="tp-spacer"></span>
       <template x-if="!tapeV.panel.submitted">
-        <button type="button" class="tp-btn tp-submit" @click="tapeSubmit()">Submit</button>
+        <button type="button" class="tp-btn tp-primary tp-submit" @click="tapeSubmit()">Submit</button>
       </template>
       <template x-if="tapeV.panel.submitted">
         <span class="tp-verdict" role="group" aria-label="Verdict">
@@ -154,18 +141,27 @@
           <button type="button" class="tp-btn" @click="tapeReopen()">Reopen</button>
         </span>
       </template>
+      <template x-if="!tapeDel">
+        <button type="button" class="tp-btn tp-del" @click="tapeDelAsk()">Delete task</button>
+      </template>
+      <template x-if="tapeDel">
+        <span class="tp-ask" role="group" aria-label="Delete task">
+          <span data-testid="tp-delq" x-text="tapeDel.text"></span>
+          <button type="button" class="tp-btn tp-danger" @click="tapeDelYes()">Delete</button>
+          <button type="button" class="tp-btn tp-del-no" @click="tapeDelNo()">Cancel</button>
+        </span>
+      </template>
     </div>
     <ul class="tp-list" data-testid="tp-list">
       <template x-for="r in tapeV.panel.rows" :key="r.key">
-        <li class="tp-line" data-testid="tp-line" :data-item="r.key" :class="{ 'is-on': r.sel }">
+        <li class="tp-line" :data-item="r.key" :class="{ 'is-on': r.sel }">
+          <template x-if="r.head"><div class="tp-day" data-testid="tp-day" x-text="r.head"></div></template>
+          <div class="tp-plate" data-testid="tp-line" :class="r.plate">
           <template x-if="!r.sel && !tapeWide">
             <button type="button" class="tp-text tp-linebtn" @click="tapePickLine(r)" x-text="r.text"></button>
           </template>
           <template x-if="r.sel || tapeWide">
             <div class="tp-row tp-fields" data-testid="tp-row" @focusin="tapeRowFocus(r.key)">
-              <select aria-label="Day" :data-v="r.day" @change="tapeRowEdit($event, r.key)">
-                <template x-for="d in r.days" :key="d.v"><option :value="d.v" :selected="d.v === r.day" x-text="d.t"></option></template>
-              </select>
               <input type="time" step="300" aria-label="Start" :value="r.start" :data-v="r.start" @change="tapeRowEdit($event, r.key)">
               <span class="tp-mu">to</span>
               <input type="time" step="300" aria-label="End" :value="r.end" :data-v="r.end" @change="tapeRowEdit($event, r.key)">
@@ -175,10 +171,11 @@
                 </select>
               </template>
               <template x-if="!r.endDayShown && tapeV.panel.anyEndDay && tapeWide"><i class="tp-pad tp-pad-day" aria-hidden="true"></i></template>
-              <select aria-label="Kind" @change="tapeKind($event, r.key)">
-                <option value="me" :selected="r.kind === 'me'">You</option>
-                <option value="machine" :selected="r.kind === 'machine'">Machine</option>
-              </select>
+              <button type="button" class="tp-kind" data-testid="tp-kind" :class="'is-' + r.kind" :title="r.kindTitle" aria-keyshortcuts="M" @click="tapeKind({ target: { value: r.kind === 'me' ? 'machine' : 'me' } }, r.key)">
+                <template x-if="r.kind === 'me'"><svg class="tp-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5" r="2.6"/><path d="M2.8 14c.4-3 2.5-4.6 5.2-4.6s4.8 1.6 5.2 4.6"/></svg></template>
+                <template x-if="r.kind === 'machine'"><svg class="tp-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5v2.5M9.5 1.5v2.5M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg></template>
+                <span x-text="r.kindText"></span>
+              </button>
               <template x-if="r.chips.length > 1">
                 <span class="tp-chips" role="group" aria-label="Tasks">
                   <template x-for="c in r.chips" :key="c.id">
@@ -191,14 +188,22 @@
                   <template x-for="n in tapeV.panel.chipsMax" :key="n"><button type="button" class="tp-chip" tabindex="-1" disabled>A</button></template>
                 </span>
               </template>
+              <input type="text" class="tp-note" :aria-label="r.kind === 'me' ? 'Note' : 'Label'" :placeholder="r.kind === 'me' ? 'Note' : 'Label'" :maxlength="r.kind === 'me' ? 500 : 40" :value="r.note" :data-v="r.note" @change="tapeNote($event, r.key)">
               <span class="tp-dur metric" data-testid="tp-dur" x-text="r.dur"></span>
               <template x-if="r.planned"><span class="tp-plan" data-testid="tp-plan">plan</span></template>
               <template x-if="!r.planned && tapeV.panel.anyPlan && tapeWide"><i class="tp-pad tp-plan" aria-hidden="true"></i></template>
-              <input type="text" class="tp-note" :aria-label="r.kind === 'me' ? 'Note' : 'Label'" :placeholder="r.kind === 'me' ? 'Note' : 'Label'" :maxlength="r.kind === 'me' ? 500 : 40" :value="r.note" :data-v="r.note" @change="tapeNote($event, r.key)">
-              <button type="button" class="tp-btn" @click="tapeSplit(r.key)">Split</button>
+              <template x-if="r.sel">
+                <span class="tp-fields tp-more">
+              <select aria-label="Day" :data-v="r.day" @change="tapeRowEdit($event, r.key)">
+                <template x-for="d in r.days" :key="d.v"><option :value="d.v" :selected="d.v === r.day" x-text="d.t"></option></template>
+              </select>
+                  <button type="button" class="tp-btn" @click="tapeSplit(r.key)">Split</button>
+                </span>
+              </template>
               <button type="button" class="tp-btn tp-x" aria-label="Delete" title="Delete" @click="tapeDelete(r.key)">&times;</button>
             </div>
           </template>
+          </div>
         </li>
       </template>
     </ul>

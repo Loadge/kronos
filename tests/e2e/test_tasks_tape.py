@@ -302,20 +302,20 @@ def test_one_task_shows_its_figure_range_and_a_line_of_fields_for_each_block_old
     # every block has its line, with its fields in view and nothing picked
     expect(rows(page)).to_have_count(3)
     expect(row(page)).to_have_count(0)
+    expect(page.get_by_test_id("tp-day")).to_have_text(["Tue 10 Nov"])  # said once, over them
     seen = [
         (
-            r.get_by_label("Day", exact=True).locator("option:checked").inner_text(),
             r.get_by_label("Start", exact=True).input_value(),
             r.get_by_label("End", exact=True).input_value(),
-            r.get_by_label("Kind").input_value(),
+            r.get_by_test_id("tp-kind").inner_text().strip(),
             r.get_by_test_id("tp-dur").inner_text(),
         )
         for r in rows(page).all()
     ]
     assert seen == [
-        ("Tue 10 Nov", "08:00", "08:40", "me", "0:40"),
-        ("Tue 10 Nov", "08:30", "09:30", "machine", "1:00"),
-        ("Tue 10 Nov", "09:00", "10:00", "me", "1:00"),
+        ("08:00", "08:40", "You", "0:40"),
+        ("08:30", "09:30", "Machine", "1:00"),
+        ("09:00", "10:00", "You", "1:00"),
     ]
     expect(page.get_by_test_id("tp-now")).to_be_visible()
     # nothing of a stopwatch is on the page
@@ -379,7 +379,7 @@ def test_double_click_adds_a_block_snapped_to_five_minutes_mine_above_machine_be
     wait_until(page, lambda: len(spans(tape_url, a)) == 1, "what the API has after the save")
     expect(rows(page)).to_have_count(2)
     expect(row(page)).to_have_count(1)  # the new one is the picked line
-    expect(row(page).get_by_label("Kind")).to_have_value("machine")
+    expect(row(page).get_by_test_id("tp-kind")).to_have_text("Machine")
 
 
 def test_double_click_on_a_taken_time_is_refused_with_the_reason(page, tape_url):
@@ -562,7 +562,7 @@ def test_changing_the_kind_to_machine_merges_and_says_so(page, tape_url):
     mine(tape_url, a, "10:00", "11:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    row(page).get_by_label("Kind").select_option("machine")
+    row(page).get_by_test_id("tp-kind").click()
     expect(msg(page)).to_have_text("Merged with the machine block 09:00-10:30")
     expect(machine_blocks(page, a)).to_have_count(1)
     expect(mine_blocks(page, a)).to_have_count(0)
@@ -571,7 +571,7 @@ def test_changing_the_kind_to_machine_merges_and_says_so(page, tape_url):
     )
     wait_until(page, lambda: times(tape_url, a) == [], "what the API has after the save")
     # and back: the machine block becomes mine
-    row(page).get_by_label("Kind").select_option("me")
+    row(page).get_by_test_id("tp-kind").click()
     expect(mine_blocks(page, a)).to_have_count(1)
     wait_until(
         page, lambda: times(tape_url, a) == [("09:00", "11:00")], "what the API has after the save"
@@ -584,10 +584,10 @@ def test_a_refused_kind_change_says_why_and_keeps_the_block(page, tape_url):
     machine(tape_url, a, "09:00", "11:00")
     open_tape(page, tape_url)
     machine_blocks(page, a).click()
-    row(page).get_by_label("Kind").select_option("me")
+    row(page).get_by_test_id("tp-kind").click()
     expect(msg(page)).to_contain_text("it overlaps the block of 09:30-10:30")
     expect(machine_blocks(page, a)).to_have_count(1)
-    expect(row(page).get_by_label("Kind")).to_have_value("machine")
+    expect(row(page).get_by_test_id("tp-kind")).to_have_text("Machine")
 
 
 def test_chips_add_and_remove_tasks_and_the_last_one_stays(page, tape_url):
@@ -986,7 +986,7 @@ SPY = "window.__anims = []; document.addEventListener('animationstart', e => win
 def _three_moments(page, url, a, b):
     """A merge, a submit and a deleted task, in this order."""
     mine_blocks(page, a).first.click()
-    row(page).get_by_label("Kind").select_option("machine")  # merges with the machine block
+    row(page).get_by_test_id("tp-kind").click()  # merges with the machine block
     expect(msg(page)).to_contain_text("Merged with")
     page.get_by_role("button", name="Submit").click()
     expect(page.get_by_role("button", name="Reopen")).to_be_visible()
@@ -1199,7 +1199,8 @@ def test_a_day_field_offers_the_days_loaded_and_the_day_of_its_block_when_it_is_
     (a,) = make_tasks(tape_url, ("task A",), started="2026-10-01T00:00")
     mine(tape_url, a, "09:00", "10:00")
     open_tape(page, tape_url)
-    day = rows(page).get_by_label("Day", exact=True)
+    mine_blocks(page, a).click()  # the day of a block is a field of its picked line
+    day = row(page).get_by_label("Day", exact=True)
     texts = day.locator("option").all_inner_texts()
     assert texts[0] == "Tue 3 Nov" and texts[-1] == "Tue 17 Nov" and len(texts) == 15, texts
     start = page.get_by_label("Task start day")
@@ -1239,13 +1240,15 @@ def test_the_list_is_a_table_every_field_starts_where_the_one_above_it_does(page
               put(k === 'Label' ? 'Note' : k, el);
             }
             for (const el of r.querySelectorAll('button.tp-btn')) put(el.getAttribute('aria-label') || el.innerText.trim(), el);
+            put('Kind', r.querySelector('.tp-kind'));
             const chip = r.querySelector('.tp-chip');
             if (chip) put('first chip', chip);
           }
           return out;
         }"""
     )
-    assert len(cols["Day"]) == 4 and len(cols["Kind"]) == 4 and len(cols["Note"]) == 4, cols
+    assert len(cols["Start"]) == 4 and len(cols["Kind"]) == 4 and len(cols["Note"]) == 4, cols
+    assert len(cols["Delete"]) == 4 and "Day" not in cols, cols
     assert len(cols["first chip"]) == 4 and len(cols["End day"]) == 1, cols  # a blank counts
     uneven = {k: v for k, v in cols.items() if len(set(map(tuple, v))) > 1}
     assert not uneven, uneven
@@ -1254,3 +1257,57 @@ def test_the_list_is_a_table_every_field_starts_where_the_one_above_it_does(page
         """() => [...document.querySelectorAll('[data-testid=tp-row]')].map(r => new Set([...r.children].filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2))).size)"""
     )
     assert tops == [1, 1, 1, 1], tops
+
+
+def test_the_list_is_a_ledger_a_heading_per_day_and_a_spine_that_says_whose_and_how_real(
+    page, tape_url
+):
+    a, b = make_tasks(tape_url)
+    mine(tape_url, a, "09:00", "09:30", day="2026-11-09")
+    mine(tape_url, a, "08:00", "08:30")
+    machine(tape_url, a, "08:15", "09:15")
+    mine(tape_url, a, "12:00", "13:00")  # ahead of now: a plan
+    open_tape(page, tape_url)
+    expect(page.get_by_test_id("tp-day")).to_have_text(["Mon 9 Nov", "Tue 10 Nov"])
+    # each heading sits over the first line of its day
+    where = page.evaluate(
+        "() => [...document.querySelectorAll('.tp-list > li')].map(li => !!li.querySelector('.tp-day'))"
+    )
+    assert where == [True, True, False, False], where
+    plates = page.evaluate(
+        """() => [...document.querySelectorAll('.tp-plate')].map(p => { const s = getComputedStyle(p); return {
+            width: s.borderLeftWidth, style: s.borderLeftStyle, colour: s.borderLeftColor, striped: s.borderImageSource !== 'none',
+            dur: getComputedStyle(p.querySelector('.tp-dur')).color, bg: s.backgroundColor }; })"""
+    )
+    lane_colour = page.locator(".tp-lab .tp-ltr").first.evaluate(
+        "e => getComputedStyle(e).backgroundColor"
+    )
+    assert [p["width"] for p in plates] == ["3px"] * 4, plates
+    assert [p["colour"] for p in plates] == [lane_colour] * 4, plates  # the colour of its task
+    assert [(p["style"], p["striped"]) for p in plates] == [
+        ("solid", False),  # mine
+        ("solid", False),
+        ("solid", True),  # the machine's
+        ("dashed", False),  # a plan
+    ], plates
+    assert plates[0]["dur"] == plates[1]["dur"] == plates[2]["dur"] != plates[3]["dur"], plates
+    page_bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert all(p["bg"] not in (page_bg, "rgba(0, 0, 0, 0)") for p in plates), plates  # a plate
+    # the kind is a word with a mark that turns it over, and the head is one line with one solid button
+    kinds = page.get_by_test_id("tp-kind")
+    expect(kinds).to_have_text(["You", "You", "Machine", "You"])
+    assert kinds.locator("svg").count() == 4
+    tops = page.evaluate(
+        "() => new Set([...document.querySelector('.tp-head').children].filter(e => e.offsetParent).map(e => { const b = e.getBoundingClientRect(); return Math.round(b.top + b.height / 2); })).size"
+    )
+    assert tops == 1, tops
+    assert page.locator(".tp-head").count() == 1
+    solid = page.evaluate(
+        """() => { const brass = getComputedStyle(document.querySelector('.tp-new')).backgroundColor;
+          return [...document.querySelectorAll('.tp-panel button')].filter(b => getComputedStyle(b).backgroundColor === brass).map(b => b.innerText.trim()); }"""
+    )
+    assert solid == ["Submit"], solid
+    # the kind turns over at a click and the line follows
+    kinds.nth(1).click()
+    expect(machine_blocks(page, a)).to_have_count(1)  # merged with the machine block it touched
+    expect(msg(page)).to_contain_text("Merged with")

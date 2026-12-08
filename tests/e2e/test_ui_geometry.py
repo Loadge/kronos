@@ -1379,7 +1379,7 @@ TAPE_MEASURE = """
 ([phone]) => {
   const bad = [];
   const visible = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0;
-  const tapped = '.tp-tool, .tp-new, .tp-lab, .tp-btn, .tp-chip, .tp-form input:not([type=checkbox]), .tp-form select, '
+  const tapped = '.tp-tool, .tp-new, .tp-lab, .tp-btn, .tp-kind, .tp-chip, .tp-form input:not([type=checkbox]), .tp-form select, '
     + '.tp-body .tp-fields input, .tp-body .tp-fields select, .tp-linebtn';
   const need = phone ? 44 : 24;
   for (const el of document.querySelectorAll(tapped)) {

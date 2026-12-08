@@ -50,6 +50,35 @@ a component.
 - Two charts that share a row fill the height the neighbouring column leaves, instead of leaving a
   hole (Analytics: Weekday pattern and Daily surplus under the balance chart).
 
+## The ledger: how a list of things looks
+
+Any list whose rows are things with a time or an amount (blocks, days, payouts, entries) is drawn as a
+ledger. Miguel picked it on mockups for the list under the Tasks tape (2026-12-08), where the rows were
+"indistinguishable from one another", and asked for the same look wherever it applies. The list of a
+task (`.tp-list`) is the reference; Weeks, the freelance blocks in Days and the payouts are to follow it
+when they are next touched.
+
+- **An engraved heading instead of a repeated column.** What several rows share (the day, the month, the
+  week) is said once, above them: a small label in brass with letter spacing and a brass hairline
+  (`--k-metal-line`) that runs to the end of the row. The sum of the group, when it has one, sits at the
+  end of that line. The rows under it do not repeat the value.
+- **A row is a plate.** Each row is a strip of `--k-surface` on the page, 3px from the next one, not a
+  line of text between two hairlines.
+- **A spine says whose it is.** The left edge of a row is 3px of the colour of what it belongs to: its
+  task (`--k-task-*`), its income source, or surplus and deficit for a day.
+- **The pattern of the spine says how real it is**, with the same three patterns as the blocks of the
+  tape: solid is counted (mine, worked, paid out), striped is the machine's or an estimate, dashed is a
+  plan. A row never needs a word to say which of the three it is, though "plan" may sit by its figure.
+- **The figure of a row ends it.** Hours or money, in `.metric`, right-aligned at the end of the row.
+  Brass when it counts, muted when it does not count yet (a plan), teal when it is money already paid
+  out.
+- **A kind is an icon and a word**, never a bare select: a person for mine, a chip for the machine.
+- **One line for the head of the thing.** Its name, its one figure, its range and its actions share one
+  line; the main action is the only solid brass button on it.
+
+What it is not for: a form (the day's entry, the calculator), a chart, or a table whose columns are
+compared down the page more than its rows are read across (the Weeks totals keep their columns).
+
 ## Motion
 
 Kronos should feel tactile and alive. Every interaction answers: buttons lift on hover and press on
