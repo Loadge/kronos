@@ -348,6 +348,30 @@ The series endpoint is the seed of Phase 33's per-day chart.
 
 ---
 
+## Phase 32 — `kronos` CLI for agents
+
+**Why.** Kronos had no CLI: `bin/kctl.py` only starts throwaway instances. An agent (an agentic coder, Anselmo) that wanted to read or log days had to click the web page or touch the database. It is the prerequisite of Phase 28. Built on 2026-10-31 after an interview of four rounds (`docs/interview_spec.md`); Miguel confirmed it on 2026-12-08, after Phases 65 to 72 had grown it into the way tasks are written.
+
+**Decisions.**
+- One script, `bin/kronos.py`, with the standard library only and no packaging. A console entry point or `pip install` was decided against for now.
+- It talks to the HTTP API and nothing else. A gap in the API is filled in the API, never with a side door, so the page can use the same endpoints.
+- Three targets, `local`, `int` and `prod`, with their URLs in the environment or in a git-ignored `kronos.env`. The environment wins. `int` and `prod` have no default.
+- Every write has `--dry-run`, and every command has `--json`.
+- **The PROD rule.** Before a write to `prod` the CLI saves a backup, and it fails closed: no backup, no write. It keeps the newest 50 and has no `--no-backup`. `restore` wipes first, so it backs up on every target and asks for `--yes`.
+- The server's clock is the one definition of "now" for clocking in and out, so a bot in a UTC container stamps the right time.
+- Leave can be given in hours, converted on the server against the target in force on each date.
+
+**Rejected.** A `--yes` on ordinary writes to PROD: an unattended bot would always pass it, so it would protect nothing.
+
+**Also shipped with it.** The seven optimisations agreed in the interview: one query where there was a loop of them, gzip, a one-year cache on the vendored libraries (linked with a content hash), and a dashboard whose first paint fetches in parallel.
+
+**Known limits.**
+- `int` and `prod` could not be reached from the sandbox it was built in. The PROD rule is proven by aiming the PROD URL at a local server.
+- `plan rm` over many dates is one request per date. `log` over a range goes through the batch endpoint, so it cannot carry times.
+- A day of many writes to PROD used to fill the backup folder by itself. Phase 67 solved it: a backup younger than ten minutes is reused.
+
+**Commits.** `a73c3c2`
+
 ## Phase 33 — Interactive Analytics
 Built 2026-10-28 in one session with Phase 31/33; not yet confirmed by Miguel or deployed.
 
@@ -1147,6 +1171,48 @@ Fixed after the phase: the block header (`774acf1`), the previews asked again af
 **Known limits.** Below 1024 px the note takes six or seven lines on a long row.
 
 **Commits.** `7b7a402`
+
+## Phases 65 to 71 — Tasks and parallel time
+
+**Why.** A client now pays per task, and counts a task's time in its own way: the hours I work on it plus the hours its machine works on it (a model writing an answer), even while I am on another task. Two or three tasks run at once, so the hours of the tasks add up to more than my clock. Kronos only knew closed blocks of hours at a rate, and the tasks were kept by hand, one file per task. The client's rules also change every few weeks. Phase 64 tried this with blocks of money and shortcuts. It was built and cancelled on 2026-12-03: too many buttons, and concepts that needed explaining.
+
+**The idea.** Kronos records what happened and works out the rest.
+- **Facts.** Who was on a task and when (me, or its machine), and what happened to the task (submitted, accepted, rejected). No rule of a client changes a fact.
+- **How time counts**, per project: whether machine time counts, the hours under which a task is unpaid and the hours it aims for.
+- **How it pays**, per project: an amount on submit, an amount on acceptance, and a rate per hour with the hours it applies to.
+
+The two rules carry the date they start on, like the daily target. When the client changes them, a new rule is added and nothing is typed again; a task keeps the rule in force on the day it was submitted. Kronos is mirrored publicly, so a client's rules and names are data, never code, seeds or tests.
+
+**What Phase 72 replaced.** These phases were built between 2026-12-03 and 12-05 around live clocks, and Miguel stopped trusting a stopwatch before using it. Phase 72 took out "I'm here", "Also", "Run / Done", "Still here?", the chip and my running time, and drew the page again as a tape. The bench of Phase 66, with its lanes, gauges and buttons, and the folded gaps of Phase 70 went with them. Everything below is what still stands. Miguel confirmed the seven phases on 2026-12-08, as they are after Phase 72.
+
+**Decisions that stand (Miguel, mockup rounds of 2026-12-03 to 12-05).**
+- Three levels: source (who pays), project (the rules) and task. A source without projects works as it always did.
+- My freelance hours of a day are my clock: my own blocks, which is also what the client's timer shows. Task hours are a second figure, shown per task.
+- Machine time is a span of its own on a task. Its start and its end can be on different days, and it is never my hours.
+- Task hours are my blocks and its machine spans joined, with every overlap counted once.
+- Two blocks of mine on one day never overlap, whatever their source. A block that only changes its note is not checked, so older data that overlaps can still be fixed.
+- Kronos is driven by an agent first and by a person second (Phase 67). It does not import files: the formats never repeat, and an agent reads them better than a parser would. `kronos.py guide` prints `docs/AGENT_GUIDE.md`, and the CLI writes time of the past, reads a day or a week back with its ids, and gives a block that exists to a task.
+- The money of a task follows its state and is never typed (Phase 68). Submitted: the amount on submit and the hourly part, on the day it was submitted. Accepted: the amount on acceptance, on the day of the verdict. Rejected: it keeps what the submit paid. Given up, or submitted under the minimum: nothing.
+- A block of a task that is paid per task bills nothing by itself; its minutes are still my hours.
+- A payout still wins its week: a source and week with a payout counts the payout and nothing else. A payout that covers tasks of several weeks is typed on the week it arrived. If the first real payout shows this is wrong, the rule changes in `money_lines`.
+- What acceptance would add is its own figure on the task and is not in the year's projection. A one-off extra has no field: it is typed as a payout of its week.
+- One block of mine can belong to several tasks (Phase 69). My clock counts it once, each of its tasks counts it whole, and by the hour it bills once. The first real log asked for it: about 77 minutes of three days were written down on two tasks.
+- The switch between an employee side and a freelance side of the whole app is dropped (Phase 70): it only moved tabs around. Tasks has a tab of its own, and the Freelance page keeps the money.
+- A task has a range: its start, and its end, which is the moment it was submitted, or now while it is open. Time written on a task has to lie inside its range.
+- A block can be split, and the halves dragged apart (Phase 71). A gap is the absence of blocks and is not stored: "más simple, igual de intuitivo".
+- A task can be deleted with its time. A block shared with another task stays on that one.
+- The Employee / Freelance pill is one choice for the whole app, remembered between pages and visits, and shown only on the pages that have both sides.
+
+**Data.** The backup went up one version each time it had more to carry (7 with Phase 65, 8 with 66, 9 with 68, 10 with 69), and older files still restore. A Kronos without projects answers every figure as before, to the cent, and so do the databases of `tests/fixtures/eras`.
+
+**Known limits.**
+- The printed freelance timesheet lists blocks, so a task paid per task shows there with its hours and no money.
+- An open task's blocks bill 0 or the rate depending on the rule in force today, so a rule added later with an earlier date changes what an open task shows.
+- The API accepts a verdict dated before the submission.
+- By the hour a shared block bills once, to its first task. The money per hour of a task that shares blocks divides the money of the blocks it is first on by all its hours.
+- Outside this repo: the skill that runs a task's session is to call the CLI in place of writing a file. Reading the end of a machine's turn from the turn's download was consistent on four past turns and is not proven.
+
+**Commits.** `8be414f` (65), `718f2d7` (66), `17bde41` (67), `7825159` (68), `0e28ca9` (69), `8ea891b` (70), `a09a5c5` (71)
 
 ## Phase 72 — Tasks by hand
 
