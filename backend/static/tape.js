@@ -292,6 +292,9 @@ function kronosTape() {
           endDay: pt.submitted_at ? tapeDate(tapeMin(pt.submitted_at)) : '', endTime: pt.submitted_at ? tapeClock(tapeMin(pt.submitted_at)) : '',
           fx: !!(this.tapeFx && this.tapeFx.kind === 'submit' && this.tapeFx.key === 't' + pt.id),
           rows,
+          // what the columns of the list need room for, so every line has the same ones
+          anyEndDay: rows.some(r => r.endDayShown), anyPlan: rows.some(r => r.planned),
+          chipsMax: Math.max(0, ...rows.map(r => (r.chips.length > 1 ? r.chips.length : 0))),
         };
       }
       this.tapeV = {

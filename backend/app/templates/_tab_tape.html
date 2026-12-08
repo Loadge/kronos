@@ -168,12 +168,13 @@
               </select>
               <input type="time" step="300" aria-label="Start" :value="r.start" :data-v="r.start" @change="tapeRowEdit($event, r.key)">
               <span class="tp-mu">to</span>
+              <input type="time" step="300" aria-label="End" :value="r.end" :data-v="r.end" @change="tapeRowEdit($event, r.key)">
               <template x-if="r.endDayShown">
                 <select aria-label="End day" :data-v="r.endDay" @change="tapeRowEdit($event, r.key)">
                   <template x-for="d in r.endDays" :key="d.v"><option :value="d.v" :selected="d.v === r.endDay" x-text="d.t"></option></template>
                 </select>
               </template>
-              <input type="time" step="300" aria-label="End" :value="r.end" :data-v="r.end" @change="tapeRowEdit($event, r.key)">
+              <template x-if="!r.endDayShown && tapeV.panel.anyEndDay && tapeWide"><i class="tp-pad tp-pad-day" aria-hidden="true"></i></template>
               <select aria-label="Kind" @change="tapeKind($event, r.key)">
                 <option value="me" :selected="r.kind === 'me'">You</option>
                 <option value="machine" :selected="r.kind === 'machine'">Machine</option>
@@ -185,8 +186,14 @@
                   </template>
                 </span>
               </template>
+              <template x-if="r.chips.length <= 1 && tapeV.panel.chipsMax > 1 && tapeWide">
+                <span class="tp-chips tp-pad-chips" role="group" aria-hidden="true">
+                  <template x-for="n in tapeV.panel.chipsMax" :key="n"><button type="button" class="tp-chip" tabindex="-1" disabled>A</button></template>
+                </span>
+              </template>
               <span class="tp-dur metric" data-testid="tp-dur" x-text="r.dur"></span>
               <template x-if="r.planned"><span class="tp-plan" data-testid="tp-plan">plan</span></template>
+              <template x-if="!r.planned && tapeV.panel.anyPlan && tapeWide"><i class="tp-pad tp-plan" aria-hidden="true"></i></template>
               <input type="text" class="tp-note" :aria-label="r.kind === 'me' ? 'Note' : 'Label'" :placeholder="r.kind === 'me' ? 'Note' : 'Label'" :maxlength="r.kind === 'me' ? 500 : 40" :value="r.note" :data-v="r.note" @change="tapeNote($event, r.key)">
               <button type="button" class="tp-btn" @click="tapeSplit(r.key)">Split</button>
               <button type="button" class="tp-btn tp-x" aria-label="Delete" title="Delete" @click="tapeDelete(r.key)">&times;</button>

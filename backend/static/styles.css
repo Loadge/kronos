@@ -6210,12 +6210,22 @@ body.dragging-acct .slot.over {
 .tp-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
 .tp-body .tp-fields input[aria-label], .tp-body .tp-fields select[aria-label] { width: auto; height: 2rem; margin: 0; padding: 0 0.5rem; border-radius: 6px; font-size: 0.8rem; }
 .tp-body .tp-fields select[aria-label] { padding-right: 1.9rem; }
-.tp-body .tp-fields input.tp-note { flex: 1 1 8rem; min-width: 6rem; }
+.tp-body .tp-fields input.tp-note { flex: 1 1 5rem; min-width: 5rem; }
 .tp-mu { color: var(--k-muted); }
 .tp-row { padding: 0.2rem 0.4rem; }
 .tp-line.is-on .tp-row { padding: 0; }
-.tp-dur { min-width: 2.6rem; text-align: right; font-size: 0.85rem; color: var(--k-text); }
-.tp-plan { font-size: 0.75rem; color: var(--k-muted); }
+.tp-dur { flex: none; width: 2.8rem; text-align: right; font-size: 0.85rem; color: var(--k-text); }
+.tp-plan { flex: none; width: 1.8rem; font-size: 0.75rem; color: var(--k-muted); }
+/* the list is a table: a field has the same width on every line, and a line without one leaves its room */
+.tp-pad { flex: none; display: block; height: 1px; }
+@media (min-width: 641px) {
+  .tp-body .tp-fields select[aria-label$="ay"], .tp-pad-day { flex: none; width: 6.4rem; }
+  .tp-body .tp-fields input[type="time"] { flex: none; width: 4.2rem; }
+  .tp-body .tp-fields select[aria-label="Kind"] { flex: none; width: 5.6rem; }
+  .tp-row .tp-chips { flex: none; flex-wrap: nowrap; }
+  .tp .tp-pad-chips { visibility: hidden; }
+  .tp-row .tp-mu { flex: none; width: 1.2rem; text-align: center; }
+}
 .tp .tp-btn.tp-x { width: 2rem; padding: 0; font-size: 1rem; }
 .tp .tp-chips, .tp .tp-verdict { display: inline-flex; flex-wrap: wrap; width: auto; margin: 0; gap: 0.25rem; border-radius: 0; box-shadow: none; }
 .tp .tp-chips > *, .tp .tp-verdict > * { flex: none; }

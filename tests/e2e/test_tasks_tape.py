@@ -1212,3 +1212,45 @@ def test_a_day_field_offers_the_days_loaded_and_the_day_of_its_block_when_it_is_
         lambda: api(tape_url, "GET", "/api/freelance/blocks")[0]["date"] == "2026-11-06",
         "the day saved",
     )
+
+
+def test_the_list_is_a_table_every_field_starts_where_the_one_above_it_does(page, tape_url):
+    a, b, c = make_tasks(tape_url, ("task A", "task B", "task C"))
+    mine(tape_url, a, "08:00", "08:05")
+    mine(tape_url, a, "09:00", "09:30", also=[b, c])
+    api(
+        tape_url,
+        "POST",
+        f"/api/freelance/tasks/{a}/machine-spans",
+        {"started_at": "2026-11-08T14:05", "ended_at": "2026-11-09T02:15"},
+    )
+    mine(tape_url, a, "12:00", "13:00")  # ahead of now: a plan
+    open_tape(page, tape_url)
+    expect(rows(page)).to_have_count(4)
+    expect(rows(page).get_by_label("End day")).to_have_count(1)
+    expect(rows(page).get_by_test_id("tp-plan")).to_have_count(1)
+    cols = page.evaluate(
+        """() => {
+          const out = {};
+          const put = (k, el) => { const b = el.getBoundingClientRect(); (out[k] = out[k] || []).push([Math.round(b.left), Math.round(b.width)]); };
+          for (const r of document.querySelectorAll('[data-testid=tp-row]')) {
+            for (const el of r.querySelectorAll('input[aria-label], select[aria-label], [data-testid=tp-dur]')) {
+              const k = el.dataset.testid || el.getAttribute('aria-label');
+              put(k === 'Label' ? 'Note' : k, el);
+            }
+            for (const el of r.querySelectorAll('button.tp-btn')) put(el.getAttribute('aria-label') || el.innerText.trim(), el);
+            const chip = r.querySelector('.tp-chip');
+            if (chip) put('first chip', chip);
+          }
+          return out;
+        }"""
+    )
+    assert len(cols["Day"]) == 4 and len(cols["Kind"]) == 4 and len(cols["Note"]) == 4, cols
+    assert len(cols["first chip"]) == 4 and len(cols["End day"]) == 1, cols  # a blank counts
+    uneven = {k: v for k, v in cols.items() if len(set(map(tuple, v))) > 1}
+    assert not uneven, uneven
+    # and nothing went to a second line to get there
+    tops = page.evaluate(
+        """() => [...document.querySelectorAll('[data-testid=tp-row]')].map(r => new Set([...r.children].filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2))).size)"""
+    )
+    assert tops == [1, 1, 1, 1], tops
