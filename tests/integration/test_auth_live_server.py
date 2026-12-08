@@ -277,3 +277,26 @@ def test_a_read_only_token_reads_but_cannot_write(server, enrolled):
     assert "read-only" in wrote.stderr
     rw = {**env, "KRONOS_LOCAL_TOKEN": enrolled["token"]}
     assert "access: read and write" in _run("kronos.py", "check", env=rw).stdout
+
+
+def test_the_cli_history_and_undo(server, enrolled):
+    env = {
+        **server["env"],
+        "KRONOS_LOCAL_URL": server["url"],
+        "KRONOS_LOCAL_TOKEN": enrolled["token"],
+    }
+    logged = _run("kronos.py", "log", "2026-05-04", "--type", "vacation", env=env)
+    assert logged.returncode == 0, logged.stderr
+    shown = _run("kronos.py", "--json", "history", "--limit", "5", env=env)
+    latest = json.loads(shown.stdout)[0]
+    assert latest["label"] == "Logged a day" and latest["via"] == "CLI token “live test”"
+    dry = _run("kronos.py", "undo", str(latest["id"]), "--dry-run", env=env)
+    assert dry.returncode == 0 and "would undo" in dry.stdout
+    undone = _run("kronos.py", "undo", str(latest["id"]), env=env)
+    assert undone.returncode == 0 and "Undo: Logged a day" in undone.stdout
+    days = _run(
+        "kronos.py", "--json", "days", "--from", "2026-05-04", "--to", "2026-05-04", env=env
+    )
+    assert "2026-05-04" not in days.stdout
+    again = _run("kronos.py", "undo", str(latest["id"]), env=env)
+    assert again.returncode == 1 and "Already undone" in again.stderr

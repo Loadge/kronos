@@ -1,9 +1,10 @@
 # ruff: noqa: E501
-"""E2E: the Access log is a ledger (DESIGN.md), with the sign-in on.
+"""E2E: the History and the Access log are ledgers (DESIGN.md), with the sign-in on.
 
 Each day is engraved once over its rows; a row is a plate whose spine says who did it: solid for a
-person in a browser, striped for the machine (a CLI token), and its colour says how it went (in,
-refused, out). The time ends the row. The server runs with ``KRONOS_AUTH=on`` and is enrolled over HTTP, as a person would.
+person in a browser, striped for the machine (a CLI token). In the History an undone change has a
+dashed spine; in the Access log the spine's colour says how it went (in, refused, out). The time
+ends the row. The server runs with ``KRONOS_AUTH=on`` and is enrolled over HTTP, as a person would.
 """
 
 from __future__ import annotations
@@ -92,8 +93,8 @@ def _write(c: httpx.Client, method: str, path: str, body=None):
 
 @pytest.fixture(scope="module")
 def signed_in():
-    """An enrolled Kronos with: a change from the CLI token "laptop", and a failed sign-in under
-    a name that does not exist."""
+    """An enrolled Kronos with: a change from the browser, one undone, one from the CLI token
+    "laptop", and a failed sign-in under a name that does not exist."""
     with (
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp,
         _serve(Path(tmp)) as url,
@@ -116,6 +117,20 @@ def signed_in():
         token = _write(me, "POST", "/api/auth/tokens", {"name": "laptop", "scope": "read_write"})[
             "token"
         ]
+        _write(
+            me,
+            "POST",
+            "/api/templates",
+            {"name": "Short day", "start_time": "09:00", "end_time": "13:00"},
+        )
+        _write(
+            me,
+            "POST",
+            "/api/templates",
+            {"name": "Long day", "start_time": "08:00", "end_time": "18:00"},
+        )
+        last = _ok(me.get("/api/history?limit=1"))[0]["id"]
+        _write(me, "POST", f"/api/history/{last}/undo")
         with httpx.Client(
             base_url=url, timeout=30, headers={"Authorization": f"Bearer {token}"}
         ) as cli:
@@ -143,6 +158,7 @@ def _settings(page, url: str, cookies: list, width: int):
     page.goto(f"{url}/#settings")
     page.wait_for_selector(".settings-content", state="attached", timeout=10000)
     page.evaluate(f"() => {MAIN}.setSettingsGroup('general')")
+    page.wait_for_selector("[data-testid=history] .led-plate", timeout=10000)
     page.wait_for_selector("[data-testid=access-log] .led-plate", timeout=10000)
 
 
@@ -150,6 +166,44 @@ def _by(rows: list[dict], text: str) -> dict:
     hits = [r for r in rows if text in r["text"]]
     assert len(hits) == 1, (text, [r["text"] for r in rows])
     return hits[0]
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+def test_the_history_is_a_ledger(page, signed_in, width):
+    url, cookies = signed_in
+    _settings(page, url, cookies, width)
+    days = page.locator("[data-testid=history] .led-day")
+    assert days.count() == 1  # everything happened today: one engraved heading, not one per row
+    rows = page.evaluate(PLATES, "[data-testid=history]")
+    assert len(rows) >= 4
+    surface = page.evaluate(SURFACE)
+    for r in rows:
+        assert r["width"] == "3px" and r["gap"] == "3px" and r["plate"] == surface, r
+        assert r["overflow"] <= 0, r  # nothing sticks out of its plate
+        assert r["timeRight"] <= r["right"] + 0.5
+        assert days.first.inner_text().strip() not in r["text"]  # the day is not repeated
+    assert (
+        max(r["timeRight"] for r in rows) - min(r["timeRight"] for r in rows) < 1
+    )  # the times line up
+    cli = _by(rows, "Logged a day")
+    assert "is-machine" in cli["cls"] and "repeating-linear-gradient" in cli["image"], cli
+    assert cli["kind"] == "laptop"
+    mine = _by(rows, "template Short day")
+    assert (
+        "is-machine" not in mine["cls"] and mine["image"] == "none" and mine["style"] == "solid"
+    ), mine
+    assert mine["kind"] == USER
+    undone = [r for r in rows if "undone by" in r["text"]]
+    assert len(undone) == 1 and undone[0]["style"] == "dashed", undone
+    if width >= 641:  # the time ends the line, after what it says
+        for r in rows:
+            assert r["timeLeft"] >= r["whatRight"] - 0.5, r
+    else:  # on a phone the time sits on the first line, with who did it
+        for r in rows:
+            assert abs(r["timeTop"] - r["kindTop"]) < 6, r
+    page.locator("#settings-history").screenshot(
+        path=str(Path(__file__).parents[2] / ".artifacts" / f"ledger-history-{width}.png")
+    )
 
 
 @pytest.mark.parametrize("width", [1280, 375])

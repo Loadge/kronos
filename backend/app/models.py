@@ -13,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
@@ -910,3 +911,50 @@ class AuthEvent(Base):
     detail: Mapped[str | None] = mapped_column(String(200), nullable=True)
     session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+# ---------- history (the changelog, and undo) -------------------------------
+
+
+class ChangeSet(Base):
+    """One action of a person or a program that changed the data: a day logged, a payout
+    confirmed, a setting saved, a restore. Its rows (``ChangeRow``) hold each touched row as it
+    was before and after, which is what an undo puts back. Never in a backup."""
+
+    __tablename__ = "change_sets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow_naive, index=True
+    )
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    method: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    path: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    who: Mapped[str | None] = mapped_column(String(64), nullable=True)  # the user, when signed in
+    via: Mapped[str | None] = mapped_column(String(120), nullable=True)  # browser, a token, …
+    rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # an undo points at what it undid; what was undone points at its undo
+    undoes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    undone_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    undoable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)  # why not undoable
+
+
+class ChangeRow(Base):
+    """One row of a table as one change set found it (``before``) and left it (``after``), as
+    JSON; no ``before`` is an insert, no ``after`` a delete."""
+
+    __tablename__ = "change_rows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    set_id: Mapped[int] = mapped_column(
+        ForeignKey("change_sets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    table_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    pk: Mapped[str] = mapped_column(String(200), nullable=False)  # JSON of the primary key
+    before: Mapped[str | None] = mapped_column(Text, nullable=True)
+    after: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (Index("ix_change_rows_table_pk", "table_name", "pk"),)

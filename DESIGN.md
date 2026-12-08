@@ -61,9 +61,9 @@ ledger. Miguel picked it on mockups for the list under the Tasks tape (2026-12-0
 "indistinguishable from one another", and asked for the same look wherever it applies. The list of a
 task (`.tp-list`) is the reference. Weeks (months engraved, a day or a block as a plate, the line of a
 week of payouts) and the freelance blocks of Days follow it; `tests/e2e/test_ledger.py` holds them to it.
-So does the Access log in Settings (`test_ledger_settings.py`): the spine is solid for a person in a
-browser and striped for a CLI token, and its colour says how it went (surplus in, deficit refused,
-muted out).
+So do the History and the Access log in Settings (`test_ledger_settings.py`): the spine is solid for a
+person in a browser and striped for a CLI token, dashed for an undone change, and in the log its colour says
+how it went (surplus in, deficit refused, muted out).
 In a table the spine is drawn on the first cell (`--spine`), and on a phone on the row itself.
 
 - **An engraved heading instead of a repeated column.** What several rows share (the day, the month, the

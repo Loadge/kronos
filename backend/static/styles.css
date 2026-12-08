@@ -6434,8 +6434,8 @@ body.dragging-acct .slot.over {
 .auth-passkey .auth-passkey-btn { width: 100%; margin: 0.35rem 0 0.4rem; }
 .auth-or { display: block; color: var(--k-muted); font-size: 0.78rem; font-variant: small-caps; letter-spacing: 0.08em; }
 /* Settings → General → Access log */
-/* the ledger (DESIGN.md) on the Access log: the day engraved once, each line a plate whose spine
-   says who (solid a person, striped the machine) and how it went */
+/* the ledger (DESIGN.md) on the History and the Access log: the day engraved once, each line a
+   plate whose spine says who (solid a person, striped the machine) and, in the log, how it went */
 .led-list, .led-rows { list-style: none; margin: 0; padding: 0; }
 .led-list { margin: 0.2rem 0 0.6rem; }
 .led-group, .led-plate { list-style: none; }
@@ -6445,6 +6445,8 @@ body.dragging-acct .slot.over {
 .led-plate { --c: var(--k-brass); display: flex; align-items: center; gap: 0.6rem; margin: 0 0 3px; padding: 0.35rem 0.6rem; min-height: 2.2rem; background: var(--k-surface); border-left: 3px solid var(--c); font-size: 0.85rem; transition: background-color var(--k-transition-fast); }
 .led-plate:hover { background: color-mix(in srgb, var(--k-brass) 6%, var(--k-surface)); }
 .led-plate.is-machine { border-image: repeating-linear-gradient(180deg, var(--c) 0 3px, transparent 3px 6px) 1; }
+.led-plate.is-undone { border-left-style: dashed; border-image: none; color: var(--k-muted); }
+.led-plate.is-undone .led-what b { text-decoration: line-through; text-decoration-color: var(--k-muted); }
 .led-plate.is-in { --c: var(--k-surplus); }
 .led-plate.is-refused { --c: var(--k-deficit); }
 .led-plate.is-refused .led-what b { color: var(--k-deficit); }
@@ -6458,7 +6460,7 @@ body.dragging-acct .slot.over {
 .led-what small { display: block; color: var(--k-muted); font-size: 0.76rem; overflow-wrap: anywhere; }
 .led-count { margin-left: 0.35rem; color: var(--k-deficit); font-size: 0.72rem; }
 .led-time { flex: none; width: 3rem; text-align: right; color: var(--k-brass); font-size: 0.9rem; }
-.led-plate.is-out .led-time { color: var(--k-muted); }
+.led-plate.is-undone .led-time, .led-plate.is-out .led-time { color: var(--k-muted); }
 .led-act { flex: none; display: flex; justify-content: flex-end; width: 4.2rem; }
 .led-act button { width: auto; margin: 0; }
 @media (max-width: 640px) {
@@ -6472,6 +6474,9 @@ body.dragging-acct .slot.over {
 .log-alarm { margin: 0.6rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--k-deficit); border-radius: 6px; font-size: 0.85rem; }
 .log-alarm strong { color: var(--k-deficit); display: block; }
 .log-more { width: auto; }
-/* Confirm it's you (index.html) */
+/* Confirm it's you (index.html) and Settings → General → History */
 .confirm-box { max-width: 24rem; }
 .confirm-box .auth-link { margin-top: 0.6rem; }
+.hist-conflicts { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+.hist-conflicts li { margin-bottom: 0.3rem; }
+.hist-conflicts button { margin: 0.2rem 0.3rem 0 0; }

@@ -178,6 +178,7 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
 | <kbd>K</kbd> | The year dial |
 | <kbd>.</kbd> | Command palette |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Save the current form |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo the last change made from this tab (outside a field) |
 | <kbd>Esc</kbd> | Close an overlay, leave a field, cancel an edit — otherwise back to the Dashboard from any tab |
 
 ---
@@ -261,6 +262,7 @@ Environment variables:
 | `KRONOS_SECRET_KEY_FILE` | `<repo>/keys/kronos.key` · `/app/keys/kronos.key` (container, own volume) | Where that key lives otherwise; made on the first enrollment, mode 0600 |
 | `KRONOS_PASSKEY_RP_ID` | *(the host name the browser used)* | The site id passkeys are bound to. Set it when Kronos answers under several names (a passkey made under one name does not work under another) |
 | `KRONOS_CONFIRM_MINUTES` | `5` | How long a browser stays confirmed for the delicate changes |
+| `KRONOS_HISTORY_DAYS` | `365` | How long the history of changes keeps its change sets (at most the newest 5,000 in any case) |
 | `KRONOS_ACCESS_LOG_DAYS` | `180` | How long the access log keeps its lines (at most the newest 20,000 in any case) |
 | `KRONOS_TRUSTED_ORIGINS` | *(none)* | Extra `https://host` origins allowed to send writes, for a proxy that does not pass the original `Host` on |
 
@@ -444,6 +446,41 @@ If you turn the sign-in off again, Kronos is open again (the enrollment is kept 
 
 ---
 
+## History and undo
+
+Every change to your data is kept, with what it changed: Settings → General → **History** lists
+them newest first — *Logged a day*, *Changed 2026-04-14*, *Confirmed a payout*, *Changed the
+settings*, *Restored a backup*, *Wiped all data* … — with who made it (you in a browser, a CLI
+token by name, the CLI) and each row before and after (*day 2026-04-14 changed: end_time 17:00 →
+18:30 · break of 2026-04-14 added*). A save's toast offers **Undo** for a few seconds, and
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last change made from that tab. `kronos history` and
+`kronos undo N` do the same from a terminal.
+
+**How it works.** Each request that writes is one *change set*; every row of the data tables it
+inserts, updates or deletes is read from the database before and after — cascades, the bulk
+statements of a wipe or a restore and the rows the database deletes along (`ON DELETE CASCADE`)
+included — and stored in the same transaction as the change (a request that fails leaves no
+trace). Who may sign in, sessions, tokens and the log are never in it. Not in a backup either.
+
+**What undo does.** It puts every row of the set back as it was, in one transaction, and the undo
+is itself a change (undoing it is a **redo**; a chain of undos has one live end, the others are
+marked "undone by #n"). It refuses, with the reasons and a button for each, when:
+
+- a row is no longer as the change left it — a later change touched it: *"day 2026-04-14: it
+  was changed since — Undo #12 first"* (a row changed and changed back is fine: it is the state
+  that counts);
+- the undo would remove a row something still uses — *an income source with a block*;
+- a row it would put back points at something gone — *a block whose source was deleted since*;
+- a row it would put back lost its id to a newer one, in a table whose ids others point at (a
+  source, an account, a payout). Where nothing points at the ids (breaks, blocks, legs, chain
+  links, templates), the row simply comes back under a new id.
+
+The dry run (`?dry_run=true`, `kronos undo N --dry-run`) says what would be removed, put back and
+changed back. A change set larger than 100,000 rows is noted but not kept. Change sets older than
+`KRONOS_HISTORY_DAYS` (365) go, and at most the newest 5,000 are kept.
+
+---
+
 ## Data and backups
 
 The database is `kronos.db` at **`/app/data/`** inside the container, on the **`kronos-data`**
@@ -536,6 +573,8 @@ python bin/kronos.py clock out --date yesterday --at 16:45   # another day alway
 python bin/kronos.py plan add 2026-12-24..2026-12-26 --type vacation --note "trip"
 python bin/kronos.py plan commit --year 2026
 python bin/kronos.py holidays import --country ES --region ES-MD --year 2027
+python bin/kronos.py history                                # the last changes, numbered
+python bin/kronos.py undo 42 --dry-run                      # what undoing #42 would do
 python bin/kronos.py backup --out snap.json
 python bin/kronos.py restore snap.json --yes
 python bin/kronos.py --target prod --json today
@@ -725,6 +764,15 @@ With the sign-in on, everything but the static files, `/healthz`, the manifest, 
 `robots.txt`, the two sign-in pages and the public `/api/auth` calls answers 401 to nobody (a page
 is redirected to `/login`), and a browser's writes need `X-CSRF-Token`. `/docs` is behind it too.
 
+**History**
+
+| | |
+|---|---|
+| `GET /api/history?limit&before` · `GET /api/history/{id}` | The change sets, newest first; one with every row it changed |
+| `POST /api/history/{id}/undo[?dry_run=true]` | Undo it (an undo's undo is a redo); `409` with `conflicts` when something is in the way |
+
+Every write that changed something answers its change's number in `X-Kronos-Change`.
+
 `GET /healthz` backs the container healthcheck, and `GET /api/version` says which version and
 build the server runs (an open page compares the build with the one it loaded).
 
@@ -865,11 +913,12 @@ make revision MSG="add new column"     # autogenerate a new one
 Alembic runs with `render_as_batch=True`, so SQLite-unfriendly `ALTER TABLE` operations (drop
 column, alter type) rebuild the table correctly. A setting that is pure key-value, such as the
 target timeline, is stored as JSON and needs no migration at all. The migrations are numbered
-files in `alembic/versions/`, from `0001_initial` on. Four of them are the sign-in's: `sign_in`
-adds the sign-in's four tables, empty until the first enrollment;
+files in `alembic/versions/`, from `0001_initial` on. Five of them are the sign-in's and the
+history's: `sign_in` adds the sign-in's four tables, empty until the first enrollment;
 `sealed_secret_and_token_scope` makes room for the sealed secret and gives each CLI token its
 scope, the existing ones `read_write`; `passkeys_and_access_log` adds the passkeys, their
-challenges and the access log; and `session_confirmations` the confirmation of a session.
+challenges and the access log; `session_confirmations` the confirmation of a session; and
+`history` the history of changes.
 
 ---
 
@@ -882,8 +931,9 @@ kronos/
 │   │   ├── data/         # fiscal_es.json — the Spanish tax figures, one block per year
 │   │   ├── auth_gate.py  # the sign-in's gate in front of every request (a no-op when off)
 │   │   ├── auth_admin.py # python -m app.auth_admin: status · close-sessions · reset
-│   │   ├── routers/      # auth · entries · analytics · export · config · backup · admin · holidays · templates · plans · timesheet · clock · fx · currencies · freelance
-│   │   ├── services/     # auth · secretbox (the sealed authenticator secret) · passkeys · access_log · computations · settings · views · timesheet · leave · clock · numbers · countries · boe_holidays · fx · crypto · currencies · chains · freelance · tax · tax_simple · taxes
+│   │   ├── history_middleware.py # one change set per writing request (the history's context)
+│   │   ├── routers/      # auth · history · entries · analytics · export · config · backup · admin · holidays · templates · plans · timesheet · clock · fx · currencies · freelance
+│   │   ├── services/     # auth · secretbox (the sealed authenticator secret) · passkeys · access_log · history · computations · settings · views · timesheet · leave · clock · numbers · countries · boe_holidays · fx · crypto · currencies · chains · freelance · tax · tax_simple · taxes
 │   │   └── templates/    # Jinja2 shell + one partial per tab, the two timesheets, the year dial, the 404 page, login · setup
 │   ├── static/           # app.js · auth.js (the sign-in pages) · passkeys.js (WebAuthn in the browser) · dial.js · styles.css · timesheet.css · timesheet.js · sw.js · manifest.json · icons · vendor/
 │   └── seed.py           # sample-data generator
@@ -931,8 +981,10 @@ the detail and the order; this is only what is open:
 - **Kronos away from home** (Phase 59): the sign-in is **built, awaiting confirmation** — off by
   default; enrollment with a setup code, password and authenticator, recovery codes, sessions
   with CSRF, "close all sessions", CLI tokens (see [Sign-in](#sign-in))
-- **History and undo** (Phase 60), **Your year in Kronos** (Phase 61) and **The living
-  background** (Phase 62), which are ideas for now
+- **History and undo** (Phase 60): **built, awaiting confirmation** — every change recorded row by
+  row, undo and redo with their conflicts (see [History and undo](#history-and-undo))
+- **Your year in Kronos** (Phase 61) and **The living background** (Phase 62), which are ideas
+  for now
 
 ---
 

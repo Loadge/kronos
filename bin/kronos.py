@@ -28,6 +28,9 @@ Usage
     plan rm DATE...
     plan commit DATE... | --year 2026
     holidays import [--country ES] [--region ES-MD] [--year 2026]
+    history [--limit 20]                    the last changes to the data, newest first
+    undo ID                                 undo a change (or redo an undo); refused with the
+                                            reasons when a later change is in the way
     backup [--out FILE]
     restore FILE --yes                      (signs every browser out, revokes every token)
 
@@ -1275,6 +1278,51 @@ def cmd_backup(ctx: Ctx, args) -> int:
         f"wrote {out} · version {snapshot.get('version')} · "
         f"{len(snapshot.get('entries', []))} entries · {len(snapshot.get('plans', []))} drafts"
     )
+    return EXIT_OK
+
+
+def cmd_history(ctx: Ctx, args) -> int:
+    sets = ctx.api.get(f"/api/history?limit={args.limit}")
+    ctx.emit(sets)
+    rows = []
+    for s in sets:
+        state = f"undone by #{s['undone_by_id']}" if s["undone_by_id"] else ""
+        if not s["undoable"]:
+            state = s.get("note") or "not kept"
+        who = ", ".join(x for x in (s.get("who"), s.get("via")) if x)
+        rows.append([f"#{s['id']}", s["at"][:16].replace("T", " "), s["label"], who, state])
+    ctx.say(table(rows, ["change", "at (UTC)", "what", "by", ""]) if rows else "no change yet")
+    return EXIT_OK
+
+
+def cmd_undo(ctx: Ctx, args) -> int:
+    path = f"/api/history/{args.id}/undo"
+    if ctx.dry_run:
+        show_request(ctx, "POST", path, None)
+        status, payload = ctx.api.raw("POST", path + "?dry_run=true", {})
+    else:
+        ctx.guard_write()
+        status, payload = ctx.api.raw("POST", path, {})
+    data = _maybe_json(payload)
+    if status == 401:
+        raise not_signed_in(ctx.target)
+    if status >= 400:
+        if isinstance(data, dict) and data.get("conflicts"):
+            ctx.emit(data)
+            for c in data["conflicts"]:
+                later = ", ".join(f"#{x['id']} {x['label']}" for x in c.get("later", []))
+                ctx.say(
+                    f"  {c['what']}: {c['reason']}" + (f" (undo {later} first)" if later else "")
+                )
+        raise ApiError(status, _detail(data), "POST", path)
+    ctx.emit(data)
+    if ctx.dry_run:
+        ctx.say(
+            f"would undo #{args.id} {data['label']}: remove {data['removed']}, put back "
+            f"{data['put_back']}, change back {data['changed_back']} row(s)"
+        )
+    else:
+        ctx.say(f"#{data['change']} {data['label']} (undone: #{data['undoes']})")
     return EXIT_OK
 
 
@@ -2671,6 +2719,12 @@ def build_parser() -> argparse.ArgumentParser:
     rule_args(prule, required_from=True)
 
     add("guide", cmd_guide, "how Kronos works, for an agent: the model, the rules, the recipes")
+    hi_ = add("history", cmd_history, "the last changes to the data, newest first")
+    hi_.add_argument("--limit", type=int, default=20)
+    un = add(
+        "undo", cmd_undo, "undo a change of the history (an undo's undo is a redo)", write=True
+    )
+    un.add_argument("id", type=int, help="the change's number, from `history`")
 
     bk = add("backup", cmd_backup, "download a JSON snapshot", write=True)
     bk.add_argument("--out", help="file to write (default: ./kronos_backup_<target>_<date>.json)")

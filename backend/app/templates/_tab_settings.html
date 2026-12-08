@@ -865,6 +865,61 @@
     </div>
     </template>
 
+    <!-- ── History: every change to the data, and undo ─────────────────────── -->
+    <div class="settings-card" id="settings-history">
+      <div class="settings-card-head">
+        <div>
+          <h3>History</h3>
+          <p class="muted">Every change to your data, newest first. Undo one, or press <kbd>Ctrl</kbd>+<kbd>Z</kbd> for your last.</p>
+        </div>
+      </div>
+      <template x-if="hist.conflict">
+        <div class="log-alarm" role="alert" data-testid="undo-conflict">
+          <strong x-text="'Change #' + hist.conflict.id + ' cannot be undone as things stand.'"></strong>
+          <ul class="hist-conflicts">
+            <template x-for="(c, i) in hist.conflict.conflicts" :key="i">
+              <li>
+                <span x-text="c.what + ': ' + c.reason"></span>
+                <template x-for="l in c.later" :key="l.id">
+                  <button type="button" class="secondary outline compact" @click="undoChange(l.id)" x-text="'Undo #' + l.id + ' first (' + l.label + ')'"></button>
+                </template>
+              </li>
+            </template>
+          </ul>
+        </div>
+      </template>
+      <ol class="led-list hist-list" data-testid="history">
+        <template x-for="g in ledDays(hist.sets)" :key="g.key">
+          <li class="led-group">
+            <div class="led-day" x-text="g.day"></div>
+            <ol class="led-rows">
+              <template x-for="s in g.items" :key="s.id">
+                <li class="led-plate is-mine" :class="[histMachine(s) ? 'is-machine' : '', s.undone_by_id ? 'is-undone' : '']">
+                  <span class="led-kind" :class="histMachine(s) ? 'is-machine' : ''" :title="[s.who, s.via].filter(Boolean).join(', ')">
+                    <svg class="led-ico" viewBox="0 0 16 16" aria-hidden="true" x-show="!histMachine(s)"><circle cx="8" cy="5.5" r="2.6"/><path d="M3 14c.6-2.8 2.6-4.2 5-4.2s4.4 1.4 5 4.2"/></svg>
+                    <svg class="led-ico" viewBox="0 0 16 16" aria-hidden="true" x-show="histMachine(s)"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg>
+                    <span x-text="histWho(s)"></span>
+                  </span>
+                  <span class="led-what">
+                    <b x-text="s.label"></b><span class="sec-scope" x-show="s.undone_by_id" x-text="'undone by #' + s.undone_by_id"></span><span class="sec-scope" x-show="!s.undoable" x-text="s.note || 'not kept'"></span>
+                    <small class="hist-changes" x-text="'#' + s.id + ' · ' + s.changes.map(c => histChangeText(c)).join(' · ') + (s.more ? ' · and ' + s.more + ' more' : '')"></small>
+                  </span>
+                  <span class="led-time metric" x-text="ledTime(s.at)"></span>
+                  <span class="led-act">
+                    <template x-if="histAction(s)">
+                      <button type="button" class="secondary outline compact" @click="undoChange(s.id)" x-text="histAction(s)"></button>
+                    </template>
+                  </span>
+                </li>
+              </template>
+            </ol>
+          </li>
+        </template>
+      </ol>
+      <p class="settings-empty muted" x-show="!hist.sets.length && !hist.busy">No change yet: what you log, save or import will be listed here, ready to undo.</p>
+      <button type="button" class="secondary outline compact log-more" x-show="hist.more" :disabled="hist.busy" @click="historyLoad()">Older changes</button>
+    </div>
+
     <div class="settings-card fun-zone" id="settings-data">
       <div class="settings-card-head">
         <div>

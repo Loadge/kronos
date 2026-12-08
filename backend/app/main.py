@@ -23,6 +23,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from app import config
 from app.auth_gate import AuthGateMiddleware, db_session
 from app.config import STATIC_DIR, TEMPLATES_DIR
+from app.history_middleware import HistoryContextMiddleware
 from app.routers import (
     admin,
     analytics,
@@ -34,6 +35,7 @@ from app.routers import (
     export,
     freelance,
     fx,
+    history,
     holidays,
     plans,
     tasks,
@@ -210,6 +212,10 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+# One change set per writing request, for the history and its undo (inside the gate: it reads
+# who is asking).
+app.add_middleware(HistoryContextMiddleware)
+
 # The sign-in gate (a no-op unless KRONOS_AUTH=on). Inside the security headers, so a 401 or a
 # redirect to /login carries them too; outside gzip and the routes, so nothing runs before it.
 app.add_middleware(AuthGateMiddleware, fastapi_app=app)
@@ -239,6 +245,7 @@ app.include_router(fx.router)
 app.include_router(currencies.router)
 app.include_router(freelance.router)
 app.include_router(tasks.router)
+app.include_router(history.router)
 
 
 def site_origin(request: Request) -> str:

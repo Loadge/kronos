@@ -158,3 +158,16 @@ def test_0024_adds_the_confirmation_and_takes_it_back():
         assert "confirmed_at" not in columns and "confirmed_with" not in columns
     finally:
         engine.dispose()
+
+
+def test_0025_adds_the_history_and_takes_it_back():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    try:
+        _move(engine, "upgrade", "0024")
+        before = _tables(engine)
+        _move(engine, "upgrade", "0025")
+        assert _tables(engine) == before | {"change_sets", "change_rows"}
+        _move(engine, "downgrade", "0024")
+        assert _tables(engine) == before
+    finally:
+        engine.dispose()

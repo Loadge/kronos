@@ -395,6 +395,7 @@ function app() {
       { id: 'locale',     group: 'general',   label: 'Country', fields: ['country', 'number_format'] },
       { id: 'security',   group: 'general',   label: 'Security',   fields: [], auth: true },
       { id: 'access',     group: 'general',   label: 'Access log', fields: [], auth: true },
+      { id: 'history',    group: 'general',   label: 'History',    fields: [] },
       { id: 'data',       group: 'general',   label: 'Data',       fields: [] },
     ],
     settingsGroup: localStorage.getItem('k-settings-group') || 'employee',
@@ -419,6 +420,10 @@ function app() {
     accessLog: { events: [], failuresOnly: false, more: false, busy: false },
     // confirming it's you before a delicate change (the dialog api() opens when asked)
     confirmBox: { open: false, methods: [], mode: '', password: '', code: '', recovery: '', busy: false, error: '', resolve: null },
+    // the history of changes (Settings → General → History) and undo
+    hist: { sets: [], more: false, busy: false, conflict: null, openId: null },
+    _lastChange: null,   // { id, at }: the change the last write made (the toast's Undo)
+    _myChanges: [],      // the changes made from this tab, newest last (Ctrl+Z)
 
     // ---------- freelance -----------------------------------------------
     sources: [],          // income sources (archived included; pickers filter)
@@ -594,6 +599,13 @@ function app() {
           if (this.tab === 'log' && this.flForm.id)   { this.flCancelEdit(); return; }
           if (this.tab === 'log' && this.editingDate) { this.openNewEntry({ keepMonth: true }); return; }
           if (this.tab !== 'dashboard')               { this.go('dashboard'); return; }
+          return;
+        }
+
+        // Ctrl+Z (⌘Z) outside a field: undo the last change made from this tab
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z') && !inInput) {
+          e.preventDefault();
+          this.undoLast();
           return;
         }
 
@@ -1629,6 +1641,14 @@ function app() {
           conflicts = data.conflicts || null;
         } catch { /* body wasn't JSON */ }
         throw Object.assign(new Error(msg), { status: res.status, conflicts });
+      }
+      // A write that changed the data says which change it was: the toast's Undo, and Ctrl+Z
+      // (an undo's own change is not one of them: the next Ctrl+Z goes further back, and a key
+      // pressed while its answer is read cannot meet it in the list and redo it)
+      const change = Number(res.headers.get('X-Kronos-Change') || 0);
+      if (change && method !== 'GET' && !/^\/api\/history\/\d+\/undo/.test(path)) {
+        this._lastChange = { id: change, at: Date.now() };
+        this._myChanges.push(change);
       }
       if (res.status === 204) return null;
       return res.json();
@@ -5185,6 +5205,7 @@ function app() {
     // What the Freelance group shows that the config does not carry: the sources, the year's
     // tax inputs and the ECB rate (asked for here because this view shows it).
     loadSettingsGroupData() {
+      if (this.settingsGroup === 'general') this.historyLoad(true);
       if (this.settingsGroup === 'general' && this.auth.enabled) this.loadSecurity();
       if (this.settingsGroup !== 'freelance') return;
       this.loadSources();
@@ -5494,7 +5515,7 @@ function app() {
     },
 
     // =====================================================================
-    // confirming it's you (delicate changes)
+    // confirming it's you (delicate changes), and the history of changes with undo
     // =====================================================================
     async askConfirm() {
       let st;
@@ -5534,6 +5555,63 @@ function app() {
         await this.api('POST', '/api/auth/confirm', body);
         this.confirmDone(true);
       } catch (e) { box.error = e.message; box.code = ''; } finally { box.busy = false; }
+    },
+
+    // ── history ──
+    async historyLoad(reset = false) {
+      const H = this.hist;
+      if (H.busy) return;
+      H.busy = true;
+      const size = 25;
+      const before = !reset && H.sets.length ? `&before=${H.sets[H.sets.length - 1].id}` : '';
+      try {
+        const page = await this.api('GET', `/api/history?limit=${size}${before}`);
+        H.sets = reset ? page : [...H.sets, ...page];
+        H.more = page.length === size;
+      } catch (e) { this.error = e.message; } finally { H.busy = false; }
+    },
+    histChangeText(c) {
+      const f = (c.fields || []).filter(x => !['id'].includes(x.field)).slice(0, 3)
+        .map(x => `${x.field} ${x.before ?? '—'} → ${x.after ?? '—'}`).join(', ');
+      return `${c.what} ${c.op}${f ? ': ' + f : ''}`;
+    },
+    histAction(s) { return s.can_undo ? s.action : null; },  // the server says Undo or Redo
+    // a change made by a CLI token, the CLI or the server is the machine's (a striped spine)
+    histMachine(s) { return /^(CLI|server)/.test(s.via || ''); },
+    histWho(s) {
+      const token = /^CLI token “(.*)”$/.exec(s.via || '');
+      if (token) return token[1];
+      if (s.via === 'CLI' || s.via === 'server') return s.via;
+      return s.who || 'you';
+    },
+    async undoChange(id) {
+      this.hist.conflict = null;
+      try {
+        const out = await this.api('POST', `/api/history/${id}/undo`);
+        this._lastChange = null;
+        this._myChanges = this._myChanges.filter(x => x !== id);
+        await this.afterHistoryChange();
+        const again = out.label.startsWith('Undo: ') ? 'Redo' : 'Undo';
+        this.showToast(out.label, 'neutral', { label: again, run: () => this.undoChange(out.change) });
+      } catch (e) {
+        if (e.quiet) return;
+        this.hist.conflict = { id, message: e.message, conflicts: e.conflicts || [] };
+        this.error = e.message;
+      }
+    },
+    async undoLast() {
+      const id = this._myChanges.pop();
+      if (!id) { this.showToast('Nothing to undo from this tab', 'neutral'); return; }
+      await this.undoChange(id);
+    },
+    async afterHistoryChange() {
+      this._resetCachedViews();
+      await Promise.all([this.loadSettings(), this.loadSources(), this.loadTemplates()]);
+      if (this.tab === 'settings') {
+        if (this.settingsGroup === 'general') this.historyLoad(true);
+      } else {
+        await this.go(this.tab);
+      }
     },
 
     // =====================================================================
@@ -5789,6 +5867,12 @@ function app() {
     // `seal` (a week id) puts a small brass seal in the ribbon, which then stays a little longer.
     showToast(msg, kind, action = null, seal = null) {
       if (this._toastTimer) clearTimeout(this._toastTimer);
+      // a toast right after a change offers to undo it (unless it has an action of its own)
+      if (!action && this._lastChange && Date.now() - this._lastChange.at < 4000) {
+        const id = this._lastChange.id;
+        action = { label: 'Undo', run: () => this.undoChange(id) };
+      }
+      this._lastChange = null;
       this.toast = { msg, kind: kind || 'neutral', show: false, action, seal };
       this.$nextTick(() => {
         this.toast.show = true;

@@ -118,7 +118,16 @@ software authenticator, tokens through the CLI as a subprocess. The browser test
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 
-**Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.
+**Status (2026-12-08).** Built outside this repo between 2026-12-02 and 12-04, and brought back on 2026-12-08 on top of Phase 74. It is on INT, waiting for confirmation.
+
+What entered:
+- Every write to the data (days, blocks, payouts, settings, templates, accounts, the tasks and their spans) is kept as a change set, with when, what it is called ("Logged a day"), who made it (you in a browser, or a CLI token by name) and every row before and after. The sign-in's own tables are never in it.
+- Settings → General → History lists the changes as a ledger, newest first, and any of them can be undone. The undo is itself a change, so undoing it is a redo. A toast offers Undo right after a save, Ctrl+Z undoes the last change made from that tab, and `kronos history` and `kronos undo N` do the same from a terminal.
+- An undo that a later change stands in the way of says which one, and offers to undo that first.
+- Change sets older than `KRONOS_HISTORY_DAYS` (365) go, and at most the newest 5,000 are kept.
+- Two tests keep it whole: every data table must be in the history, and every write must have a name in it.
+
+Decided against the plan: the history does not travel in the backup; a restore is one more change set in it. A day does not show its versions side by side yet: the list shows what each change did to it.
 
 **Why.** A day overwritten by mistake is gone today, unless a backup happens to hold it. Modern apps keep a version
 history and let you go back.
