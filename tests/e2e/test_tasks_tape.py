@@ -181,6 +181,15 @@ def machine_blocks(page, task: int):
     return lane(page, task).locator(".tp-bl[data-kind=machine]")
 
 
+def row(page):
+    """The fields of the picked line of the list."""
+    return page.locator(".tp-line.is-on [data-testid=tp-row]")
+
+
+def rows(page):
+    return page.get_by_test_id("tp-row")
+
+
 def msg(page):
     return page.get_by_test_id("tp-msg")
 
@@ -262,7 +271,9 @@ def test_with_no_task_yet_the_tape_is_there_and_a_new_task_starts_now(page, tape
     assert task["project_id"] == project
     assert task["started_at"].startswith(f"{DAY}T10:00")
     expect(page.get_by_test_id("tp-lab")).to_be_focused()
-    expect(page.get_by_test_id("tp-range")).to_have_text("Tue 10 Nov 10:00 - open")
+    expect(page.get_by_label("Task start day")).to_have_value(DAY)
+    expect(page.get_by_label("Task start time")).to_have_value("10:00")
+    expect(page.get_by_test_id("tp-open")).to_have_text("open")
     # Escape closes the form and gives the focus back
     button.click()
     expect(page.get_by_test_id("tp-new")).to_be_visible()
@@ -274,7 +285,9 @@ def test_with_no_task_yet_the_tape_is_there_and_a_new_task_starts_now(page, tape
 # ── one task and five tasks ───────────────────────────────────────────────────────────────────
 
 
-def test_one_task_shows_its_figure_range_and_lines_oldest_first(page, tape_url):
+def test_one_task_shows_its_figure_range_and_a_line_of_fields_for_each_block_oldest_first(
+    page, tape_url
+):
     (a,) = make_tasks(tape_url, ("task A",))
     mine(tape_url, a, "09:00", "10:00")
     mine(tape_url, a, "08:00", "08:40")
@@ -283,15 +296,27 @@ def test_one_task_shows_its_figure_range_and_lines_oldest_first(page, tape_url):
     expect(page.get_by_test_id("tp-title")).to_have_text("task A")
     # 08:00-08:40 and 09:00-10:00 of mine, and the machine 08:30-09:30 counts too: 08:00-10:00
     expect(figure(page)).to_have_text("2:00 / 6:00")
-    expect(page.get_by_test_id("tp-range")).to_have_text("Sun 1 Nov 00:00 - open")
-    lines = page.get_by_test_id("tp-line")
-    expect(lines).to_have_text(
-        [
-            "Tue 10 08:00 to 08:40 · you · 0:40",
-            "Tue 10 08:30 to 09:30 · machine · 1:00",
-            "Tue 10 09:00 to 10:00 · you · 1:00",
-        ]
-    )
+    expect(page.get_by_label("Task start day")).to_have_value("2026-11-01")
+    expect(page.get_by_label("Task start day").locator("option:checked")).to_have_text("Sun 1 Nov")
+    expect(page.get_by_label("Task start time")).to_have_value("00:00")
+    # every block has its line, with its fields in view and nothing picked
+    expect(rows(page)).to_have_count(3)
+    expect(row(page)).to_have_count(0)
+    seen = [
+        (
+            r.get_by_label("Day", exact=True).locator("option:checked").inner_text(),
+            r.get_by_label("Start", exact=True).input_value(),
+            r.get_by_label("End", exact=True).input_value(),
+            r.get_by_label("Kind").input_value(),
+            r.get_by_test_id("tp-dur").inner_text(),
+        )
+        for r in rows(page).all()
+    ]
+    assert seen == [
+        ("Tue 10 Nov", "08:00", "08:40", "me", "0:40"),
+        ("Tue 10 Nov", "08:30", "09:30", "machine", "1:00"),
+        ("Tue 10 Nov", "09:00", "10:00", "me", "1:00"),
+    ]
     expect(page.get_by_test_id("tp-now")).to_be_visible()
     # nothing of a stopwatch is on the page
     for word in ("I'm here", "Done", "Still here", "Run", "Also"):
@@ -352,7 +377,9 @@ def test_double_click_adds_a_block_snapped_to_five_minutes_mine_above_machine_be
     page.mouse.dblclick(*empty_tape_at(page, a, 600, 40))
     expect(machine_blocks(page, a)).to_have_count(1)
     wait_until(page, lambda: len(spans(tape_url, a)) == 1, "what the API has after the save")
-    expect(page.get_by_test_id("tp-row")).to_have_count(1)  # the new one is the picked line
+    expect(rows(page)).to_have_count(2)
+    expect(row(page)).to_have_count(1)  # the new one is the picked line
+    expect(row(page).get_by_label("Kind")).to_have_value("machine")
 
 
 def test_double_click_on_a_taken_time_is_refused_with_the_reason(page, tape_url):
@@ -489,14 +516,14 @@ def test_a_block_of_five_minutes_is_pickable_and_edited_by_keys_or_fields(page, 
     assert block.bounding_box()["width"] >= 10
     block.click()
     expect(block).to_have_attribute("aria-pressed", "true")
-    expect(page.get_by_test_id("tp-row")).to_have_count(1)
+    expect(row(page)).to_have_count(1)
     # its end grows by the key, 5 minutes a press
     block.press("Shift+ArrowRight")
     block.press("Shift+ArrowRight")
     expect(block).to_have_attribute("aria-label", label_of(block, "09:00", "09:15"))
     wait_until(page, lambda: times(tape_url, a) == [("09:00", "09:15")], "the end saved")
     # and by the field
-    page.get_by_label("End", exact=True).fill("09:40")
+    row(page).get_by_label("End", exact=True).fill("09:40")
     expect(block).to_have_attribute("aria-label", label_of(block, "09:00", "09:40"))
     # with the tape zoomed in its ends can be grabbed with the pointer
     page.get_by_role("button", name="Zoom in").click()
@@ -535,7 +562,7 @@ def test_changing_the_kind_to_machine_merges_and_says_so(page, tape_url):
     mine(tape_url, a, "10:00", "11:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    page.get_by_label("Kind").select_option("machine")
+    row(page).get_by_label("Kind").select_option("machine")
     expect(msg(page)).to_have_text("Merged with the machine block 09:00-10:30")
     expect(machine_blocks(page, a)).to_have_count(1)
     expect(mine_blocks(page, a)).to_have_count(0)
@@ -544,7 +571,7 @@ def test_changing_the_kind_to_machine_merges_and_says_so(page, tape_url):
     )
     wait_until(page, lambda: times(tape_url, a) == [], "what the API has after the save")
     # and back: the machine block becomes mine
-    page.get_by_label("Kind").select_option("me")
+    row(page).get_by_label("Kind").select_option("me")
     expect(mine_blocks(page, a)).to_have_count(1)
     wait_until(
         page, lambda: times(tape_url, a) == [("09:00", "11:00")], "what the API has after the save"
@@ -557,10 +584,10 @@ def test_a_refused_kind_change_says_why_and_keeps_the_block(page, tape_url):
     machine(tape_url, a, "09:00", "11:00")
     open_tape(page, tape_url)
     machine_blocks(page, a).click()
-    page.get_by_label("Kind").select_option("me")
+    row(page).get_by_label("Kind").select_option("me")
     expect(msg(page)).to_contain_text("it overlaps the block of 09:30-10:30")
     expect(machine_blocks(page, a)).to_have_count(1)
-    expect(page.get_by_label("Kind")).to_have_value("machine")
+    expect(row(page).get_by_label("Kind")).to_have_value("machine")
 
 
 def test_chips_add_and_remove_tasks_and_the_last_one_stays(page, tape_url):
@@ -568,7 +595,7 @@ def test_chips_add_and_remove_tasks_and_the_last_one_stays(page, tape_url):
     mine(tape_url, a, "09:00", "10:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    chips = page.get_by_role("group", name="Tasks")
+    chips = row(page).get_by_role("group", name="Tasks")
     expect(chips.get_by_role("button")).to_have_count(3)
     chips.get_by_role("button", name="task B").click()
     expect(mine_blocks(page, b)).to_have_count(1)
@@ -588,7 +615,9 @@ def test_chips_add_and_remove_tasks_and_the_last_one_stays(page, tape_url):
     # the block is on C only now; its last task cannot be taken off
     page.locator(f".tp-lab[data-task='{c}']").click()
     mine_blocks(page, c).click()
-    page.get_by_role("group", name="Tasks").get_by_role("button", name="task C").click(force=True)
+    row(page).get_by_role("group", name="Tasks").get_by_role("button", name="task C").click(
+        force=True
+    )
     expect(msg(page)).to_have_text("A block needs a task")
     expect(mine_blocks(page, c)).to_have_count(1)
 
@@ -599,7 +628,7 @@ def test_split_cuts_a_block_and_a_machine_block_in_two(page, tape_url):
     machine(tape_url, a, "08:00", "09:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    page.get_by_role("button", name="Split").click()
+    row(page).get_by_role("button", name="Split").click()
     expect(mine_blocks(page, a)).to_have_count(2)
     wait_until(
         page,
@@ -607,7 +636,7 @@ def test_split_cuts_a_block_and_a_machine_block_in_two(page, tape_url):
         "what the API has after the save",
     )
     machine_blocks(page, a).click()
-    page.get_by_role("button", name="Split").click()
+    row(page).get_by_role("button", name="Split").click()
     expect(machine_blocks(page, a)).to_have_count(2)
     wait_until(
         page,
@@ -622,12 +651,12 @@ def test_delete_removes_the_picked_block_and_the_focus_stays_on_the_page(page, t
     machine(tape_url, a, "08:00", "09:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    page.get_by_role("button", name="Delete", exact=True).click()
+    row(page).get_by_role("button", name="Delete", exact=True).click()
     expect(mine_blocks(page, a)).to_have_count(0)
     wait_until(page, lambda: times(tape_url, a) == [], "what the API has after the save")
     expect(page.locator(".tp-lab")).to_be_focused()
     machine_blocks(page, a).click()
-    page.get_by_role("button", name="Delete", exact=True).click()
+    row(page).get_by_role("button", name="Delete", exact=True).click()
     expect(machine_blocks(page, a)).to_have_count(0)
     wait_until(page, lambda: spans(tape_url, a) == [], "what the API has after the save")
 
@@ -637,15 +666,15 @@ def test_the_fields_edit_a_block_and_a_bad_value_goes_back(page, tape_url):
     mine(tape_url, a, "09:00", "10:00")
     open_tape(page, tape_url)
     mine_blocks(page, a).click()
-    page.get_by_label("Start", exact=True).fill("09:30")
+    row(page).get_by_label("Start", exact=True).fill("09:30")
     expect(mine_blocks(page, a)).to_have_attribute("aria-label", re.compile("09:30 to 10:00"))
-    page.get_by_label("End", exact=True).fill("09:10")
+    row(page).get_by_label("End", exact=True).fill("09:10")
     expect(msg(page)).to_have_text("The end must be after the start")
-    expect(page.get_by_label("End", exact=True)).to_have_value("10:00")
-    page.get_by_label("Note").fill("first pass")
-    page.get_by_label("Note").press("Tab")
+    expect(row(page).get_by_label("End", exact=True)).to_have_value("10:00")
+    row(page).get_by_label("Note").fill("first pass")
+    row(page).get_by_label("Note").press("Tab")
     wait_until(page, lambda: task_of(tape_url, a)["blocks"][0]["notes"] == "first pass", "the note")
-    page.get_by_label("Day", exact=True).fill("2026-11-09")
+    row(page).get_by_label("Day", exact=True).select_option("2026-11-09")
     expect(mine_blocks(page, a)).to_have_attribute("aria-label", re.compile("Mon 9 09:30 to 10:00"))
     wait_until(
         page,
@@ -669,9 +698,9 @@ def test_a_plan_is_dashed_and_does_not_change_the_figure(page, tape_url):
     )
     assert style == "dashed"
     expect(figure(page)).to_have_text("1:00 / 6:00")
-    expect(page.get_by_test_id("tp-line").nth(1)).to_have_text(
-        "Tue 10 11:00 to 13:00 · you · 2:00 planned"
-    )
+    expect(rows(page).nth(1).get_by_test_id("tp-dur")).to_have_text("2:00")
+    expect(rows(page).nth(1).get_by_test_id("tp-plan")).to_have_text("plan")
+    expect(rows(page).nth(0).get_by_test_id("tp-plan")).to_have_count(0)
 
 
 def test_the_figure_counts_a_plan_once_the_clock_has_passed_it(page):
@@ -696,21 +725,20 @@ def test_the_figure_counts_a_plan_once_the_clock_has_passed_it(page):
 # ── the range, submit, verdict, delete ────────────────────────────────────────────────────────
 
 
-def test_the_range_text_opens_to_be_typed_and_is_refused_after_a_block(page, tape_url):
+def test_the_start_of_a_task_is_typed_in_its_fields_and_is_refused_after_a_block(page, tape_url):
     (a,) = make_tasks(tape_url, ("task A",))
     mine(tape_url, a, "09:00", "10:00")
     open_tape(page, tape_url)
-    page.get_by_test_id("tp-range").click()
     form = page.get_by_test_id("tp-rangeform")
-    form.get_by_label("Task start day").fill(DAY)
+    form.get_by_label("Task start day").select_option(DAY)
     form.get_by_label("Task start time").fill("09:30")  # after the block that starts at 09:00
     expect(msg(page)).to_contain_text("has time from 2026-11-10 09:00: it cannot start after that")
     expect(form.get_by_label("Task start time")).to_have_value("00:00")
     form.get_by_label("Task start time").fill("08:00")
     expect(msg(page)).to_have_text("")
     assert task_of(tape_url, a)["started_at"].startswith(f"{DAY}T08:00")
-    form.get_by_role("button", name="Close").click()
-    expect(page.get_by_test_id("tp-range")).to_have_text("Tue 10 Nov 08:00 - open")
+    expect(form.get_by_label("Task start day")).to_have_value(DAY)
+    expect(form.get_by_label("Task start time")).to_have_value("08:00")
 
 
 def test_submit_is_refused_with_plans_then_the_verdict_and_the_money_show_and_reopen(
@@ -725,7 +753,7 @@ def test_submit_is_refused_with_plans_then_the_verdict_and_the_money_show_and_re
     expect(msg(page)).to_contain_text("has planned blocks")
     assert task_of(tape_url, a)["state"] == "open"
     mine_blocks(page, a).nth(1).click()
-    page.get_by_role("button", name="Delete", exact=True).click()
+    row(page).get_by_role("button", name="Delete", exact=True).click()
     page.get_by_role("button", name="Submit").click()
     expect(page.get_by_role("button", name="Accepted")).to_be_visible()
     expect(page.get_by_role("button", name="Rejected")).to_be_visible()
@@ -737,9 +765,8 @@ def test_submit_is_refused_with_plans_then_the_verdict_and_the_money_show_and_re
     page.get_by_role("button", name="Rejected").click()
     expect(page.get_by_role("button", name="Rejected")).to_have_attribute("aria-pressed", "true")
     assert task_of(tape_url, a)["verdict"] == "rejected"
-    expect(page.get_by_test_id("tp-range")).to_have_text(
-        re.compile(r"Sun 1 Nov 00:00 - Tue 10 Nov 10:00")
-    )
+    expect(page.get_by_label("Submitted day")).to_have_value(DAY)
+    expect(page.get_by_label("Submitted time")).to_have_value("10:00")
     expect(lane(page, a).locator(".tp-post")).to_be_visible()
     page.get_by_role("button", name="Reopen").click()
     expect(page.get_by_role("button", name="Submit")).to_be_visible()
@@ -752,7 +779,6 @@ def test_the_submission_time_is_corrected_in_the_range(page, tape_url):
     mine(tape_url, a, "08:00", "09:00")
     api(tape_url, "POST", f"/api/freelance/tasks/{a}/submit", {"at": f"{DAY}T09:30"})
     open_tape(page, tape_url)
-    page.get_by_test_id("tp-range").click()
     form = page.get_by_test_id("tp-rangeform")
     form.get_by_label("Submitted time").fill("08:30")
     expect(msg(page)).to_contain_text("has time until 2026-11-10 09:00")
@@ -862,10 +888,21 @@ def test_at_phone_width_the_page_does_not_scroll_sideways_and_names_are_chips(pa
     expect(page.locator(".tp-name").first).to_be_hidden()
     expect(page.locator(".tp-lab .tp-ltr").first).to_have_text("A")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    # a phone has no room for a table: a block is a line of text until it is picked
+    expect(page.get_by_test_id("tp-line")).to_have_text(
+        ["Tue 10 09:00 to 10:00 · you · A B · 1:00"]
+    )
+    expect(rows(page)).to_have_count(0)
+    expect(page.get_by_test_id("tp-range")).to_have_text("Sun 1 Nov 00:00 - open")
+    page.get_by_test_id("tp-range").click()
+    expect(page.get_by_test_id("tp-rangeform").get_by_label("Task start time")).to_have_value(
+        "00:00"
+    )
+    page.get_by_test_id("tp-rangeform").get_by_role("button", name="Close").click()
+    expect(page.get_by_test_id("tp-rangeform")).to_have_count(0)
     mine_blocks(page, a).click()
-    row = page.get_by_test_id("tp-row")
-    expect(row).to_be_visible()
-    row.get_by_label("Start", exact=True).fill("09:30")
+    expect(rows(page)).to_have_count(1)
+    row(page).get_by_label("Start", exact=True).fill("09:30")
     expect(mine_blocks(page, a)).to_have_attribute("aria-label", re.compile("09:30 to 10:00"))
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.get_by_role("button", name="New task").click()
@@ -949,7 +986,7 @@ SPY = "window.__anims = []; document.addEventListener('animationstart', e => win
 def _three_moments(page, url, a, b):
     """A merge, a submit and a deleted task, in this order."""
     mine_blocks(page, a).first.click()
-    page.get_by_label("Kind").select_option("machine")  # merges with the machine block
+    row(page).get_by_label("Kind").select_option("machine")  # merges with the machine block
     expect(msg(page)).to_contain_text("Merged with")
     page.get_by_role("button", name="Submit").click()
     expect(page.get_by_role("button", name="Reopen")).to_be_visible()
@@ -999,4 +1036,179 @@ def test_under_reduced_motion_nothing_animates(page, tape_url):
     assert (
         page.evaluate("document.querySelector('.tp-body').getAnimations({ subtree: true }).length")
         == 0
+    )
+
+
+# ── the grips, the throw and the list ─────────────────────────────────────────────────────────
+
+
+def _cursor(page, el) -> str:
+    return el.evaluate("e => getComputedStyle(e).cursor")
+
+
+def test_the_cursor_says_where_an_end_is_grabbed_inside_the_block_and_just_outside_it(
+    page, tape_url
+):
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "08:00", "09:00")
+    open_tape(page, tape_url)
+    block = mine_blocks(page, a)
+    box = block.bounding_box()
+    y = box["y"] + box["height"] / 2
+    inner = page.locator(".tp-in")
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    assert _cursor(page, block) == "grab"
+    for x in (box["x"] + 8, box["x"] + box["width"] - 8):  # inside, near an end
+        page.mouse.move(x, y)
+        assert _cursor(page, block) == "ew-resize", x
+    for x in (box["x"] - 3, box["x"] + box["width"] + 3):  # just outside
+        page.mouse.move(x, y)
+        assert _cursor(page, inner) == "ew-resize", x
+    page.mouse.move(box["x"] + box["width"] + 30, y)  # away from it: the tape again
+    assert _cursor(page, inner) != "ew-resize"
+    page.mouse.move(
+        box["x"] + box["width"] + 3, y + 26
+    )  # the machine's row under it is not its end
+    assert _cursor(page, inner) != "ew-resize"
+
+
+def test_an_end_is_dragged_from_well_inside_the_block_and_from_just_outside_it(page, tape_url):
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "08:00", "09:00")
+    open_tape(page, tape_url)
+    block = mine_blocks(page, a)
+    scroll = page.get_by_test_id("tp-scroll")
+    at = scroll.evaluate("e => e.scrollLeft")
+    box = block.bounding_box()
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] - 8, y)  # 8 px inside its right end; 1 px is 2 minutes
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] - 8 + 15, y, steps=6)
+    page.mouse.up()
+    expect(block).to_have_attribute("aria-label", label_of(block, "08:00", "09:30"))
+    wait_until(page, lambda: times(tape_url, a) == [("08:00", "09:30")], "the end saved")
+    box = block.bounding_box()
+    page.mouse.move(box["x"] - 3, y)  # 3 px before its left end
+    page.mouse.down()
+    page.mouse.move(box["x"] - 3 - 20, y, steps=6)
+    page.mouse.up()
+    expect(block).to_have_attribute("aria-label", label_of(block, "07:20", "09:30"))
+    wait_until(page, lambda: times(tape_url, a) == [("07:20", "09:30")], "the start saved")
+    assert scroll.evaluate("e => e.scrollLeft") == at  # the tape itself never moved
+
+
+def _throw(page, scroll, dx: int) -> float:
+    """Drag the empty tape by `dx` pixels in one quick stroke and let go; the scroll at that moment."""
+    box = scroll.bounding_box()
+    x, y = box["x"] + 500, box["y"] + 60
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for i in range(1, 9):
+        page.mouse.move(x + dx * i / 8, y)
+    page.mouse.up()
+    return scroll.evaluate("e => e.scrollLeft")
+
+
+def test_a_thrown_tape_goes_on_by_itself_and_stops_at_a_touch(page, tape_url):
+    make_tasks(tape_url, ("task A",))
+    open_tape(page, tape_url)
+    scroll = page.get_by_test_id("tp-scroll")
+    released = _throw(page, scroll, -240)
+    wait_until(
+        page,
+        lambda: scroll.evaluate("e => e.scrollLeft") > released + 60,
+        lambda: (
+            f"the tape went on after it was let go: {scroll.evaluate('e => e.scrollLeft') - released}"
+        ),
+    )
+    # and the other way, stopped by pressing on it
+    released = _throw(page, scroll, 240)
+    wait_until(
+        page, lambda: scroll.evaluate("e => e.scrollLeft") < released - 20, "it goes on to the left"
+    )
+    page.mouse.down()
+    held = scroll.evaluate("e => e.scrollLeft")
+    page.wait_for_function(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    assert scroll.evaluate("e => e.scrollLeft") == held
+    page.mouse.up()
+    # dragged and then held still before letting go: it stays where it is put
+    box = scroll.bounding_box()
+    page.mouse.move(box["x"] + 500, box["y"] + 60)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 400, box["y"] + 60, steps=4)
+    page.wait_for_function(
+        "t0 => performance.now() - t0 > 200", arg=page.evaluate("performance.now()")
+    )
+    page.mouse.up()
+    put = scroll.evaluate("e => e.scrollLeft")
+    page.wait_for_function(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    assert scroll.evaluate("e => e.scrollLeft") == put
+
+
+def test_under_reduced_motion_a_thrown_tape_stays_where_it_is_let_go(page, tape_url):
+    make_tasks(tape_url, ("task A",))
+    page.emulate_media(reduced_motion="reduce")
+    open_tape(page, tape_url)
+    scroll = page.get_by_test_id("tp-scroll")
+    released = _throw(page, scroll, -240)
+    page.wait_for_function(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    assert scroll.evaluate("e => e.scrollLeft") == released
+
+
+def test_a_line_is_edited_without_picking_it_first_and_the_focus_stays_in_it(page, tape_url):
+    a, b = make_tasks(tape_url)
+    mine(tape_url, a, "08:00", "08:30")
+    mine(tape_url, a, "09:00", "09:30")
+    open_tape(page, tape_url)
+    expect(rows(page)).to_have_count(2)
+    expect(row(page)).to_have_count(0)
+    end = rows(page).nth(1).get_by_label("End", exact=True)
+    end.fill("09:45")
+    wait_until(
+        page,
+        lambda: times(tape_url, a) == [("08:00", "08:30"), ("09:00", "09:45")],
+        "the end of the second line saved",
+    )
+    # its block is the picked one, on the tape and in the list
+    expect(mine_blocks(page, a).nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(row(page).get_by_label("End", exact=True)).to_have_value("09:45")
+    expect(rows(page).nth(1).get_by_test_id("tp-dur")).to_have_text("0:45")
+    # the focus is still in the field, not on the tape: the next field is a Tab away
+    expect(end).to_be_focused()
+    # a chip of a line that is not the picked one shares its block
+    rows(page).nth(0).get_by_role("group", name="Tasks").get_by_role(
+        "button", name="task B"
+    ).click()
+    expect(mine_blocks(page, b)).to_have_count(1)
+    expect(mine_blocks(page, b)).to_have_attribute("aria-label", re.compile("08:00 to 08:30"))
+    # and its cross deletes it
+    rows(page).nth(0).get_by_role("button", name="Delete", exact=True).click()
+    expect(rows(page)).to_have_count(1)
+    wait_until(page, lambda: times(tape_url, a) == [("09:00", "09:45")], "the first line deleted")
+
+
+def test_a_day_field_offers_the_days_loaded_and_the_day_of_its_block_when_it_is_older(
+    page, tape_url
+):
+    (a,) = make_tasks(tape_url, ("task A",), started="2026-10-01T00:00")
+    mine(tape_url, a, "09:00", "10:00")
+    open_tape(page, tape_url)
+    day = rows(page).get_by_label("Day", exact=True)
+    texts = day.locator("option").all_inner_texts()
+    assert texts[0] == "Tue 3 Nov" and texts[-1] == "Tue 17 Nov" and len(texts) == 15, texts
+    start = page.get_by_label("Task start day")
+    assert start.locator("option").all_inner_texts()[0] == "Thu 1 Oct"
+    expect(start).to_have_value("2026-10-01")
+    day.select_option("2026-11-06")
+    expect(mine_blocks(page, a)).to_have_attribute("aria-label", re.compile("Fri 6 09:00 to 10:00"))
+    wait_until(
+        page,
+        lambda: api(tape_url, "GET", "/api/freelance/blocks")[0]["date"] == "2026-11-06",
+        "the day saved",
     )

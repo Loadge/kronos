@@ -346,6 +346,14 @@ Motion only on what is rare (a merge, a task deleted, a submit); none on draggin
 running. A plan in another currency is saved without an exchange rate and takes the rate of its own day
 when that day comes. `PUT /tasks/{id}` takes `submitted_at`, which is how the range text corrects it.
 
+**After Miguel's first look on INT (2026-12-08).** Three things, landed as one `bugfix:` commit:
+- An end of a block was hard to grab: the strip was 7px and the cursor never changed. It is 10px inside the
+  block now plus 5px outside it, and the cursor says so before anything is pressed.
+- The tape can be thrown: let go while it moves and it goes on by itself, with the friction of the year dial.
+- The list under the tape is the table of the earlier mockup again: on a wide screen every block has its
+  fields in view (day, start, end, kind, tasks, hours, note), with no need to pick it first. A phone keeps
+  the lines of text, where only the picked one opens.
+
 **Known limits.**
 - A block entered as hours (no start and end) is not drawn on the tape or listed under it; it still counts.
 - A project's rules (minimum, target, pay) are set by the API and the CLI only. The old page had cards for

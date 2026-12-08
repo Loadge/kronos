@@ -28,6 +28,14 @@ const TAPE_GONE_MS = 260;               // a deleted task's lane folds for this 
 const TAPE_TAP_MS = 350;                // two taps this close are a double tap
 const TAPE_COLOURS = 7;                 // `.tp-c0` to `.tp-c6`, by the task's position
 const TAPE_MIN_W = 10;                  // a block is never drawn narrower than this (px)
+const TAPE_GRIP = 10;                   // an end is grabbed this far into a block (px), a third of it at most
+const TAPE_GRIP_OUT = 5;                // and this far outside it
+const TAPE_GRIPS_W = 30;                // a block this wide shows its grips
+const TAPE_FRICTION = 0.955;            // a thrown tape keeps this much of its speed each frame, as the dial does
+const TAPE_THROW_MIN = 0.02;            // px/ms: slower than this it is at rest
+const TAPE_THROW_MAX = 6;
+const TAPE_STILL_MS = 90;               // held still this long before letting go: no throw
+const TAPE_WIDE = '(min-width: 641px)'; // every line of the list shows its fields
 const TAPE_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const TAPE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -55,6 +63,7 @@ const tapeDayText = min => {
   return `${TAPE_DAYS[d.getUTCDay()]} ${d.getUTCDate()}`;
 };
 const tapeStamp = min => `${tapeDayText(min)} ${tapeClock(min)}`;
+const tapeDayLong = min => `${tapeDayText(min)} ${TAPE_MONTHS[new Date(min * 60000).getUTCMonth()]}`;
 const tapeStampLong = min => {
   const d = new Date(min * 60000);
   return `${TAPE_DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${TAPE_MONTHS[d.getUTCMonth()]} ${tapeClock(min)}`;
@@ -99,6 +108,8 @@ function kronosTape() {
     _tapeAddedAt: null,
     _tapeSaving: null,
     _tapeLast: null,       // the newest read of the bench, as a promise
+    _tapeGlideRaf: 0,      // the tape is still moving after being thrown
+    tapeWide: window.matchMedia(TAPE_WIDE).matches,
 
     // ---------- reading ------------------------------------------------
     async tapeStart() {
@@ -169,6 +180,12 @@ function kronosTape() {
       this.tapeMsgOk = !!ok && !!text;
     },
     _tapeEl() { return this.$refs.tapeScroll || document.querySelector('.tp-scroll'); },
+    // the window changed size: the list shows fields on every line or only on the picked one
+    tapeFit() {
+      const wide = window.matchMedia(TAPE_WIDE).matches;
+      if (wide !== this.tapeWide) this.tapeWide = wide;
+      this._tapeRuler();
+    },
 
     // ---------- drawing ------------------------------------------------
     _tapeBuild() {
@@ -203,6 +220,11 @@ function kronosTape() {
         }
       }
       this._tapeItems = items;
+      // the days a Day field offers: the ones loaded, and the field's own day when it is outside them
+      const dayList = [];
+      for (let i = 0; i < days; i++) dayList.push({ v: tapeDate(origin + i * 1440), t: tapeDayLong(origin + i * 1440) });
+      const daysWith = v => (!v || dayList.some(x => x.v === v) ? dayList
+        : [...dayList, { v, t: tapeDayLong(tapeMin(v)) }].sort((a, b) => (a.v < b.v ? -1 : 1)));
 
       const ov = this.tapeOv;
       const shown = it => (ov && ov.kind === it.kind && ov.id === it.id ? { ...it, s: ov.s, e: ov.e } : it);
@@ -227,7 +249,7 @@ function kronosTape() {
               key: `${it.key}-${t.id}`, id: it.id, kind: it.kind, task: t.id, item: it.key,
               left: (it.s - origin) * px, width, planned: it.planned, shared: it.tasks.length > 1, sel,
               cls: `tp-c${t.position % TAPE_COLOURS} ${it.kind === 'me' ? 'is-me' : 'is-machine'}` + (it.planned ? ' is-plan' : '')
-                + (it.tasks.length > 1 ? ' is-shared' : '') + (sel ? ' is-sel' : '')
+                + (it.tasks.length > 1 ? ' is-shared' : '') + (sel ? ' is-sel' : '') + (width >= TAPE_GRIPS_W ? ' has-grips' : '')
                 + (this.tapeFx && this.tapeFx.kind === 'merge' && this.tapeFx.key === it.key ? ' tp-fx-merge' : ''),
               tab: picked ? 0 : -1,
               aria: `${it.kind === 'me' ? 'Mine' : 'Machine'}, ${tapeSpanText(it.s, it.e)}, ${tapeHM(it.e - it.s)}`
@@ -245,16 +267,14 @@ function kronosTape() {
         const rows = all.filter(it => it.tasks.includes(pt.id)).map(it => {
           const day = tapeDate(it.s), endDay = tapeDate(it.e);
           const sel = this.tapeSel === it.key;
-          const base = {
+          return {
             key: it.key, kind: it.kind, id: it.id, sel,
             text: `${tapeSpanText(it.s, it.e)} · ${it.kind === 'me' ? 'you' : 'machine'}`
               + (it.tasks.length > 1 ? ` · ${it.tasks.map(x => letterOf.get(x)).join(' ')}` : '')
               + ` · ${tapeHM(it.e - it.s)}${it.planned ? ' planned' : ''}`,
-          };
-          if (!sel) return base;
-          return {
-            ...base, day, start: tapeClock(it.s), end: tapeClock(it.e), endDay, endDayShown: endDay !== day && it.e % 1440 !== 0,
-            note: it.notes,
+            day, days: daysWith(day), start: tapeClock(it.s), end: tapeClock(it.e), endDay, endDays: daysWith(endDay),
+            endDayShown: endDay !== day && it.e % 1440 !== 0,
+            note: it.notes, dur: tapeHM(it.e - it.s), planned: it.planned,
             chips: it.kind !== 'me' ? [] : tasks.filter(x => x.source_id === it.source && (x.state === 'open' || it.tasks.includes(x.id)))
               .map(x => ({ id: x.id, name: x.name, letter: letterOf.get(x.id), cls: it.tasks.includes(x.id) ? `is-on tp-c${x.position % TAPE_COLOURS}` : '', on: it.tasks.includes(x.id), last: it.tasks.length === 1 && it.tasks.includes(x.id) })),
           };
@@ -267,7 +287,8 @@ function kronosTape() {
           met: !!target && counted >= target,
           pays: pt.state !== 'open' ? this.fmtMoney(pt.pays, pt.currency) : '',
           range: pt.submitted_at ? `${tapeStampLong(startedAt)} - ${tapeStampLong(tapeMin(pt.submitted_at))}` : `${tapeStampLong(startedAt)} - open`,
-          startDay: tapeDate(startedAt), startTime: tapeClock(startedAt),
+          startDay: tapeDate(startedAt), startTime: tapeClock(startedAt), startDays: daysWith(tapeDate(startedAt)),
+          endDays: daysWith(pt.submitted_at ? tapeDate(tapeMin(pt.submitted_at)) : ''),
           endDay: pt.submitted_at ? tapeDate(tapeMin(pt.submitted_at)) : '', endTime: pt.submitted_at ? tapeClock(tapeMin(pt.submitted_at)) : '',
           fx: !!(this.tapeFx && this.tapeFx.kind === 'submit' && this.tapeFx.key === 't' + pt.id),
           rows,
@@ -310,13 +331,14 @@ function kronosTape() {
       const left = el.scrollLeft < TAPE_EDGE_PX, right = el.scrollWidth - el.scrollLeft - el.clientWidth < TAPE_EDGE_PX;
       if (!left && !right) return;
       this.tapeLoading = true;
-      const oldOrigin = v.origin, was = el.scrollLeft;
+      const oldOrigin = v.origin;
       if (left) this.tapeFrom = tapeDate(tapeMin(this.tapeFrom) - TAPE_MORE_DAYS * 1440);
       else this.tapeTo = tapeDate(tapeMin(this.tapeTo) + TAPE_MORE_DAYS * 1440);
       await this.tapeLoad();
       if (left && this.tapeV) {
-        // Alpine has drawn the new width by now; the tape moves by what was added in front of it
-        el.scrollLeft = was + (oldOrigin - this.tapeV.origin) * this.tapeV.px;
+        // Alpine has drawn the new width by now; the tape moves by what was added in front of it,
+        // from where it is: it may have gone on moving while the days were read
+        el.scrollLeft += (oldOrigin - this.tapeV.origin) * this.tapeV.px;
         this._tapeRuler();
       }
       this.tapeLoading = false;
@@ -324,6 +346,7 @@ function kronosTape() {
     tapeGoto(min) {
       const el = this._tapeEl(), v = this.tapeV;
       if (!el || !v) return;
+      this._tapeGlideStop();
       el.scrollLeft = (min - v.origin) * v.px - el.clientWidth / 2;
     },
     tapeNow() { this.tapeGoto(this.tapeNowMin()); },
@@ -352,6 +375,13 @@ function kronosTape() {
       this.tapeSel = item;
       this.tapeDel = null;
       this.tapeSay('');
+      this._tapeBuild();
+    },
+    // a field of a line has the focus: its block is the picked one
+    tapeRowFocus(key) {
+      if (this.tapeSel === key) return;
+      this.tapeSel = key;
+      this.tapeDel = null;
       this._tapeBuild();
     },
     // a line of the list: pick it and bring it into view
@@ -432,13 +462,14 @@ function kronosTape() {
       if (ov && ov.id === it.id && ov.kind === it.kind && ov.s === s && ov.e === e) { this.tapeOv = null; this._tapeBuild(); }
       if (fx) this._tapeFxOn('merge', fx);
       this._tapeRestoreRows();
-      const key = it.key;
-      if (this._tapeItems[key]) this.tapeFocusItem(key, task);
+      // written on the tape: the focus goes back to the block; typed in the list: it stays in the list
+      const key = it.key, at = document.activeElement;
+      if (this._tapeItems[key] && !(at && at.closest && at.closest('.tp-list'))) this.tapeFocusItem(key, task);
     },
     // a refusal leaves what was typed in a field: put the saved value back
     _tapeRestoreRows() {
       this.$nextTick(() => {
-        document.querySelectorAll('.tp-row input[data-v]').forEach(i => { if (i.value !== i.dataset.v) i.value = i.dataset.v; });
+        document.querySelectorAll('.tp-row [data-v], .tp-rangeform [data-v]').forEach(i => { if (i.value !== i.dataset.v) i.value = i.dataset.v; });
       });
     },
     // the fields of the picked line: Day, Start, End (and End day) read together
@@ -724,37 +755,74 @@ function kronosTape() {
         return ev.clientY >= r.top && ev.clientY < r.bottom && ev.clientX >= r.left && ev.clientX <= r.right;
       });
     },
+    // What the pointer would take hold of: a block by its middle ('move') or by an end ('start', 'end').
+    // An end is a strip inside the block and a few pixels outside it, wider under a finger.
+    _tapeGrip(ev) {
+      const touch = ev.pointerType === 'touch', inside = touch ? TAPE_GRIP * 1.6 : TAPE_GRIP, outside = touch ? TAPE_GRIP_OUT * 2 : TAPE_GRIP_OUT;
+      const hit = ev.target.closest && ev.target.closest('.tp-bl');
+      if (hit) {
+        const r = hit.getBoundingClientRect(), x = ev.clientX - r.left, edge = Math.min(inside, r.width / 3);
+        return { bl: hit, mode: x < edge ? 'start' : x > r.width - edge ? 'end' : 'move' };
+      }
+      const lane = this._tapeLaneAt(ev);
+      let best = null;
+      for (const bl of lane ? lane.querySelectorAll('.tp-bl') : []) {
+        const r = bl.getBoundingClientRect();
+        if (ev.clientY < r.top || ev.clientY >= r.bottom) continue;
+        const before = r.left - ev.clientX, after = ev.clientX - r.right;
+        const gap = before > 0 ? before : after;
+        if (gap >= 0 && gap <= outside && (!best || gap < best.gap)) best = { bl, mode: before > 0 ? 'start' : 'end', gap };
+      }
+      return best;
+    },
+    _tapeMark(name, on) {
+      const inner = document.querySelector('.tp-in'), el = this._tapeEl();
+      if (inner) inner.classList.toggle(name, on);
+      if (el && name === 'is-drag') el.classList.toggle(name, on);
+    },
+    tapeLeave() {
+      if (!this._tapeD) this._tapeMark('is-grip', false);
+    },
     tapeDown(ev) {
       if (!this.tapeV || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
-      const bl = ev.target.closest('.tp-bl'), el = this._tapeEl();
-      if (bl) {
+      this._tapeGlideStop();
+      const grip = this._tapeGrip(ev), el = this._tapeEl();
+      if (grip) {
+        const bl = grip.bl, ov = this.tapeOv;
         let it = this._tapeItems[bl.dataset.item];
-        const r = bl.getBoundingClientRect(), x = ev.clientX - r.left, ov = this.tapeOv;
         // still being saved from the last drag: go on from where that left it, not from what is stored
         if (it && ov && ov.kind === it.kind && ov.id === it.id) it = { ...it, s: ov.s, e: ov.e };
-        const edge = Math.min(7, r.width / 3);
         this.tapePick(bl.dataset.item, +bl.dataset.task);
-        this._tapeD = {
-          block: true, it, task: +bl.dataset.task, x0: ev.clientX, id: ev.pointerId, moved: false,
-          mode: x < edge ? 'start' : x > r.width - edge ? 'end' : 'move',
-        };
+        this._tapeD = { block: true, it, task: +bl.dataset.task, x0: ev.clientX, id: ev.pointerId, moved: false, mode: grip.mode };
+        this._tapeMark('is-grip', grip.mode !== 'move');
         return;
       }
       const lane = this._tapeLaneAt(ev);
-      this._tapeD = { block: false, x0: ev.clientX, left0: el.scrollLeft, id: ev.pointerId, moved: false, lane: lane ? +lane.dataset.task : null, touch: ev.pointerType === 'touch' };
+      this._tapeD = {
+        block: false, x0: ev.clientX, left0: el.scrollLeft, id: ev.pointerId, moved: false, lane: lane ? +lane.dataset.task : null,
+        touch: ev.pointerType === 'touch', v: 0, lastT: ev.timeStamp, lastX: ev.clientX,
+      };
     },
     tapeMove(ev) {
       const d = this._tapeD;
-      if (!d || ev.pointerId !== d.id) return;
+      if (!d) {
+        // over an end of a block the cursor says so, before anything is pressed
+        if (ev.pointerType === 'mouse' && this.tapeV) { const g = this._tapeGrip(ev); this._tapeMark('is-grip', !!g && g.mode !== 'move'); }
+        return;
+      }
+      if (ev.pointerId !== d.id) return;
       const dx = ev.clientX - d.x0;
       if (!d.moved && Math.abs(dx) < 3) return;
       if (!d.block) {
         if (d.touch) return;           // a finger scrolls the tape by itself
-        if (!d.moved) { document.querySelector('.tp-in').setPointerCapture(ev.pointerId); d.moved = true; }
+        if (!d.moved) { document.querySelector('.tp-in').setPointerCapture(ev.pointerId); d.moved = true; this._tapeMark('is-drag', true); }
         this._tapeEl().scrollLeft = d.left0 - dx;
+        // how fast it goes, for when it is let go
+        const dt = ev.timeStamp - d.lastT;
+        if (dt > 0) { d.v = d.v * 0.6 + ((ev.clientX - d.lastX) / dt) * 0.4; d.lastT = ev.timeStamp; d.lastX = ev.clientX; }
         return;
       }
-      if (!d.moved) { document.querySelector('.tp-in').setPointerCapture(ev.pointerId); d.moved = true; }
+      if (!d.moved) { document.querySelector('.tp-in').setPointerCapture(ev.pointerId); d.moved = true; this._tapeMark('is-drag', d.mode === 'move'); }
       const dm = tapeSnap(dx / this.tapeV.px), it = d.it;
       let s = it.s, e = it.e;
       if (d.mode === 'move') { s += dm; e += dm; }
@@ -767,13 +835,18 @@ function kronosTape() {
       const d = this._tapeD;
       this._tapeD = null;
       if (!d) return;
+      this._tapeMark('is-drag', false);
       if (d.block) {
         const ov = this.tapeOv;
         if (d.moved && ov && (ov.s !== d.it.s || ov.e !== d.it.e)) this.tapeWrite(d.it, ov.s, ov.e);
         else { this.tapeOv = null; this._tapeBuild(); }
         return;
       }
-      if (d.moved) return;
+      if (d.moved) {
+        // thrown: it goes on by itself and slows down
+        if (ev.timeStamp - d.lastT <= TAPE_STILL_MS) this._tapeGlide(-d.v);
+        return;
+      }
       if (d.lane !== null && d.lane !== this.tapePicked) this.tapePickTask(d.lane);
       if (ev.pointerType === 'touch' && d.lane !== null) {
         const t = this._tapeTap, now = Date.now();
@@ -783,7 +856,34 @@ function kronosTape() {
         } else this._tapeTap = { at: now, x: ev.clientX, y: ev.clientY };
       }
     },
+    // `v` is the speed of the scroll in pixels a millisecond
+    _tapeGlide(v) {
+      const el = this._tapeEl();
+      const quiet = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      v = Math.max(-TAPE_THROW_MAX, Math.min(TAPE_THROW_MAX, v));
+      this._tapeGlideStop();
+      if (!el || quiet || Math.abs(v) < TAPE_THROW_MIN) return;
+      let last = performance.now(), rest = 0;
+      const step = now => {
+        const dt = Math.min(now - last, 50);
+        last = now;
+        rest += v * dt;
+        v *= Math.pow(TAPE_FRICTION, dt / 16.67);
+        const whole = Math.trunc(rest), was = el.scrollLeft;
+        if (whole) { el.scrollLeft = was + whole; rest -= whole; }
+        // at rest, or at an end of what is loaded
+        if (Math.abs(v) < TAPE_THROW_MIN || (whole && el.scrollLeft === was)) { this._tapeGlideRaf = 0; return; }
+        this._tapeGlideRaf = requestAnimationFrame(step);
+      };
+      this._tapeGlideRaf = requestAnimationFrame(step);
+    },
+    _tapeGlideStop() {
+      if (this._tapeGlideRaf) cancelAnimationFrame(this._tapeGlideRaf);
+      this._tapeGlideRaf = 0;
+    },
     tapeCancel() {
+      this._tapeMark('is-drag', false);
+      this._tapeMark('is-grip', false);
       this._tapeD = null;
       this.tapeOv = null;
       this._tapeBuild();
@@ -806,6 +906,7 @@ function kronosTape() {
     tapeWheel(ev) {
       if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX) || ev.ctrlKey) return;
       ev.preventDefault();
+      this._tapeGlideStop();
       this._tapeEl().scrollLeft += ev.deltaY;
     },
 
@@ -841,7 +942,7 @@ function kronosTape() {
       const lab = t.closest('.tp-lab');
       if (lab && (key === 'b' || key === 'B') && !ev.altKey) { stop(); this.tapeAddFree(+lab.dataset.task, ev.shiftKey ? 'machine' : 'me'); return; }
       if (t.classList.contains('tp-scroll')) {
-        if (key === 'ArrowLeft' || key === 'ArrowRight') { stop(); t.scrollLeft += (key === 'ArrowLeft' ? -1 : 1) * 60 * this.tapeV.px; }
+        if (key === 'ArrowLeft' || key === 'ArrowRight') { stop(); this._tapeGlideStop(); t.scrollLeft += (key === 'ArrowLeft' ? -1 : 1) * 60 * this.tapeV.px; }
         else if (key === 'n' || key === 'N') { stop(); this.tapeNow(); }
       }
     },

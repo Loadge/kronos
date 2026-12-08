@@ -2,7 +2,7 @@
 <!-- A tape on which time is written by hand (tape.js): one lane per task, my blocks above and the
      machine's below, and under it the task that is picked and the blocks of it as plain lines. -->
 <template x-if="tab==='tasks'">
-<section class="tp" data-testid="tape" aria-label="Tasks" @keydown="tapeKey($event)" @resize.window="_tapeRuler()">
+<section class="tp" data-testid="tape" aria-label="Tasks" @keydown="tapeKey($event)" @resize.window="tapeFit()">
   <header class="page-head">
     <div class="page-head-title"><h2>Tasks</h2></div>
     <div class="page-head-controls">
@@ -67,7 +67,7 @@
       <i class="tp-knurl" aria-hidden="true"></i>
       <div class="tp-scroll" data-testid="tp-scroll" x-ref="tapeScroll" tabindex="0" role="region" aria-label="Tape" @scroll.passive="tapeScroll()" @wheel="tapeWheel($event)">
         <div class="tp-in" :style="{ width: tapeV.width + 'px', '--day': tapeV.dayPx + 'px', '--hour': tapeV.hourPx + 'px' }"
-             @pointerdown="tapeDown($event)" @pointermove="tapeMove($event)" @pointerup="tapeUp($event)" @pointercancel="tapeCancel()" @dblclick="tapeDbl($event)">
+             @pointerdown="tapeDown($event)" @pointermove="tapeMove($event)" @pointerup="tapeUp($event)" @pointercancel="tapeCancel()" @pointerleave="tapeLeave()" @dblclick="tapeDbl($event)">
           <div class="tp-ruler" aria-hidden="true">
             <template x-for="k in tapeTicks" :key="k.key"><span class="tp-tick" :class="{ 'is-day': k.day }" :style="{ left: k.left + 'px' }" x-text="k.text"></span></template>
           </div>
@@ -115,21 +115,27 @@
       </template>
     </div>
     <div class="tp-head">
-      <template x-if="!tapeRangeOpen">
+      <template x-if="!tapeRangeOpen && !tapeWide">
         <button type="button" class="tp-text tp-range" data-testid="tp-range" aria-label="Range" @click="tapeRangeOpen = true; $nextTick(() => { const i = document.querySelector('.tp-rangeform input'); if (i) i.focus(); })" x-text="tapeV.panel.range"></button>
       </template>
-      <template x-if="tapeRangeOpen">
+      <template x-if="tapeRangeOpen || tapeWide">
         <div class="tp-rangeform tp-fields" data-testid="tp-rangeform">
-          <input type="date" aria-label="Task start day" :value="tapeV.panel.startDay" :data-v="tapeV.panel.startDay" @change="tapeRangeEdit($event)">
+          <span class="tp-mu">Start</span>
+          <select aria-label="Task start day" :data-v="tapeV.panel.startDay" @change="tapeRangeEdit($event)">
+            <template x-for="d in tapeV.panel.startDays" :key="d.v"><option :value="d.v" :selected="d.v === tapeV.panel.startDay" x-text="d.t"></option></template>
+          </select>
           <input type="time" step="300" aria-label="Task start time" :value="tapeV.panel.startTime" :data-v="tapeV.panel.startTime" @change="tapeRangeEdit($event)">
           <template x-if="tapeV.panel.endDay">
             <span class="tp-fields">
               <span class="tp-mu">to</span>
-              <input type="date" aria-label="Submitted day" :value="tapeV.panel.endDay" :data-v="tapeV.panel.endDay" @change="tapeRangeEdit($event)">
+              <select aria-label="Submitted day" :data-v="tapeV.panel.endDay" @change="tapeRangeEdit($event)">
+                <template x-for="d in tapeV.panel.endDays" :key="d.v"><option :value="d.v" :selected="d.v === tapeV.panel.endDay" x-text="d.t"></option></template>
+              </select>
               <input type="time" step="300" aria-label="Submitted time" :value="tapeV.panel.endTime" :data-v="tapeV.panel.endTime" @change="tapeRangeEdit($event)">
             </span>
           </template>
-          <button type="button" class="tp-btn" @click="tapeRangeOpen = false">Close</button>
+          <template x-if="!tapeV.panel.endDay"><span class="tp-mu" data-testid="tp-open">open</span></template>
+          <template x-if="!tapeWide"><button type="button" class="tp-btn" @click="tapeRangeOpen = false">Close</button></template>
         </div>
       </template>
       <span class="tp-spacer"></span>
@@ -152,15 +158,21 @@
     <ul class="tp-list" data-testid="tp-list">
       <template x-for="r in tapeV.panel.rows" :key="r.key">
         <li class="tp-line" data-testid="tp-line" :data-item="r.key" :class="{ 'is-on': r.sel }">
-          <template x-if="!r.sel">
+          <template x-if="!r.sel && !tapeWide">
             <button type="button" class="tp-text tp-linebtn" @click="tapePickLine(r)" x-text="r.text"></button>
           </template>
-          <template x-if="r.sel">
-            <div class="tp-row tp-fields" data-testid="tp-row">
-              <input type="date" aria-label="Day" :value="r.day" :data-v="r.day" @change="tapeRowEdit($event, r.key)">
+          <template x-if="r.sel || tapeWide">
+            <div class="tp-row tp-fields" data-testid="tp-row" @focusin="tapeRowFocus(r.key)">
+              <select aria-label="Day" :data-v="r.day" @change="tapeRowEdit($event, r.key)">
+                <template x-for="d in r.days" :key="d.v"><option :value="d.v" :selected="d.v === r.day" x-text="d.t"></option></template>
+              </select>
               <input type="time" step="300" aria-label="Start" :value="r.start" :data-v="r.start" @change="tapeRowEdit($event, r.key)">
               <span class="tp-mu">to</span>
-              <template x-if="r.endDayShown"><input type="date" aria-label="End day" :value="r.endDay" :data-v="r.endDay" @change="tapeRowEdit($event, r.key)"></template>
+              <template x-if="r.endDayShown">
+                <select aria-label="End day" :data-v="r.endDay" @change="tapeRowEdit($event, r.key)">
+                  <template x-for="d in r.endDays" :key="d.v"><option :value="d.v" :selected="d.v === r.endDay" x-text="d.t"></option></template>
+                </select>
+              </template>
               <input type="time" step="300" aria-label="End" :value="r.end" :data-v="r.end" @change="tapeRowEdit($event, r.key)">
               <select aria-label="Kind" @change="tapeKind($event, r.key)">
                 <option value="me" :selected="r.kind === 'me'">You</option>
@@ -173,10 +185,11 @@
                   </template>
                 </span>
               </template>
+              <span class="tp-dur metric" data-testid="tp-dur" x-text="r.dur"></span>
+              <template x-if="r.planned"><span class="tp-plan" data-testid="tp-plan">plan</span></template>
               <input type="text" class="tp-note" :aria-label="r.kind === 'me' ? 'Note' : 'Label'" :placeholder="r.kind === 'me' ? 'Note' : 'Label'" :maxlength="r.kind === 'me' ? 500 : 40" :value="r.note" :data-v="r.note" @change="tapeNote($event, r.key)">
-              <span class="tp-spacer"></span>
               <button type="button" class="tp-btn" @click="tapeSplit(r.key)">Split</button>
-              <button type="button" class="tp-btn" @click="tapeDelete(r.key)">Delete</button>
+              <button type="button" class="tp-btn tp-x" aria-label="Delete" title="Delete" @click="tapeDelete(r.key)">&times;</button>
             </div>
           </template>
         </li>

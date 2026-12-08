@@ -1438,10 +1438,11 @@ def _tape_states(page):
     page.locator(".tp-bl[data-kind=machine]").first.click()
     page.wait_for_selector("[data-testid=tp-row]")
     yield "a machine block picked"
-    page.get_by_test_id("tp-range").click()
-    page.wait_for_selector("[data-testid=tp-rangeform]")
-    yield "the range open"
-    page.get_by_test_id("tp-rangeform").get_by_role("button", name="Close").click()
+    if page.get_by_test_id("tp-range").count():  # a phone: the range is a text that opens
+        page.get_by_test_id("tp-range").click()
+        page.wait_for_selector("[data-testid=tp-rangeform]")
+        yield "the range open"
+        page.get_by_test_id("tp-rangeform").get_by_role("button", name="Close").click()
     page.get_by_role("button", name="Delete task").click()
     page.wait_for_selector("[data-testid=tp-delq]")
     yield "the delete question"

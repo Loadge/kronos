@@ -6176,6 +6176,12 @@ body.dragging-acct .slot.over {
 .tp-bl.is-plan::before { background: transparent; border: 1px dashed var(--c); opacity: 1; }
 .tp-bl.is-shared::before { box-shadow: inset 0 -3px var(--k-text); }
 .tp-bl.is-sel::before { outline: 2px solid var(--k-text); outline-offset: 1px; }
+/* the grips: two notches at the ends of a block wide enough, seen under the pointer and on the picked one */
+.tp-bl.has-grips::after { content: ""; position: absolute; left: 3px; right: 3px; top: 9px; bottom: 9px; border-left: 2px solid var(--k-bg); border-right: 2px solid var(--k-bg); opacity: 0; pointer-events: none; }
+.tp-bl.has-grips:hover::after, .tp-bl.has-grips.is-sel::after { opacity: 0.6; }
+.tp-bl.is-plan.has-grips::after { border-color: var(--c); }
+.tp-in.is-grip, .tp .tp-in.is-grip .tp-bl { cursor: ew-resize; }
+.tp-scroll.is-drag, .tp-in.is-drag, .tp .tp-in.is-drag .tp-bl { cursor: grabbing; }
 .tp .tp-bl:focus-visible { outline: none; }
 .tp-bl:focus-visible::before { outline: 2px solid var(--k-brass); outline-offset: 2px; }
 
@@ -6203,8 +6209,14 @@ body.dragging-acct .slot.over {
 .tp-line.is-on { padding: 0.4rem; background: color-mix(in srgb, var(--k-brass) 8%, var(--k-surface)); }
 .tp-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
 .tp-body .tp-fields input[aria-label], .tp-body .tp-fields select[aria-label] { width: auto; height: 2rem; margin: 0; padding: 0 0.5rem; border-radius: 6px; font-size: 0.8rem; }
+.tp-body .tp-fields select[aria-label] { padding-right: 1.9rem; }
 .tp-body .tp-fields input.tp-note { flex: 1 1 8rem; min-width: 6rem; }
 .tp-mu { color: var(--k-muted); }
+.tp-row { padding: 0.2rem 0.4rem; }
+.tp-line.is-on .tp-row { padding: 0; }
+.tp-dur { min-width: 2.6rem; text-align: right; font-size: 0.85rem; color: var(--k-text); }
+.tp-plan { font-size: 0.75rem; color: var(--k-muted); }
+.tp .tp-btn.tp-x { width: 2rem; padding: 0; font-size: 1rem; }
 .tp .tp-chips, .tp .tp-verdict { display: inline-flex; flex-wrap: wrap; width: auto; margin: 0; gap: 0.25rem; border-radius: 0; box-shadow: none; }
 .tp .tp-chips > *, .tp .tp-verdict > * { flex: none; }
 .tp .tp-verdict { gap: 0.5rem; }
@@ -6238,6 +6250,8 @@ body.dragging-acct .slot.over {
   .tp-new-short { display: inline; font-size: 1.1rem; }
   .page-head-controls .tp-tool, .page-head-controls button.tp-new { min-width: 44px; height: 44px; font-size: 0.85rem; }
   .tp .tp-btn { height: 44px; }
+  .tp .tp-btn.tp-x { width: 44px; }
+  .tp-row { padding: 0; }
   .tp .tp-chip { width: 44px; height: 44px; }
   .tp-body .tp-fields input[aria-label], .tp-body .tp-fields select[aria-label] { height: 44px; }
   .tp .tp-linebtn { min-height: 44px; }
