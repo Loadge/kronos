@@ -1311,3 +1311,37 @@ def test_the_list_is_a_ledger_a_heading_per_day_and_a_spine_that_says_whose_and_
     kinds.nth(1).click()
     expect(machine_blocks(page, a)).to_have_count(1)  # merged with the machine block it touched
     expect(msg(page)).to_contain_text("Merged with")
+
+
+def test_a_save_that_ends_late_does_not_take_the_focus_from_where_the_user_has_gone(page, tape_url):
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "08:00", "08:30")
+    mine(tape_url, a, "09:00", "09:30")
+    open_tape(page, tape_url)
+    first, second = mine_blocks(page, a).nth(0), mine_blocks(page, a).nth(1)
+    held = []
+
+    def hold(route):
+        if route.request.method == "PUT" and not held:
+            held.append(route)  # the save of the first block waits on the wire
+        else:
+            route.continue_()
+
+    page.route("**/api/freelance/blocks/*", hold)
+    first.focus()
+    page.keyboard.press("ArrowLeft")
+    wait_until(page, lambda: held, "the save of the first block is on its way")
+    # meanwhile the user goes to the second block and turns it into the machine's
+    second.focus()
+    page.keyboard.press("m")
+    expect(machine_blocks(page, a)).to_have_count(1)
+    expect(machine_blocks(page, a)).to_be_focused()
+    held[0].continue_()
+    wait_until(
+        page, lambda: times(tape_url, a) == [("07:55", "08:25")], "the first block's move saved"
+    )
+    expect(mine_blocks(page, a)).to_have_attribute("aria-label", re.compile("07:55 to 08:25"))
+    page.wait_for_function(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    expect(machine_blocks(page, a)).to_be_focused()  # the focus is still where the user left it

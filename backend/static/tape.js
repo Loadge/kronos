@@ -471,9 +471,10 @@ function kronosTape() {
       if (ov && ov.id === it.id && ov.kind === it.kind && ov.s === s && ov.e === e) { this.tapeOv = null; this._tapeBuild(); }
       if (fx) this._tapeFxOn('merge', fx);
       this._tapeRestoreRows();
-      // written on the tape: the focus goes back to the block; typed in the list: it stays in the list
+      // the block may have been redrawn under the focus (a merge gives it another id): give it back, but
+      // only when nothing has it. A save that ends late never takes it from where the user has gone since.
       const key = it.key, at = document.activeElement;
-      if (this._tapeItems[key] && !(at && at.closest && at.closest('.tp-list'))) this.tapeFocusItem(key, task);
+      if (this._tapeItems[key] && (!at || at === document.body)) this.tapeFocusItem(key, task);
     },
     // a refusal leaves what was typed in a field: put the saved value back
     _tapeRestoreRows() {
