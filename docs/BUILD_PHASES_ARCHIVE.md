@@ -1148,6 +1148,64 @@ Fixed after the phase: the block header (`774acf1`), the previews asked again af
 
 **Commits.** `7b7a402`
 
+## Phase 72 — Tasks by hand
+
+**Why.** The Tasks tab of Phases 65 to 71 was a stopwatch, and Miguel stopped trusting it before using it (2026-12-07): "me lo voy a dejar corriendo sin querer y una tarea va a ser monstruosamente larga y siempre tendré que estar arreglando detrás". Time on a task is written by hand, mostly back in time and sometimes ahead. Nothing can be left running, because nothing runs. Validated by Miguel on INT on 2026-12-08, with PROD still his to press.
+
+**Decisions (Miguel, five mockup rounds of 2026-12-07).**
+- No live clocks anywhere: "I'm here", "Also", "Run / Done", "Still here?" and the chip are gone from the page, the API and the CLI. A block always has a start and an end.
+- The page is a tape: one horizontal strip of time in the brass of the year dial, with one lane per task. My blocks are on the upper row of a lane and the machine's on the lower one, striped.
+- My blocks never overlap one another, whatever their tasks. A block of mine can belong to several tasks, and then it is one block that shows on each of their lanes.
+- The machine may overlap anything, except another machine block of its own task. Two of those that overlap become one, from the earlier start to the later end.
+- A block ahead of now is a plan: dashed, and it counts no hours and no money until its time comes. A block that straddles now counts up to now. A submitted task takes no plans, and a task with plans ahead cannot be submitted.
+- After "less is more" (jakub.kr): no fixed pointer, one figure per task, no legend. Motion only on what is rare (a merge, a task deleted, a submit), and none on dragging, picking and scrolling.
+- The client timer's total leaves the page. The API and the CLI keep it.
+
+**After his first looks on INT (2026-12-08).** Each of these landed as its own `bugfix:` commit.
+- An end of a block was hard to grab. The grip is 10px inside the block plus 5px outside it, and the cursor says so before anything is pressed.
+- The tape can be thrown: let go while it moves and it goes on by itself, with the friction of the year dial. Not under reduced motion.
+- The list under the tape is a table with the fields of every block in view on a wide screen, in columns that line up. A phone keeps lines of text, where only the picked one opens.
+- Variant A of three mockups ("Ledger") for that list: the day once as a heading, a block as a plate with a spine in the colour of its task, the kind as an icon and a word that toggles, and the head of the task in one line with one solid button. Day and Split show on the picked row only. This is the style Phase 74 took to other pages.
+- A save that came back late gave the focus to its own block and took it from the one just touched. Focus is now given back only when nothing has it.
+
+**Data.** Migration 0020 closes whatever was running: a machine span that runs is closed at that moment, and my running time becomes a block up to it. The backup is version 12, and a file with live clocks restores to what migrating that database gives. A plan in another currency is saved without an exchange rate and takes the rate of its own day when that day comes. `PUT /tasks/{id}` takes `submitted_at`, which is how the range text corrects it.
+
+**Known limits.**
+- A block entered as hours (no start and end) is not drawn on the tape or listed under it. It still counts.
+- A project's rules (minimum, target, pay) are set by the API and the CLI only. The old page had cards for them.
+- Machine blocks of one task that were already stored overlapping are not merged by the migration. They merge the next time one of them is written.
+- A block of mine cannot cross midnight on the tape (the page says so). A machine block can.
+- In Days and in the day panel, the row of a plan shows its whole hours with no "planned" word. Only the totals leave it out.
+- On a phone the lines of the list still repeat the day on each line.
+- The Tasks page has no screenshot baseline. Its look is held by the geometry audit.
+- Not tried: touch on a real phone (double tap is written, not tested), Android.
+
+**Commits.** `c3ec855`, then `c447a2e`, `df6b63e`, `0a2dfbe`, `990279e`
+
+## Phase 74 — The ledger
+
+**Why.** The list under the Tasks tape got a look of its own on 2026-12-08, and Miguel asked for the same wherever it applies, ahead of the phases already written: "quiero hacer los temas estéticos antes". The phase changes how lists look and nothing else: no figure, no column and no behaviour moves. Validated by Miguel on INT on 2026-12-08.
+
+**Decisions (Miguel, mockups of 2026-12-08).** The rules are in `DESIGN.md` under "The ledger", so the next list is built from them and not from a neighbour.
+- A group is engraved once: its name in brass, a hairline, its sums at the end of the line. No band.
+- A row is a plate with a spine. The colour of the spine says whose the row is, and its pattern says how real it is: solid for counted or paid, striped for an estimate or the machine, dashed for a plan.
+- Weeks, Employee: the spine of a day is green or red by its balance, muted when it is on target, and takes the colour of the day type on a day that is not work.
+- Weeks, Freelance: the line of a week is teal and solid once it is paid out, brass and striped while it is an estimate. A block has the spine of its income source, dashed while it is a plan, and then its money is muted.
+- Days: the freelance blocks of the day are plates with the same spines.
+- Left out on purpose: Dashboard and the Freelance page, which are figures, charts and a calculator.
+
+**Decided while building.** These differ from the mockup.
+- The mockup wrote a day as "Tue 8". The table keeps "2026-12-08 Tue", because the date column is what its sorting and half the suite read.
+- A block entered as hours has a solid spine: it counts whole, so it is not an estimate.
+- On a phone a row is two lines, so the plate and the spine belong to the row and not to its cells.
+
+**Known limits.**
+- A holiday and a partial day are not in the test data. They take the same rule as the other day types.
+- A week with several income sources draws a spine on each source line. The mockup showed one source.
+- The screenshot baselines of Weeks are Linux-only and were redone in this phase.
+
+**Commits.** `5eade17`
+
 ## Archiving a phase
 When Miguel confirms a phase is live: replace its block in `BUILD_PHASES.md` with one row in the
 "Done" table there, and add a summary here in the same docs commit (what was decided, what shipped,

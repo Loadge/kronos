@@ -53,13 +53,15 @@ it for the history of a decision, not by default). This file keeps only open and
 | 57 | Sent and arrived: two lines on a payout, FX renamed DIFF. Superseded by Phase 58 | `1303288`, `f356a6d` |
 | 58 | The chain of accounts: a payout goes through 1 to 4 accounts, set per source by dragging them into boxes; Confirm saves it and ends in the seal | `d50f1d6`, `25c3bea`, `84f6ba2` |
 | 63 | Weeks between 901 and 1279 px: block rows drop Start and End, and Rate and Amount below 1024 px, so the page never scrolls sideways | `7b7a402` |
+| 72 | Tasks by hand: no live clocks; the Tasks page is a tape of time with one lane per task, and under it the picked task's blocks as a ledger | `c3ec855`, `c447a2e`, `df6b63e`, `0a2dfbe`, `990279e` |
+| 74 | The ledger: the look of the Tasks list on Weeks and on the freelance blocks of Days; the style is in `DESIGN.md` | `5eade17` |
 
 ---
 
 ## Open phases
 
 Suggested order (2026-12-03; 31, 32, 33, 34 and 35 built, 34 and 35 confirmed and archived):
-37 to 58 and 63 archived (57 superseded by 58); 65 to 70 (tasks and parallel time) come first, in that order;
+37 to 58, 63, 72 and 74 archived (57 superseded by 58); 65 to 70 (tasks and parallel time) come first, in that order;
 59 is the next large one after them, with 60, 61 and 62 as ideas behind it; 28 after it (Anselmo logs through the
 CLI Phase 32 delivered); 29 any time, and before next October; 36 (the tactile pass) in slices, each one a
 weekend; 30 only if logging from the phone outside the LAN turns out to be common, and after 59.
@@ -294,116 +296,6 @@ stretch is his, the machine's, or nothing. Three things were missing for that, p
 
 **Decided (Miguel, 2026-12-05).** Gaps are not stored: "más simple, igual de intuitivo". The pill is global
 and hides where a page has one side only.
-
-### Phase 72 — Tasks by hand
-
-Tasks stops being a stopwatch (Miguel, 2026-12-07): "me lo voy a dejar corriendo sin querer y una tarea va a
-ser monstruosamente larga y siempre tendré que estar arreglando detrás". Time on a task is written by hand,
-mostly back in time, sometimes ahead. Nothing can be left running, because nothing runs.
-
-**What.**
-- The live clocks go, from the page, the API and the CLI: "I'm here", "Also", "Run / Done" with its three
-  ends, "Still here?" and the chip. A block always has a start and an end. A machine span that is running
-  when the migration runs is closed at that moment, and my running time becomes a block up to it.
-- The page is a tape: one horizontal strip of time that scrolls left and right, in the brass of the year
-  dial, with one lane per task (my blocks on the upper row, the machine's on the lower one, striped). Under
-  it, the task that is picked: one figure (what counts against the target), its range as a text that opens
-  to be typed, Submit, and the list of its blocks as plain lines. Only the picked block shows its fields.
-- A block ahead of now is a plan: drawn dashed, and it counts no hours and no money until its time comes.
-  Then it is a block like any other, without anybody touching it. A block that straddles now counts up to now.
-- My blocks never overlap one another, whatever their tasks. A block of mine can belong to several tasks
-  (a letter chip per task on its row), and then it is one block that shows on each of their lanes.
-- The machine may overlap anything, except another machine block of its own task: two of those that overlap
-  become one, from the earlier start to the later end. This also happens when a block of mine is turned
-  into a machine block over one.
-- A submitted task shows Accepted / Rejected / Reopen and what it pays.
-- The client timer's total leaves the page. The API and the CLI keep it.
-
-**Decided on the mockups (Miguel, 2026-12-07, five rounds).** No live clocks anywhere. Machine may overlap,
-I may not. The future is a plan. Timeline plus list, scrolling, in the dial's style. Then, after "less is
-more" (jakub.kr): no fixed pointer, no "block at pointer", one figure per task, list rows as text, no legend.
-Motion only on what is rare (a merge, a task deleted, a submit); none on dragging, picking and scrolling.
-
-**Variations to prove** (each with a test at the level that fits: rule, API, CLI, page).
-- Overlap of mine: same task, another task, touching ends (allowed), across midnight, a shared block against
-  a block of one of its tasks, moving, resizing, changing kind from machine to mine onto a block of mine.
-- Machine merge: partial, one inside the other, a chain of three, touching ends (not merged), another task
-  (not merged), on create, on move, on resize, on mine turned machine, on a shared block turned machine
-  (it stays on one task), labels that differ.
-- Plans: wholly ahead, straddling now, becoming real as the clock passes, in hours, in money, in the week
-  totals, in the minimum, on a submitted task (refused), submit with plans ahead (refused).
-- Range: before the start, after the submission, the start moved past the first block, a shared block
-  that fits one task and not the other.
-- Migration: nothing running, my time running on one task, on two, a machine running, both, a machine
-  running for days, running time that would overlap a block written by hand, down and up again, a backup
-  of the old version with live clocks restored into the new one.
-- An agent: rebuild a past week, plan tomorrow, refused calls say why, the old live commands are gone
-  and say what to use.
-- The page: empty, one task, five tasks, a block of a few minutes, a task of two weeks, phone width,
-  keyboard only, reduced motion.
-
-**Built (2026-12-07), waiting for Miguel on INT.** Migration 0020 and backup version 12 close whatever was
-running. A plan in another currency is saved without an exchange rate and takes the rate of its own day
-when that day comes. `PUT /tasks/{id}` takes `submitted_at`, which is how the range text corrects it.
-
-**After Miguel's first look on INT (2026-12-08).** Three things, landed as one `bugfix:` commit:
-- An end of a block was hard to grab: the strip was 7px and the cursor never changed. It is 10px inside the
-  block now plus 5px outside it, and the cursor says so before anything is pressed.
-- The tape can be thrown: let go while it moves and it goes on by itself, with the friction of the year dial.
-- The list under the tape is the table of the earlier mockup again: on a wide screen every block has its
-  fields in view (day, start, end, kind, tasks, hours, note), with no need to pick it first. A phone keeps
-  the lines of text, where only the picked one opens.
-
-**Known limits.**
-- A block entered as hours (no start and end) is not drawn on the tape or listed under it; it still counts.
-- A project's rules (minimum, target, pay) are set by the API and the CLI only. The old page had cards for
-  them; the tape does not.
-- Machine blocks of one task that were already stored overlapping are not merged by the migration. They
-  merge the next time one of them is written.
-- A block of mine cannot cross midnight on the tape (the page says so). A machine block can.
-- In Days and in the day panel, the row of a plan shows its whole hours with no "planned" word. Only the
-  totals leave it out.
-- The Tasks page has no screenshot baseline. Its look is held by the geometry audit.
-- Not tried: touch on a real phone (double tap is written, not tested), Android.
-
-### Phase 74 — The ledger
-
-The list under the Tasks tape got a look of its own on 2026-12-08 (a heading per day, a plate with a
-spine per block), and Miguel asked for the same wherever it applies, before the phases already written:
-"quiero hacer los temas estéticos antes". `DESIGN.md` has the style under "The ledger". This phase takes
-it to the lists of Weeks and to the freelance blocks of Days. It changes how they look and nothing else:
-no figure, no column and no behaviour moves.
-
-**What.**
-- Weeks, both modes: a month is engraved once (its name in brass, a hairline, its sums at the end of the
-  line) and no longer a band.
-- Weeks, Employee: a day is a plate with a spine. The spine is green or red by the day's balance, muted
-  when it is on target, and takes the colour of the day type on a day that is not work.
-- Weeks, Freelance: the line of a week is teal and solid once it is paid out, brass and striped while it
-  is an estimate. A block is a plate with the spine of its income source, dashed while it is a plan, and
-  then its money is muted.
-- Days: the freelance blocks of the day are plates with the same spines.
-- On a phone a row is two lines, so the plate and the spine belong to the row, not to its cells.
-
-**Decided on the mockups (Miguel, 2026-12-08).** Variant A of three for Tasks ("Ledger"), then the same
-on mockups of Weeks, Days and the payouts. Left out on purpose: Dashboard and the Freelance page, which
-are figures, charts and a calculator, and the Weeks table keeps its columns and its ISO dates.
-
-**Variations to prove** (in `tests/e2e/test_ledger.py`, on a server with a frozen clock).
-- A day: surplus, deficit, on target, vacation, sick, flex.
-- A month: the label, the hairline between it and the sums, no band.
-- A week of payouts: paid out, estimated.
-- A block: counted, a plan, of a second source, of a week already paid out (its money is an estimate).
-- The blocks of a day in Days: a plan and a block entered as hours.
-- A phone, both modes: the spine is drawn once, nothing scrolls sideways.
-
-**Known limits.**
-- A holiday and a partial day are not in the test data; they take the same rule as the other day types.
-- A week with several income sources draws a spine on each source line; the mockup showed one source.
-- The mockup wrote a day as "Tue 8". The table keeps "2026-12-08 Tue": the date column is what its
-  sorting and half the suite read.
-- The screenshot baselines of Weeks and Days are Linux-only and were redone in this phase; look at them
-  before trusting them.
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
