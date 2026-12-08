@@ -136,14 +136,16 @@ def _centre(loc) -> tuple[float, float]:
 
 
 def _watch_puts(page) -> list[dict]:
-    """The body of every PUT to an /order address that the page sends."""
+    """The body of every PUT to an /order address, once its answer is back: a test that reads the
+    API after it reads what was saved, not what was there while the save was on its way."""
     puts: list[dict] = []
 
-    def seen(req):
+    def seen(response):
+        req = response.request
         if req.method == "PUT" and req.url.endswith("/order"):
             puts.append(json.loads(req.post_data))
 
-    page.on("request", seen)
+    page.on("response", seen)
     return puts
 
 
