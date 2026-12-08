@@ -18,6 +18,22 @@ if ('serviceWorker' in navigator) {
 // (the digits are made as ever, in en-US, and only the two separators change) and every number a person
 // types goes through `parseNum`. The server has the same rules in services/numbers.py; both are tested
 // against tests/fixtures/number_cases.json.
+// ── Sign-in (only when the server runs with KRONOS_AUTH=on) ──────────────────────────────────────
+// The CSRF token of this browser's session: a cookie the page may read and echoes on every write.
+function csrfToken() {
+  const m = document.cookie.match(/(?:^|;\s*)kronos_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+// The session ended (signed out elsewhere, expired, closed from another device): back to the sign-in
+// page, then back here. Once only, however many requests fail at the same time.
+let _signedOutGoing = false;
+function signedOut() {
+  if (_signedOutGoing) return;
+  _signedOutGoing = true;
+  const here = location.pathname + location.search + location.hash;
+  location.assign(here === '/' ? '/login' : '/login?next=' + encodeURIComponent(here));
+}
+
 const NUMBER_FORMATS = {
   'en-US': { group: ',', decimal: '.' },
   'es-ES': { group: '.', decimal: ',' },
@@ -377,11 +393,32 @@ function app() {
       { id: 'projection', group: 'freelance', label: 'Projection', fields: ['freelance_hours_per_week', 'freelance_days_off'] },
       { id: 'currency',   group: 'freelance', label: 'Currency',   fields: [] },
       { id: 'locale',     group: 'general',   label: 'Country', fields: ['country', 'number_format'] },
+      { id: 'security',   group: 'general',   label: 'Security',   fields: [], auth: true },
+      { id: 'access',     group: 'general',   label: 'Access log', fields: [], auth: true },
       { id: 'data',       group: 'general',   label: 'Data',       fields: [] },
     ],
     settingsGroup: localStorage.getItem('k-settings-group') || 'employee',
     settingsActive: 'work',
     _settingsSpy: null,
+
+    // ---------- sign-in (Settings → General → Security) -------------------
+    // GET /api/auth/status; `enabled` stays false (and Security hidden) while the sign-in is off.
+    auth: { enabled: false, signed_in: false, username: '', recovery_codes_left: null, password_known: 0 },
+    sec: {
+      sessions: [], tokens: [], busy: false, msg: '',
+      closeAll: false, includeTokens: false,          // "Close all sessions": the confirm step
+      tokenName: '', newToken: null,                  // a token is shown once, right after it is made
+      tokenScope: 'read',                             // what the next token may do: least first
+      codesOpen: false, codes: null,                  // new recovery codes: the form, then the codes once
+      pwOpen: false,                                  // change the password
+      passkeys: [], pkOpen: false, pkName: '',         // the passkeys, and the "+ Add a passkey" form
+      form: { password: '', code: '', new_password: '', new_password2: '' },
+    },
+
+    // the access log (Settings → General → Access log), newest first, a page at a time
+    accessLog: { events: [], failuresOnly: false, more: false, busy: false },
+    // confirming it's you before a delicate change (the dialog api() opens when asked)
+    confirmBox: { open: false, methods: [], mode: '', password: '', code: '', recovery: '', busy: false, error: '', resolve: null },
 
     // ---------- freelance -----------------------------------------------
     sources: [],          // income sources (archived included; pickers filter)
@@ -600,6 +637,7 @@ function app() {
       this.checkForUpdate();
 
       this.weekStart = this._mondayIso(new Date());
+      this.loadAuth();
       this.loadSettings(); // pre-load so logPreview() has accurate target hours
       this.loadTemplates();
       this.loadSources();  // the freelance tab and the dashboard card exist once a source does
@@ -798,7 +836,10 @@ function app() {
     // =====================================================================
     renderMarkdown(text) {
       if (!text) return '';
-      let s = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      // Quotes too: a note's text is not trusted (a CLI token, a CSV, a restored file), and a
+      // quote in a link would close its href and add attributes (Alpine runs an x-init).
+      let s = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
       s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
       s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -1310,6 +1351,8 @@ function app() {
       { id: 'calc',      label: 'Rate calculator', hint: ''  },
       { id: 'dial',      label: 'Year dial',     hint: 'K'   },
       { id: 'settings',  label: 'Settings',      hint: 'S'   },
+      { id: 'security',  label: 'Security and sessions', hint: '', auth: true },
+      { id: 'signout',   label: 'Sign out',      hint: '',    auth: true },
     ],
 
     openPalette() {
@@ -1325,8 +1368,9 @@ function app() {
 
     filteredCommands() {
       const q = this.palette.query.toLowerCase().trim();
-      if (!q) return this._COMMANDS;
-      return this._COMMANDS.filter(c => c.label.toLowerCase().includes(q));
+      const cmds = this._COMMANDS.filter(c => !c.auth || this.auth.enabled);
+      if (!q) return cmds;
+      return cmds.filter(c => c.label.toLowerCase().includes(q));
     },
 
     paletteNavigate(dir) {
@@ -1339,6 +1383,8 @@ function app() {
       this.closePalette();
       if (cmd.id === 'pdf') { await this.go('days'); this.openPdfModal(); return; }
       if (cmd.id === 'dial') { this.openDial(); return; }
+      if (cmd.id === 'signout') { this.signOut(); return; }
+      if (cmd.id === 'security') { await this.go('settings'); this.settingsJump('security'); return; }
       if (cmd.id === 'calc') { await this.go('freelance'); this.$nextTick(() => document.getElementById('fl-calc')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); return; }
       this.go(cmd.id);
     },
@@ -1544,12 +1590,16 @@ function app() {
     // =====================================================================
     // API client
     // =====================================================================
-    async api(method, path, body) {
+    async api(method, path, body, _confirmed = false) {
       const opts = { method, headers: { Accept: 'application/json' } };
       if (body !== undefined) {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(body);
       }
+      // With the sign-in on, every write carries the session's CSRF token (a cookie the page may
+      // read, echoed in a header another site cannot set). Without it there is no such cookie.
+      const csrf = method !== 'GET' && csrfToken();
+      if (csrf) opts.headers['X-CSRF-Token'] = csrf;
       let res;
       try {
         res = await fetch(path, opts);
@@ -1560,8 +1610,15 @@ function app() {
       // any answer, even an HTTP error, means the server is there; but one that was already on
       // its way when the browser went offline must not hide the banner again
       if (navigator.onLine) this.offline = false;
+      if (res.status === 401) signedOut();
+      // A delicate change asks to confirm it's you first: ask, then send the same request again
+      if (res.status === 403 && res.headers.get('X-Kronos-Confirm') === 'required' && !_confirmed) {
+        if (await this.askConfirm()) return this.api(method, path, body, true);
+        throw Object.assign(new Error('Not confirmed: nothing was changed.'), { status: 403, quiet: true });
+      }
       if (!res.ok) {
         let msg = `${res.status} ${res.statusText}`;
+        let conflicts = null;
         try {
           const data = await res.json();
           if (data.detail) {
@@ -1569,8 +1626,9 @@ function app() {
               ? data.detail
               : data.detail.map(d => `${d.loc?.join('.')}: ${d.msg}`).join('; ');
           }
+          conflicts = data.conflicts || null;
         } catch { /* body wasn't JSON */ }
-        throw Object.assign(new Error(msg), { status: res.status });
+        throw Object.assign(new Error(msg), { status: res.status, conflicts });
       }
       if (res.status === 204) return null;
       return res.json();
@@ -2052,6 +2110,7 @@ function app() {
       const res = await fetch(`/api/entries/${dateStr}`, {
         headers: { Accept: 'application/json' },
       });
+      if (res.status === 401) { signedOut(); return; }
       if (seq !== this._probeSeq) return;  // the answer of an older click: a newer one took over
       if (res.status === 404) return;
       if (!res.ok) { this.error = `${res.status} ${res.statusText}`; return; }
@@ -5120,11 +5179,13 @@ function app() {
       box.style.setProperty('--tick-y', link.offsetTop + 'px');
       box.style.setProperty('--tick-h', link.offsetHeight + 'px');
     },
-    settingsSections(group = this.settingsGroup) { return this.SETTINGS_SECTIONS.filter(s => s.group === group); },
+    // (Security is there only when the sign-in is on.)
+    settingsSections(group = this.settingsGroup) { return this.SETTINGS_SECTIONS.filter(s => s.group === group && (!s.auth || this.auth.enabled)); },
     settingsGroupLabel() { return this.SETTINGS_GROUPS.find(g => g.id === this.settingsGroup)?.label || ''; },
     // What the Freelance group shows that the config does not carry: the sources, the year's
     // tax inputs and the ECB rate (asked for here because this view shows it).
     loadSettingsGroupData() {
+      if (this.settingsGroup === 'general' && this.auth.enabled) this.loadSecurity();
       if (this.settingsGroup !== 'freelance') return;
       this.loadSources();
       this.loadTaxYear(this.taxYear);
@@ -5379,12 +5440,19 @@ function app() {
       }
 
       const count = payload.entries?.length ?? 0;
-      const msg = `Restore ${count} entr${count === 1 ? 'y' : 'ies'} from "${file.name}"?\n\nAll current entries will be wiped first. This cannot be undone.`;
+      const out = this.auth.enabled ? '\n\nEvery device will be signed out (this one too) and every CLI token revoked: you sign in again afterwards.' : '';
+      const msg = `Restore ${count} entr${count === 1 ? 'y' : 'ies'} from "${file.name}"?\n\nAll current entries will be wiped first. This cannot be undone.${out}`;
       if (!confirm(msg)) return;
 
       this.error = null;
       try {
         const result = await this.api('POST', '/api/restore', payload);
+        if (result.signed_out) {
+          // the restore closed every session, this one too: say so on the sign-in page
+          sessionStorage.setItem('k-login-note', `Restored ${result.restored_entries} entries. Every device was signed out and ${result.revoked_tokens} CLI token${result.revoked_tokens === 1 ? ' was' : 's were'} revoked: sign in again.`);
+          location.assign('/login');
+          return;
+        }
         this._resetCachedViews();
         await this.loadSettings();
         await this.loadSources();
@@ -5423,6 +5491,261 @@ function app() {
       } catch (err) {
         this.error = `Import failed: ${err.message}`;
       }
+    },
+
+    // =====================================================================
+    // confirming it's you (delicate changes)
+    // =====================================================================
+    async askConfirm() {
+      let st;
+      try { st = await this.api('GET', '/api/auth/confirm'); } catch { return false; }
+      if (st.confirmed) return true;
+      const pk = st.methods.includes('passkey') && this.pkSupported();
+      const mode = pk ? 'passkey' : st.methods.includes('password_code') ? 'password_code' : 'password_recovery';
+      this.confirmBox = { open: true, methods: st.methods, mode, password: '', code: '', recovery: '', busy: false, error: '', resolve: null };
+      this.$nextTick(() => document.querySelector('.confirm-box input, .confirm-box .confirm-passkey')?.focus());
+      return new Promise(resolve => { this.confirmBox.resolve = resolve; });
+    },
+    confirmDone(ok) {
+      const resolve = this.confirmBox.resolve;
+      this.confirmBox.open = false;
+      this.confirmBox.resolve = null;
+      this.confirmBox.password = this.confirmBox.code = this.confirmBox.recovery = '';
+      if (resolve) resolve(ok);
+    },
+    async confirmWithPasskey() {
+      const box = this.confirmBox;
+      box.busy = true; box.error = '';
+      try {
+        const begun = await this.api('POST', '/api/auth/confirm/passkey/begin');
+        let credential;
+        try { credential = await window.KronosPasskeys.get(begun.options); } catch (err) { throw new Error(window.KronosPasskeys.explain(err)); }
+        await this.api('POST', '/api/auth/confirm/passkey/complete', { handle: begun.handle, credential });
+        this.confirmDone(true);
+      } catch (e) { box.error = e.message; } finally { box.busy = false; }
+    },
+    async confirmWithPassword() {
+      const box = this.confirmBox;
+      const body = { password: box.password };
+      if (box.mode === 'password_code') body.code = box.code.replace(/\s+/g, '');
+      else body.recovery_code = box.recovery.trim();
+      box.busy = true; box.error = '';
+      try {
+        await this.api('POST', '/api/auth/confirm', body);
+        this.confirmDone(true);
+      } catch (e) { box.error = e.message; box.code = ''; } finally { box.busy = false; }
+    },
+
+    // =====================================================================
+    // sign-in: Settings → General → Security
+    // =====================================================================
+    async loadAuth() {
+      try {
+        const st = await this.api('GET', '/api/auth/status');
+        this.auth = { enabled: !!st.enabled, signed_in: !!st.signed_in, username: st.username || '', recovery_codes_left: st.recovery_codes_left ?? null, password_known: st.password_known || 0 };
+      } catch { return; }
+      // failed attempts since the last visit: said once, right after signing in
+      const failed = Number(sessionStorage.getItem('k-login-failures') || 0);
+      sessionStorage.removeItem('k-login-failures');
+      if (failed) this.showToast(`${failed} failed sign-in attempt${failed === 1 ? '' : 's'} since your last visit · see the access log`, 'deficit');
+      // signed in with a recovery code: say how many are left, once
+      const left = sessionStorage.getItem('k-recovery-left');
+      if (left !== null) {
+        sessionStorage.removeItem('k-recovery-left');
+        this.showToast(`Signed in with a recovery code · ${left} left`, Number(left) <= 3 ? 'deficit' : 'neutral');
+      }
+      if (this.tab === 'settings' && this.settingsGroup === 'general' && this.auth.enabled) this.loadSecurity();
+    },
+    async loadSecurity() {
+      try {
+        const [sessions, tokens, passkeys, st] = await Promise.all([
+          this.api('GET', '/api/auth/sessions'),
+          this.api('GET', '/api/auth/tokens'),
+          this.api('GET', '/api/auth/passkeys'),
+          this.api('GET', '/api/auth/status'),
+        ]);
+        this.sec.sessions = sessions;
+        this.sec.tokens = tokens;
+        this.sec.passkeys = passkeys;
+        this.auth.recovery_codes_left = st.recovery_codes_left ?? null;
+        this.auth.password_known = st.password_known || 0;
+      } catch (e) { this.error = e.message; }
+      this.logLoad(true);
+    },
+    // ── passkeys ──
+    pkSupported() { return !!window.KronosPasskeys?.supported(); },
+    async secAddPasskey() {
+      const name = this.sec.pkName.trim();
+      if (!name) return;
+      this.sec.busy = true;
+      try {
+        const begun = await this.api('POST', '/api/auth/passkeys/register/begin', { name });
+        let credential;
+        try {
+          credential = await window.KronosPasskeys.create(begun.options);
+        } catch (err) {
+          throw new Error(window.KronosPasskeys.explain(err));
+        }
+        const added = await this.api('POST', '/api/auth/passkeys/register/complete', { handle: begun.handle, credential });
+        this.sec.passkeys = [...this.sec.passkeys, added];
+        this.sec.pkOpen = false;
+        this.sec.pkName = '';
+        this.secResetForm();
+        this.showToast(`Passkey “${added.name}” added`, 'neutral');
+        this.logLoad(true);
+      } catch (e) { if (!e.quiet) this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    async secRemovePasskey(p) {
+      if (!confirm(`Remove the passkey “${p.name}”? It will no longer sign you in.`)) return;
+      this.sec.busy = true;
+      try {
+        await this.api('DELETE', `/api/auth/passkeys/${p.id}`);
+        this.sec.passkeys = this.sec.passkeys.filter(x => x.id !== p.id);
+        this.showToast(`Removed “${p.name}”`, 'neutral');
+        this.logLoad(true);
+      } catch (e) { this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    // ── the access log ──
+    async logLoad(reset = false) {
+      const L = this.accessLog;
+      if (L.busy) return;
+      L.busy = true;
+      const size = 40;
+      const before = !reset && L.events.length ? `&before=${L.events[L.events.length - 1].id}` : '';
+      try {
+        const page = await this.api('GET', `/api/auth/events?limit=${size}${before}${L.failuresOnly ? '&failures=true' : ''}`);
+        L.events = reset ? page : [...L.events, ...page];
+        L.more = page.length === size;
+      } catch (e) { this.error = e.message; } finally { L.busy = false; }
+    },
+    // the ledger (DESIGN.md): rows of one local day under one engraved heading, newest first
+    ledDays(rows) {
+      const out = [];
+      for (const r of rows) {
+        const d = new Date(r.at), key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+        if (!out.length || out[out.length - 1].key !== key) {
+          out.push({ key, items: [], day: d.toLocaleDateString(this.dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) });
+        }
+        out[out.length - 1].items.push(r);
+      }
+      return out;
+    },
+    ledTime(iso) { return iso ? new Date(iso).toTimeString().slice(0, 5) : ''; },
+    // the spine of an access-log row: a way in (surplus), a refusal (deficit), or a way out (muted)
+    logSide(e) {
+      if (!e.ok) return 'is-refused';
+      return /sign_out|closed|revoked|removed|restore_signed_out/.test(e.kind) ? 'is-out' : 'is-in';
+    },
+    logMachine(e) { return e.kind === 'token_used' || e.kind === 'server_command'; },
+    logWho(e) {
+      if (e.kind === 'token_used') return (e.detail || 'token').replace(/ \(.*\)$/, '');
+      if (e.kind === 'server_command') return 'server';
+      return e.username || 'unknown';
+    },
+    logWhere(e) {
+      return [e.ip, e.user_agent ? this.secDevice(e.user_agent) : null].filter(Boolean).join(' · ') || '—';
+    },
+    // "Firefox on Linux" out of a user-agent string: enough to tell two browsers apart.
+    secDevice(ua) {
+      if (!ua) return 'Unknown device';
+      if (/kronos-cli/i.test(ua)) return 'Kronos CLI';
+      const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
+        : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl|python|httpx/i.test(ua) ? 'Script' : 'Browser';
+      const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS'
+        : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+      return os ? `${browser} on ${os}` : browser;
+    },
+    // "2026-12-03T10:12:00Z" → "3 Dec 2026, 11:12" in the browser's time zone
+    secWhen(iso) {
+      if (!iso) return 'never';
+      const d = new Date(iso);
+      return d.toLocaleDateString(this.dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + d.toTimeString().slice(0, 5);
+    },
+    async signOut() {
+      try { await this.api('POST', '/api/auth/logout'); } catch { /* gone already */ }
+      // what the service worker kept of this session goes with it
+      try {
+        if ('caches' in window) await Promise.all((await caches.keys()).map(k => caches.delete(k)));
+      } catch { /* nothing to clear */ }
+      location.assign('/login');
+    },
+    async secCloseSession(s) {
+      this.sec.busy = true;
+      try {
+        const out = await this.api('DELETE', `/api/auth/sessions/${s.id}`);
+        if (out.signed_out) { location.assign('/login'); return; }
+        this.sec.sessions = this.sec.sessions.filter(x => x.id !== s.id);
+        this.showToast('Signed out that device', 'neutral');
+      } catch (e) { this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    async secCloseAll() {
+      this.sec.busy = true;
+      try {
+        await this.api('POST', '/api/auth/sessions/close-all', { include_tokens: this.sec.includeTokens });
+        location.assign('/login');
+      } catch (e) { this.error = e.message; this.sec.busy = false; }
+    },
+    async secCreateToken() {
+      const name = this.sec.tokenName.trim();
+      if (!name) return;
+      this.sec.busy = true;
+      try {
+        const out = await this.api('POST', '/api/auth/tokens', { name, scope: this.sec.tokenScope });
+        this.sec.newToken = out;
+        this.sec.tokenName = '';
+        this.sec.tokenScope = 'read';
+        this.sec.tokens = [...this.sec.tokens, out];
+      } catch (e) { this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    async secRevokeToken(t) {
+      this.sec.busy = true;
+      try {
+        await this.api('DELETE', `/api/auth/tokens/${t.id}`);
+        this.sec.tokens = this.sec.tokens.filter(x => x.id !== t.id);
+        if (this.sec.newToken?.id === t.id) this.sec.newToken = null;
+        this.showToast(`Revoked “${t.name}”`, 'neutral');
+      } catch (e) { this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    async secCopy(text) {
+      try { await navigator.clipboard.writeText(text); this.showToast('Copied', 'neutral'); } catch { this.error = 'Copy failed: select the text and copy it by hand.'; }
+    },
+    secResetForm() { this.sec.form = { password: '', code: '', new_password: '', new_password2: '' }; },
+    secOpenOnly(which) {  // one confirmation form open at a time: they share the password and code
+      this.sec.codesOpen = which === 'codes';
+      this.sec.pwOpen = which === 'password';
+      this.sec.pkOpen = which === 'passkey';
+      this.secResetForm();
+    },
+    async secNewCodes() {
+      this.sec.busy = true;
+      try {
+        const out = await this.api('POST', '/api/auth/recovery-codes');
+        this.sec.codes = out.recovery_codes;
+        this.sec.codesOpen = false;
+        this.auth.recovery_codes_left = out.recovery_codes.length;
+        this.secResetForm();
+      } catch (e) { if (!e.quiet) this.error = e.message; } finally { this.sec.busy = false; }
+    },
+    secDownloadCodes() {
+      const text = `Kronos recovery codes (${location.host}) — each works once\n\n${(this.sec.codes || []).join('\n')}\n`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      a.download = 'kronos-recovery-codes.txt';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+    },
+    async secChangePassword() {
+      const f = this.sec.form;
+      if (f.new_password !== f.new_password2) { this.error = 'The two new passwords are not the same.'; return; }
+      this.sec.busy = true;
+      try {
+        const out = await this.api('POST', '/api/auth/password', { new_password: f.new_password });
+        this.sec.pwOpen = false;
+        this.secResetForm();
+        this.showToast(out.closed_sessions ? `Password changed · ${out.closed_sessions} other session${out.closed_sessions === 1 ? '' : 's'} signed out` : 'Password changed', 'neutral');
+        this.loadSecurity();
+      } catch (e) { if (!e.quiet) this.error = e.message; } finally { this.sec.busy = false; }
     },
 
     async wipeData() {

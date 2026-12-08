@@ -473,7 +473,10 @@ class TestGoingDown:
 class TestARunCutShort:
     def test_the_next_one_finishes_the_job(self):
         """The columns are gone but the revision still says 0013 (a run cut short after the last
-        step): the next run finds nothing to give, nothing to drop, and ends at 0014."""
+        step): the next run finds nothing to give, nothing to drop, and ends at 0014.
+
+        Pinned to 0014 rather than "head": a run cut short inside 0014 never reached the
+        migrations after it, so their tables cannot exist yet."""
         engine = _no_legs_db("0014")
         legs = _legs(engine)
         with engine.begin() as conn:

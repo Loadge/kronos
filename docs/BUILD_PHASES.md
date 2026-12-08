@@ -70,7 +70,25 @@ from the phone outside the LAN turns out to be common, and after 59.
 
 ### Phase 59 — Kronos away from home (planned 2026-11-11)
 
-**Status (2026-12-04).** Built outside this repo, in a separate working copy, between 2026-12-02 and 12-04. It is still to be brought back here, from a session in `software`, once Phase 69 has landed, so the two lines of work do not collide. Until then nothing of it is in `master`.
+**Status (2026-12-08).** Built outside this repo between 2026-12-02 and 12-04, and brought back on 2026-12-08 on top of Phase 74. It is on INT, waiting for confirmation. Off by default: PROD only changes when `KRONOS_AUTH=on` is set there.
+
+What entered, and the decisions the phase left open:
+- Signing in is a user name, a password and the code of an authenticator app (TOTP), or a passkey with its PIN. Ten single-use recovery codes are the way back without the phone.
+- The delicate changes (new recovery codes, a new password, a passkey, a CLI token) ask you to confirm it's you again, with the strongest way you have.
+- A backup never carries a user, a secret, a session or a token, and a file that holds one is refused. A restore signs every browser out and revokes every CLI token in the same transaction as the data; the enrollment stays. The file format did not change, so the backup stays at version 12.
+- The authenticator's secret is sealed with AES-GCM under a key kept outside the database (`KRONOS_SECRET_KEY` or a key file).
+- CLI tokens are read only or read and write, chosen for good when made. `bin/kronos.py` takes them from `KRONOS_<TARGET>_TOKEN`.
+
+Hardening added on the way back, each with a test that goes red without it:
+- A note no longer turns a quote inside a link into attributes of the link (it could run script in the page).
+- Failed sign-ins under a name that does not exist pause only those attempts, never the owner's.
+- With the key missing, any sign-in with a code answers 503 before the password is checked, so the answer no longer tells a right password from a wrong one.
+- A code or a recovery code is spent once, even by two requests at the same time.
+- The service worker keeps only the page itself, and signing out clears what it kept.
+- The CLI does not follow a redirect, so the token only goes to the address it was given.
+- `KRONOS_FORWARDED_ALLOW_IPS` says whose forwarded headers to believe (default `*`, as before).
+
+Known limits: CLI tokens never expire (revoke them in Settings); deleting all data or restoring a backup does not ask you to confirm it's you. Turning it on in PROD needs `KRONOS_AUTH=on`, `KRONOS_COOKIE_SECURE=true` and `KRONOS_FORWARDED_ALLOW_IPS` set to NPM's address.
 
 **Why.** Kronos trusts the network: there is no sign-in, and the CLI of Phase 32 and the chat bot write to PROD with
 nothing but a URL. Logging from the phone outside the LAN (Phase 30) needs the app to be reachable from outside, and

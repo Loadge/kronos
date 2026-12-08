@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up the sign-in · Kronos</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#17140f">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/vendor/pico.min.css?v={{ vendor_v }}">
+  <link rel="stylesheet" href="/static/styles.css?v={{ build }}">
+  <script src="/static/auth.js?v={{ build }}" defer></script>
+</head>
+<body>
+<main class="container auth-page">
+  <img class="auth-logo" src="/static/icon-192.png" alt="" width="80" height="80">
+  <h1>Set up the sign-in</h1>
+  <ol class="auth-steps" aria-label="Steps">
+    <li data-step-mark="1" class="on">You</li>
+    <li data-step-mark="2">Authenticator</li>
+    <li data-step-mark="3">Recovery codes</li>
+  </ol>
+
+  <!-- 1. the setup code from the server's log, a name and a password -->
+  <form class="auth-card" id="setup-1" novalidate>
+    <p class="muted">The server printed a one-time setup code in its log when it started
+      (<code>docker logs kronos</code>). It proves you run this Kronos.</p>
+    <label>Setup code
+      <input name="setup_code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" class="metric" required autofocus>
+    </label>
+    <label>User name
+      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label>Password <small class="muted">at least 10 characters</small>
+      <input name="password" type="password" autocomplete="new-password" minlength="10" required>
+    </label>
+    <label>Password again
+      <input name="password2" type="password" autocomplete="new-password" minlength="10" required>
+    </label>
+    <p class="auth-error" role="alert" aria-live="assertive"></p>
+    <button type="submit" class="btn-action btn-action--block">Continue</button>
+  </form>
+
+  <!-- 2. scan the QR code, type the code it shows -->
+  <form class="auth-card" id="setup-2" hidden novalidate>
+    <p class="muted">Scan this with an authenticator app (Google Authenticator, Aegis, 1Password, Bitwarden…), then type the code it shows.</p>
+    <img class="auth-qr" alt="QR code for the authenticator app" width="220" height="220">
+    <details class="auth-secret">
+      <summary>Can't scan? Type this key instead</summary>
+      <code class="metric" data-secret></code>
+    </details>
+    <label>Code from the app
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" placeholder="123 456" class="metric" required>
+    </label>
+    <p class="auth-error" role="alert" aria-live="assertive"></p>
+    <button type="submit" class="btn-action btn-action--block">Confirm</button>
+  </form>
+
+  <!-- 3. the recovery codes, shown once -->
+  <section class="auth-card" id="setup-3" hidden>
+    <p>These ten codes get you in if you lose the phone. Each works once. <strong>They are shown only now:</strong> keep them somewhere safe, away from the phone.</p>
+    <ol class="auth-codes metric" data-codes></ol>
+    <div class="auth-row">
+      <button type="button" class="secondary outline" data-download-codes>↓ Download</button>
+      <button type="button" class="secondary outline" data-copy-codes>Copy</button>
+    </div>
+    <label class="auth-check"><input type="checkbox" data-saved-codes> I have saved them</label>
+    <button type="button" class="btn-action btn-action--block" data-finish disabled>Open Kronos</button>
+  </section>
+</main>
+</body>
+</html>

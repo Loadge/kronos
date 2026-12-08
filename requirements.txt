@@ -11,3 +11,10 @@ jinja2>=3.1
 # (e.g. Windows). Linux/Docker ships tz data at the OS level, but carrying this
 # wheel costs <1 MB and makes the app work everywhere out of the box.
 tzdata>=2024.1
+# QR code of the authenticator secret on the sign-in's enrollment page (pure Python, no deps)
+segno>=1.6
+# AES-256-GCM for the authenticator secret at rest (services/secretbox.py): the audited library,
+# not home-made crypto
+cryptography>=42
+# Passkeys (WebAuthn): Yubico's own server library, verifies what the browser and the key sign
+fido2>=2.0

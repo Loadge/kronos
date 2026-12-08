@@ -89,3 +89,35 @@ class TestWipeAllData:
         second = client.delete("/api/data")
         assert second.status_code == 200
         assert second.json() == {"deleted_entries": 0, "deleted_plans": 0, "deleted_blocks": 0}
+
+
+class TestNoOrphanedBreaks:
+    """Before: wipe and seed deleted the days but left their breaks to the database's cascade,
+    which a connection without PRAGMA foreign_keys (this test engine) never runs."""
+
+    def _breaks(self, db_session) -> int:
+        from app.models import Break
+        from sqlalchemy import func, select
+
+        db_session.expire_all()
+        return db_session.scalar(select(func.count()).select_from(Break))
+
+    def test_wipe_takes_the_breaks(self, client, work_body, db_session):
+        assert client.post("/api/entries", json=work_body()).status_code == 201
+        assert self._breaks(db_session) == 1
+        assert client.delete("/api/data").status_code == 200
+        assert self._breaks(db_session) == 0
+
+    def test_seed_replaces_the_breaks(self, client, work_body, db_session):
+        client.post("/api/entries", json=work_body(date="2020-01-06"))
+        client.post("/api/data/seed")
+        from app.models import Break
+        from sqlalchemy import select
+
+        db_session.expire_all()
+        assert date_of_2020 not in {
+            b.entry_date.isoformat() for b in db_session.scalars(select(Break))
+        }
+
+
+date_of_2020 = "2020-01-06"

@@ -20,3 +20,8 @@ README.md
 kronos.env
 backups
 kronos_backup_*.json
+# local scratch (screenshots, logs, throwaway databases)
+.artifacts
+# a local key must never be baked into an image
+keys
+*.key

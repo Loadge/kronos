@@ -156,7 +156,7 @@ class TestReads:
         out = run("targets", check=True).stdout
         assert out.count(base_url) == 3
         doc = json.loads(run("targets", "--json", check=True).stdout)
-        assert doc["prod"] == {"url": base_url, "source": "env"}
+        assert doc["prod"] == {"url": base_url, "source": "env", "token": "unset"}
 
 
 # ---------- log -------------------------------------------------------------

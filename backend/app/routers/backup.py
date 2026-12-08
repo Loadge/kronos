@@ -3,6 +3,17 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
+Who may sign in is not data, and a backup never carries it: no user, password, authenticator
+secret (sealed or not), key, session, CLI token or recovery code is written, and a file that holds
+any of them is refused (``RestoreIn``). Restored on another machine, the data meets that machine's
+own enrollment, or none: you enroll there yourself.
+
+A restore replaces everything a signed-in browser or a CLI token was looking at, so it **signs
+every browser out and revokes every CLI token** — the caller's own too — in the same transaction
+as the data (both happen, or neither). The enrollment itself (password, authenticator, recovery
+codes) stays: it belongs to this machine, not to the file. The answer says how many of each went,
+and with the sign-in on it clears the caller's cookies.
+
 The backup format is intentionally simple (version 12):
 {
   "version": 12,
@@ -108,14 +119,17 @@ import json
 from datetime import UTC, datetime, time
 from datetime import date as date_
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app import config
 from app.database import get_session
 from app.models import (  # Break imported for explicit pre-delete
     Account,
+    AuthApiToken,
+    AuthSession,
     Break,
     ClientTimerDay,
     FreelanceBlock,
@@ -140,7 +154,7 @@ from app.schemas import (
     FreelancePayoutBackup,
     RestoreIn,
 )
-from app.services import chains, countries, numbers, plan, task_range
+from app.services import access_log, chains, countries, numbers, plan, task_range
 from app.services import tasks as task_math
 from app.services.clock import local_today
 from app.services.computations import DailyTargetSchedule
@@ -487,8 +501,10 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
 @router.post("/restore", status_code=200)
 def restore_backup(
     payload: RestoreIn,
+    request: Request,
+    response: Response,
     session: Session = Depends(get_session),
-) -> dict[str, int]:
+) -> dict[str, int | bool]:
     """Wipe the current entry set and reimport from a backup payload.
 
     Settings are also restored when ``payload.settings`` is present.
@@ -912,5 +928,28 @@ def restore_backup(
         if "number_format" in given and numbers.valid(payload.settings.number_format):
             set_number_format(session, payload.settings.number_format)
 
+    # Everyone out, with the data and in the same commit: no session or token outlives the state
+    # it was opened on. The enrollment stays (see the module docstring).
+    closed = session.execute(delete(AuthSession)).rowcount or 0
+    revoked = session.execute(delete(AuthApiToken)).rowcount or 0
+    if closed or revoked or config.auth_enabled():
+        who = getattr(request.state, "auth", None)
+        access_log.record(
+            session, "restore_signed_out", request=request,
+            username=who.username if who else None,
+            detail=f"{len(payload.entries)} entries restored; {closed} session(s) closed, "
+            f"{revoked} CLI token(s) revoked",
+        )  # fmt: skip
     session.commit()
-    return {"restored_entries": len(payload.entries)}
+    signed_out = config.auth_enabled()
+    if signed_out:
+        from app.routers.auth import clear_session_cookies  # noqa: PLC0415 — no import cycle
+
+        clear_session_cookies(response, request)
+        response.headers["Cache-Control"] = "no-store"
+    return {
+        "restored_entries": len(payload.entries),
+        "closed_sessions": closed,
+        "revoked_tokens": revoked,
+        "signed_out": signed_out,
+    }

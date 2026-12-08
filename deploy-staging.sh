@@ -78,11 +78,12 @@ if ! command -v python &>/dev/null; then
   echo "✗  python is not on PATH — smoke test SKIPPED. Staging is UNVERIFIED." >&2
   exit 1
 fi
+# With the staging sign-in on, put one of its CLI tokens in KRONOS_SMOKE_TOKEN.
 if ! python bin/smoke.py "$URL"; then
   echo "✗  Smoke test FAILED — check: docker logs $CONTAINER" >&2
   exit 1
 fi
-if ! KRONOS_LOCAL_URL="$URL" python bin/kronos.py check; then
+if ! KRONOS_LOCAL_URL="$URL" KRONOS_LOCAL_TOKEN="${KRONOS_SMOKE_TOKEN:-}" python bin/kronos.py check; then
   echo "✗  kronos check FAILED — the CLI's reads do not work against $URL" >&2
   exit 1
 fi

@@ -4,11 +4,15 @@
 * The ORM models and the Alembic migrations describe the same schema: running every
   migration on an empty database must leave nothing for autogenerate to add.
 * No file mixes line endings (the repo is CRLF, a few scripts are deliberately LF).
+* Every third-party package the code imports is declared: the server's in ``requirements.txt``
+  (the only file the runtime image installs), the tests' and tools' in ``requirements-dev.txt``.
 """
 
 from __future__ import annotations
 
+import ast
 import re
+import sys
 from pathlib import Path
 
 from alembic.autogenerate import compare_metadata
@@ -82,3 +86,69 @@ class TestMigrationsMatchModels:
         assert diff == [], "models and migrations differ — write a migration:\n" + "\n".join(
             str(d) for d in diff
         )
+
+
+class TestDependenciesAreDeclared:
+    """An import that works only because something else happened to install it breaks the day
+    that something goes (``PIL`` came in through a Playwright plugin, never declared)."""
+
+    LOCAL = {"app", "tests", "seed"}
+    # import name -> the distribution that provides it, where the two differ
+    ALIASES = {"PIL": "pillow", "yaml": "pyyaml"}
+    # imported directly but pinned by the framework that depends on them
+    VIA = {"starlette": "fastapi", "pydantic": "fastapi"}
+
+    @staticmethod
+    def _declared(*files: str) -> set[str]:
+        names: set[str] = set()
+        for name in files:
+            for line in (REPO / name).read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if not line or line.startswith("-"):
+                    continue
+                names.add(re.split(r"[\[<>=!~ ;]", line, maxsplit=1)[0].lower().replace("_", "-"))
+        return names
+
+    def _imports(self, *dirs: str) -> dict[str, str]:
+        """Top-level third-party module -> the first file importing it (inside functions too)."""
+        found: dict[str, str] = {}
+        for d in dirs:
+            for p in sorted((REPO / d).rglob("*.py")):
+                if "__pycache__" in p.parts:
+                    continue
+                for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                    if isinstance(node, ast.Import):
+                        mods = [a.name for a in node.names]
+                    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                        mods = [node.module]
+                    else:
+                        continue
+                    for mod in mods:
+                        top = mod.split(".")[0]
+                        if (
+                            top in sys.stdlib_module_names
+                            or top in self.LOCAL
+                            or top == "__future__"
+                        ):
+                            continue
+                        found.setdefault(top, str(p.relative_to(REPO)))
+        return found
+
+    def _missing(self, imports: dict[str, str], declared: set[str]) -> list[str]:
+        missing = []
+        for mod, where in sorted(imports.items()):
+            dist = self.VIA.get(mod, self.ALIASES.get(mod, mod)).lower().replace("_", "-")
+            if dist not in declared:
+                missing.append(f"{mod} (as {dist!r}, first imported in {where})")
+        return missing
+
+    def test_the_server_needs_only_requirements_txt(self):
+        missing = self._missing(
+            self._imports("backend", "alembic"), self._declared("requirements.txt")
+        )
+        assert not missing, "add to requirements.txt:\n" + "\n".join(missing)
+
+    def test_tests_and_tools_are_covered_by_the_dev_requirements(self):
+        declared = self._declared("requirements.txt", "requirements-dev.txt")
+        missing = self._missing(self._imports("tests", "bin"), declared)
+        assert not missing, "add to requirements-dev.txt:\n" + "\n".join(missing)

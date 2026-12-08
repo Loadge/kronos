@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_session
 from app.models import (
+    Break,
     ClientTimerDay,
     DayType,
     FreelanceBlock,
@@ -39,6 +40,9 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     calling this endpoint.  The endpoint itself has no soft-delete or
     dry-run mode — it is immediate and irreversible.
     """
+    # the breaks first: never rely on the database's cascade (a connection without
+    # PRAGMA foreign_keys would leave them behind, orphaned)
+    session.execute(delete(Break))
     result = session.execute(delete(WorkEntry))
     plans = session.execute(delete(Plan))
     # What hangs from a task first, then the tasks: never rely on the database's cascade.
@@ -71,6 +75,7 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     from seed import build_entries, build_freelance, build_plans  # noqa: PLC0415
 
     # Wipe first so re-seeding doesn't hit duplicate-PK errors.
+    session.execute(delete(Break))
     session.execute(delete(WorkEntry))
     session.execute(delete(Plan))
     session.execute(delete(PayoutLeg))

@@ -40,11 +40,15 @@ COPY --chown=kronos:kronos alembic /app/alembic
 COPY --chown=kronos:kronos alembic.ini /app/alembic.ini
 COPY --chown=kronos:kronos entrypoint.sh /app/entrypoint.sh
 
+# /app/keys holds the key that encrypts the authenticator secret; compose mounts a volume of its
+# own there, apart from /app/data, so a copy of the database never carries its key.
 RUN chmod +x /app/entrypoint.sh \
-    && mkdir -p /app/data \
-    && chown -R kronos:kronos /app/data
+    && mkdir -p /app/data /app/keys \
+    && chown -R kronos:kronos /app/data /app/keys \
+    && chmod 700 /app/keys
 
 ENV KRONOS_DATA_DIR=/app/data \
+    KRONOS_SECRET_KEY_FILE=/app/keys/kronos.key \
     TZ=Europe/Madrid \
     APP_PORT=8765
 

@@ -11,6 +11,11 @@ env/
 
 # App data (the SQLite directory at the root; backend/app/data holds versioned tables)
 /data/
+# The key that encrypts the authenticator secret (never in git, never next to a db copy)
+/keys/
+*.key
+*.key.new
+*.key.old-*
 *.db
 *.db-wal
 *.db-shm

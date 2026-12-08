@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import sys
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -18,10 +20,13 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
+from app import config
+from app.auth_gate import AuthGateMiddleware, db_session
 from app.config import STATIC_DIR, TEMPLATES_DIR
 from app.routers import (
     admin,
     analytics,
+    auth,
     backup,
     clock,
     currencies,
@@ -40,12 +45,57 @@ from app.routers import (
 from app.routers import (
     templates as templates_router,
 )
+from app.services import auth as auth_service
 from app.version import APP_VERSION, compute_build_id
+
+
+@contextlib.asynccontextmanager
+async def lifespan(fastapi_app: FastAPI):
+    """With the sign-in on and nobody enrolled yet, print the one-time setup code at boot, so it
+    is in the log before anybody opens /setup. A database that is not migrated yet says nothing
+    here (the entrypoint migrates first; /setup prints the code later if it must)."""
+    if config.auth_enabled():
+        try:
+            with db_session(fastapi_app) as db:
+                enrolled = auth_service.is_enrolled(db)
+        except Exception:  # noqa: BLE001 — a missing table must not stop the server
+            enrolled = True
+        if not enrolled:
+            auth_service.setup_code()
+        else:
+            _check_the_secret(fastapi_app)
+    yield
+
+
+def _check_the_secret(fastapi_app: FastAPI) -> None:
+    """Seal an authenticator secret stored in clear (enrolled before the encryption), and say in
+    the log, loudly, when the key cannot open the stored secret. Never stops the server: the
+    recovery codes still work, and the message says what to do."""
+    try:
+        with db_session(fastapi_app) as db:
+            sealed = auth_service.seal_plaintext_secrets(db)
+            report = auth_service.key_report(db)
+    except auth_service.KeyProblem as exc:
+        print(f"Kronos: WARNING: {exc}", file=sys.stderr, flush=True)
+        return
+    except Exception:  # noqa: BLE001 — a database not migrated yet says nothing here
+        return
+    if sealed:
+        print(
+            f"Kronos: sealed {sealed} authenticator secret(s) with the key at {report['location']}",
+            file=sys.stderr,
+            flush=True,
+        )
+    for word in ("problem", "warning"):
+        if report.get(word):
+            print(f"Kronos: WARNING: {report[word]}", file=sys.stderr, flush=True)
+
 
 app = FastAPI(
     title="Kronos",
     description="Personal hours tracker",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # app.js alone is ~130 KB and a year of entries is a few hundred KB of JSON: gzip cuts
@@ -160,12 +210,20 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+# The sign-in gate (a no-op unless KRONOS_AUTH=on). Inside the security headers, so a 401 or a
+# redirect to /login carries them too; outside gzip and the routes, so nothing runs before it.
+app.add_middleware(AuthGateMiddleware, fastapi_app=app)
+
 # Added last, so it is the outermost layer and also covers the responses of the others.
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
+# what the sign-in pages (routers/auth.py) need to link the same fingerprinted assets
+app.state.vendor_v = VENDOR_VERSION
+app.state.build_id = BUILD_ID
 
+app.include_router(auth.router)
 app.include_router(entries.router)
 app.include_router(analytics.router)
 app.include_router(export.router)
@@ -256,6 +314,16 @@ ROBOTS_TXT = (
 @app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
 def robots():
     return PlainTextResponse(ROBOTS_TXT)
+
+
+@app.exception_handler(auth_service.KeyProblem)
+async def key_problem(request: Request, exc: auth_service.KeyProblem):
+    """The key of the authenticator secret is missing or wrong: a server problem, said plainly."""
+    return JSONResponse(
+        {"detail": f"Kronos cannot use the key of the authenticator secret: {exc}"},
+        status_code=503,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.exception_handler(StarletteHTTPException)
