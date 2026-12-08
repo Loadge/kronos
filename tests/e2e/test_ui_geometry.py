@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 
-from .conftest import HASH_OF, OPEN_ALL_WEEKS, settled, steady
+from .conftest import HASH_OF, settled, steady
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     _wipe,
     chain_url,
@@ -1009,7 +1009,10 @@ def _open_cells(page, url, width, height, open_week=False):
     page.wait_for_selector(".days-table--fl .wk-main .payc", timeout=5000)
     page.wait_for_load_state("networkidle")
     if open_week:  # the block rows are there: they make the table wider than its wrap
-        page.evaluate(OPEN_ALL_WEEKS)
+        # The weeks are on the page by now (the selector above). OPEN_ALL_WEEKS would first wait five
+        # seconds inside the page for employee entries this data never has, and that pending wait
+        # is what CI lost now and then ("Resulting promise was garbage collected").
+        page.evaluate("Alpine.$data(document.querySelector('main')).daysWeeksSetAll(true)")
         page.wait_for_selector(".days-table--fl tr.blk", state="attached", timeout=5000)
     # two rows hold a draft, made through the page: Confirm is solid and the arrow shows (one saved, one not)
     for which in (":has(.pay-confirm)", ":has(.pay-del)"):
