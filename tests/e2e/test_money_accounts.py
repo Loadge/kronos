@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -293,7 +294,10 @@ def test_miguels_case_by_hand_in_the_ui(page, money_url):
     assert got["billed_eur"] == 948.13 and got["fx_cost_eur"] == 70.19
     assert got["effective_rate"] == 1.2065
 
-    expect(line.get_by_test_id("fx-chip")).to_be_visible()  # the payout is saved and drawn again
+    # the saved payout is drawn again: the chip was already there for the preview, so the line's
+    # own mark is what says the answer is on the page, and nothing below is read before it
+    expect(line).to_have_class(re.compile(r"\bhas-pay\b"))
+    expect(line.get_by_test_id("fx-chip")).to_be_visible()
     assert (
         line.locator(".wk-conv").count() == 0
     )  # euros arrived: line 2 says it, there is no line 3

@@ -31,6 +31,7 @@ try {
 """
 
 HINT = ".dial-hint"
+FROZEN = 1_796_000_000_000  # any moment: the callout only counts from it
 SHOWN = (
     "() => { const h = document.querySelector('.dial-hint');"
     " return !!h && h.offsetParent !== null; }"
@@ -200,14 +201,18 @@ def test_opening_the_dial_first_means_it_never_shows(page, base_url):
 
 
 def test_it_closes_by_itself_after_ten_seconds(page, base_url):
-    page.clock.install()
+    # The clock stands still from before the page loads and moves only when the test says so:
+    # an installed clock that is not paused keeps running, and a slow machine then spends the
+    # second this test has to spare.
+    page.clock.install(time=FROZEN)
+    page.clock.pause_at(FROZEN + 1000)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.add_init_script(ABSENT_ONCE)
     page.goto(f"{base_url}/#dashboard")
     page.wait_for_selector("main:not([x-cloak])", timeout=5000)
     page.clock.run_for(1300)
     page.wait_for_selector(HINT, state="visible")
-    page.clock.run_for(9000)  # 9 s after it appeared: still there
+    page.clock.run_for(8700)  # 8.8 s after it appeared (it came at 1.2 s): still there
     assert _shown(page)
     page.clock.run_for(1500)
     page.wait_for_selector(HINT, state="hidden")
