@@ -561,11 +561,20 @@ function kronosTape() {
       await this.tapeLoad();
       if (this.tapeSel) this.tapeFocusItem(this.tapeSel, task);
     },
+    // A write of the tape waits for the ones made before it: Submit pressed right after a Delete or a drag
+    // reaches the server after them, never ahead (it was refused for a plan that was already gone).
+    async _tapeTurn(fn) {
+      const earlier = this._tapeSaving;
+      let done;
+      this._tapeSaving = new Promise(r => { done = r; });
+      await earlier;
+      try { return await fn(); } finally { done(); }
+    },
     async tapeDelete(key) {
       const it = this._tapeItems[key], task = this.tapePicked;
       if (!it) return;
       try {
-        await this.api('DELETE', it.kind === 'me' ? `/api/freelance/blocks/${it.id}` : `/api/freelance/machine-spans/${it.id}`);
+        await this._tapeTurn(() => this.api('DELETE', it.kind === 'me' ? `/api/freelance/blocks/${it.id}` : `/api/freelance/machine-spans/${it.id}`));
         this.tapeSay('');
         this.tapeSel = null;
       } catch (err) {
@@ -661,7 +670,7 @@ function kronosTape() {
     async tapeSubmit() {
       const id = this.tapePicked;
       try {
-        await this.api('POST', `/api/freelance/tasks/${id}/submit`, {});
+        await this._tapeTurn(() => this.api('POST', `/api/freelance/tasks/${id}/submit`, {}));
         this.tapeSay('');
         await this.tapeLoad();
         this._tapeFxOn('submit', 't' + id);

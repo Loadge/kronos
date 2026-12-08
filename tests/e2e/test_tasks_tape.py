@@ -774,6 +774,29 @@ def test_submit_is_refused_with_plans_then_the_verdict_and_the_money_show_and_re
     expect(page.get_by_test_id("tp-pays")).to_have_count(0)
 
 
+def test_submit_pressed_right_after_a_delete_waits_for_it(page, tape_url):
+    """The delete of the only plan is still on its way when Submit is pressed: Submit goes after it."""
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "08:00", "09:00")
+    mine(tape_url, a, "11:00", "12:00")
+    open_tape(page, tape_url)
+    held = []
+    page.route(
+        "**/api/freelance/blocks/*",
+        lambda r: held.append(r) if r.request.method == "DELETE" else r.continue_(),
+    )
+    mine_blocks(page, a).nth(1).click()
+    row(page).get_by_role("button", name="Delete", exact=True).click()
+    page.get_by_role("button", name="Submit").click()
+    page.wait_for_function("() => true")  # one turn of the page: a Submit that did not wait is out
+    assert len(held) == 1
+    assert task_of(tape_url, a)["state"] == "open"
+    held[0].continue_()
+    expect(page.get_by_role("button", name="Accepted")).to_be_visible()
+    assert task_of(tape_url, a)["state"] == "submitted"
+    expect(msg(page)).to_have_text("")
+
+
 def test_the_submission_time_is_corrected_in_the_range(page, tape_url):
     (a,) = make_tasks(tape_url, ("task A",))
     mine(tape_url, a, "08:00", "09:00")
