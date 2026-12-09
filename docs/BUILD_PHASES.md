@@ -65,9 +65,75 @@ it for the history of a decision, not by default). This file keeps only open and
 
 Suggested order (2026-12-09): 32, 37 to 59, 63, 65 to 72 and 74 are archived (57 superseded by 58, the
 live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for confirmation,
-with 61 and 62 as ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+and 73 comes next; 61 and 62 are ideas behind them; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
+
+### Phase 73 — Less is more (planned 2026-12-07, after Phase 60)
+
+The lessons of "less is more" (jakub.kr) applied to every page except Tasks, which Phase 72 already rebuilt
+with them. Each page was shot at 1280 and 375px and read for what is said twice, what competes with the
+main figure and what could wait behind one control. Nothing new is added: every item below removes, merges
+or hides something. Miguel chose each one on an interactive mockup (2026-12-07): 32 changes, 5 left as they are.
+
+**What.**
+- Dashboard. The "This week" card goes, because the week strip under it says the same. "vs last year" becomes
+  one line under the total ("2025 to date: ±0.00h") instead of a card that repeats the total. The head keeps
+  only the dial chip, reading "Day 341 · 24 left": the balance, "Open dial K" and the date and time chip go.
+  The Freelance band hides a "Paid out" column while it is empty. "· 8h a day" under the total goes. The streak
+  line at the foot goes, and the "Milestone" toast with it.
+- Tab switch. The 160 ms fade of the page (`.page-in`) goes, because a tab switch is the most repeated action
+  of the app. The brass line under the tabs still slides.
+- Weeks. A payout row is shut until "Pay out" is pressed, and then it shows its fields and Confirm. The
+  ESTIMATED badge and "awaiting payout" go: only a paid row carries a badge. A week says its day count only
+  when it is not a full week. Search is an icon that opens the field.
+- Freelance. The Calculator folds its assumptions into one opener and shows three results (net a year, a
+  month, per hour) plus "Show breakdown". The hero loses its second legend and the line of hours, rates and
+  blocks. The year card loses "Gross" and "Keeps of each €", which the total and the bar already say. In
+  Modelo 130, quarters with nothing fold into one chip and both sentences go (the rule moves to a "?").
+  "check with an adviser" is said once, at the foot of the page.
+- Year. The panel shows four figures of the chosen side and the rest behind "More". One "Export" menu
+  replaces the four export buttons. The Years table shows from two years on, and Records fold to two plus
+  "All records". The legend shows only the colours present and the week numbers go. "Reset zoom" appears only
+  while zoomed.
+- Days. "Payouts waiting" becomes one chip that opens Weeks, so a payout is no longer confirmed from Days.
+  The legend shows only the colours of the month. The WORK badge beside "Day type" and the "Breaks" label go.
+  The amount moves into the button ("+ Add block · $95.00") and the "at $95.00/h" line goes.
+- Plan. The Balance card keeps its figure and the selector, and the sentence moves to a "?". The two cards
+  of drafted days become one. The note is a "+ Add note" opener.
+- Settings. A hint under a setting moves to a "?", except a warning. Each action of the Fun zone has one
+  line, and the two warnings stay in bold. The "· Employee" suffix of the title goes and the sub-index
+  becomes legible.
+- Year dial. Sound is a speaker icon instead of the "Sound off" text.
+
+**Left as they are (Miguel, 2026-12-07).** The sources filter and the Selected card of Weeks. "Save as
+template" and "Log multiple days…" in Days. The two hint lines of Plan. "Seed with sample data" in Settings.
+The middle sub-dial of the year dial.
+
+**Rules that move.** `UI_GUIDE.md`: rule 4 (exports are one menu in the head), "Payout cell" (shut until
+"Pay out"), the page anatomy of Year and Weeks, and the hints section (a "?" in place of a line). `DESIGN.md`:
+the coins that flew from "Payouts waiting" toward the Freelance card of Days lose their source, and the
+streaks and milestones leave the list of moments. Both change in the same commit as the code.
+
+**Variations to prove** (each with a test at the level that fits, and the baselines of every tab redone).
+- Dashboard: no last year (no line), a last year with data, "Paid out" empty this week and filled this
+  month, no income source (no band), the last day of the year, a leap year.
+- Tab switch: no fade with a mouse, a key and the phone bar; the brass line still slides; reduced motion.
+- Payout row: opened and confirmed, opened and left, a draft kept in the browser reopens the row, a row of
+  two accounts, a paid row (never shut), Delete and Undo, the seal and the coins after a Confirm, keyboard only.
+- Day count: a full week, a short week, a week of six days, a week across two months, a part-time work week.
+- Search: opens on the icon and on its key, closes empty, stays open while it holds text.
+- Calculator: every assumption still editable when folded, the opener says what is set, "Start from this
+  year" with the fold shut, a number format with a comma.
+- Modelo 130: no empty quarter, all four empty, an empty quarter between two with money.
+- Year panel: each side, no income source (no pill), "More" open while the range changes, the phone order.
+- Export menu: the four files download with the same names, keyboard and Escape, the phone head.
+- Years and Records: one year, two years, no entries at all.
+- Legends: a month of one colour, a month with all of them, an empty month, the freelance side.
+- Days: the chip counts what Weeks shows and opens it on the freelance side, no payout waiting (no chip),
+  a block in dollars on the button, the phone dock.
+- Plan: no drafts (empty state), drafts of one kind, a budget set and not set, a note opened and left empty.
+- Settings: every "?" has one short line, a warning is never only in a tooltip, the sub-index on a phone.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 
