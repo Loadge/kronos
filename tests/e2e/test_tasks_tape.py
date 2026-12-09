@@ -974,6 +974,113 @@ def test_a_block_is_written_moved_turned_machine_and_deleted_with_the_keyboard_o
     expect(machine_blocks(page, a)).to_have_count(1)
 
 
+def test_a_split_and_a_turn_pressed_before_a_key_move_is_saved_act_on_the_moved_block(
+    page, tape_url
+):
+    # Pipelines 563, 567 and 570: the move waits TAPE_KEY_MS for more keys, so S and M reached the
+    # server first; S cut the block where it was saved and the late move got a 404 for a block that
+    # had turned into the machine's
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "09:00", "10:00")
+    open_tape(page, tape_url)
+    mine_blocks(page, a).focus()
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("s")  # at once: the move has not left yet
+    expect(mine_blocks(page, a)).to_have_count(2)
+    wait_until(
+        page,
+        lambda: times(tape_url, a) == [("08:55", "09:25"), ("09:25", "09:55")],
+        lambda: f"the split of the moved block, the API has {times(tape_url, a)}",
+    )
+    expect(mine_blocks(page, a).first).to_be_focused()
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("m")
+    expect(machine_blocks(page, a)).to_have_count(1)
+    expect(machine_blocks(page, a)).to_be_focused()
+    wait_until(
+        page,
+        lambda: (
+            spans(tape_url, a) == [("08:50", "09:20")]
+            and times(tape_url, a) == [("09:25", "09:55")]
+        ),
+        lambda: (
+            f"the turn of the moved block, the API has {spans(tape_url, a)} {times(tape_url, a)}"
+        ),
+    )
+    expect(msg(page)).to_have_text("")
+
+
+def test_a_delete_pressed_before_a_key_move_is_saved_sends_the_move_first(page, tape_url):
+    # without it the move left after the block was gone, and the page said "block not found"
+    (a,) = make_tasks(tape_url, ("task A",))
+    mine(tape_url, a, "09:00", "10:00")
+    open_tape(page, tape_url)
+    sent = []
+
+    def note(route):
+        sent.append(route.request.method)
+        route.continue_()
+
+    page.route("**/api/freelance/blocks/*", note)
+    mine_blocks(page, a).focus()
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("Delete")  # at once: the move has not left yet
+    expect(mine_blocks(page, a)).to_have_count(0)
+    wait_until(page, lambda: "DELETE" in sent, "the delete is on its way")
+    assert sent == ["PUT", "DELETE"], sent
+    wait_until(page, lambda: times(tape_url, a) == [], "what the API has after the delete")
+    expect(page.locator(".tp-lab")).to_be_focused()
+    expect(msg(page)).to_have_text("")
+
+
+@pytest.mark.parametrize(
+    "key, write, mine_first, drawn",
+    [
+        ("m", "**/api/freelance/blocks/*/to-machine", True, ".tp-bl[data-kind=machine]"),
+        ("b", "**/api/freelance/blocks", False, ".tp-bl[data-kind=me]"),
+        # not S: the first half keeps the block's id, so it is on the page before any read
+    ],
+)
+def test_a_key_gives_the_focus_to_its_block_when_a_newer_read_overtakes_its_own(
+    page, tape_url, key, write, mine_first, drawn
+):
+    # pipeline 570: the read after M was dropped for a newer one still on its way, so the block was
+    # not drawn yet when the focus went to it, and the focus fell to the lane's name
+    (a,) = make_tasks(tape_url, ("task A",))
+    if mine_first:
+        mine(tape_url, a, "09:00", "10:00")
+    open_tape(page, tape_url)
+    written, held = [], []
+
+    def note(route):
+        if route.request.method == "POST":
+            written.append(route.request.url)
+        route.continue_()
+
+    def hold(route):
+        if written and len(held) < 2:
+            held.append(route)  # the read after the write, and the newer one
+        else:
+            route.continue_()
+
+    page.route(write, note)
+    page.route("**/api/freelance/bench*", hold)
+    if mine_first:
+        mine_blocks(page, a).focus()
+    else:
+        page.locator(".tp-lab").focus()
+    page.keyboard.press(key)
+    wait_until(page, lambda: len(held) == 1, "the read after the write is on its way")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # a newer read
+    wait_until(page, lambda: len(held) == 2, "the newer read is on its way")
+    held[0].continue_()
+    page.wait_for_function(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    held[1].continue_()
+    expect(lane(page, a).locator(drawn)).to_be_focused()
+
+
 def test_a_key_on_a_lane_with_no_room_says_so(page, tape_url):
     (a,) = make_tasks(tape_url, ("task A",), started=f"{DAY}T09:00")
     mine(tape_url, a, "09:00", "10:00")
@@ -1350,16 +1457,29 @@ def test_a_save_that_ends_late_does_not_take_the_focus_from_where_the_user_has_g
         else:
             route.continue_()
 
+    released, turned = [], []
+
+    def note(route):
+        turned.append(bool(released))  # was the save before it let go when the turn left?
+        route.continue_()
+
     page.route("**/api/freelance/blocks/*", hold)
+    page.route("**/api/freelance/blocks/*/to-machine", note)
     first.focus()
     page.keyboard.press("ArrowLeft")
     wait_until(page, lambda: held, "the save of the first block is on its way")
-    # meanwhile the user goes to the second block and turns it into the machine's
+    # meanwhile the user goes to the second block and turns it into the machine's: the turn waits
+    # for the save made before it, and the focus goes to the machine block once it is drawn
     second.focus()
     page.keyboard.press("m")
+    page.wait_for_function(  # long enough for a turn that does not wait to reach the route
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
+    )
+    released.append(True)
+    held[0].continue_()
     expect(machine_blocks(page, a)).to_have_count(1)
     expect(machine_blocks(page, a)).to_be_focused()
-    held[0].continue_()
+    assert turned == [True], turned
     wait_until(
         page, lambda: times(tape_url, a) == [("07:55", "08:25")], "the first block's move saved"
     )

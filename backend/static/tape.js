@@ -107,6 +107,7 @@ function kronosTape() {
     _tapeTap: null,
     _tapeAddedAt: null,
     _tapeSaving: null,
+    _tapeKeyFlush: null,   // the key move waiting for TAPE_KEY_MS, to send now
     _tapeLast: null,       // the newest read of the bench, as a promise
     _tapeGlideRaf: 0,      // the tape is still moving after being thrown
     tapeWide: window.matchMedia(TAPE_WIDE).matches,
@@ -464,9 +465,7 @@ function kronosTape() {
       }
       saved();
       // a later drag of the same block may have drawn over this one already: leave that
-      await this.tapeLoad();
-      // a newer read may have overtaken this one: wait for the last, so what is drawn is what is saved
-      for (let last = this._tapeLast; last; last = this._tapeLast === last ? null : this._tapeLast) await last;
+      await this._tapeSettle();
       const ov = this.tapeOv;
       if (ov && ov.id === it.id && ov.kind === it.kind && ov.s === s && ov.e === e) { this.tapeOv = null; this._tapeBuild(); }
       if (fx) this._tapeFxOn('merge', fx);
@@ -475,6 +474,21 @@ function kronosTape() {
       // only when nothing has it. A save that ends late never takes it from where the user has gone since.
       const key = it.key, at = document.activeElement;
       if (this._tapeItems[key] && (!at || at === document.body)) this.tapeFocusItem(key, task);
+    },
+    // the newest read of the bench, once no newer one has started: what is drawn is what is saved.
+    // A read overtaken by a newer one draws nothing, so a focus given after it finds no block.
+    async _tapeSettle() {
+      await this.tapeLoad();
+      for (let last = this._tapeLast; last; last = this._tapeLast === last ? null : this._tapeLast) await last;
+    },
+    // a move made with the keys waits TAPE_KEY_MS for more keys: a split, a turn or a delete pressed
+    // in that time sends it first, so it acts on the block where the keys left it
+    _tapeFlushKeys() {
+      const f = this._tapeKeyFlush;
+      if (!f) return;
+      clearTimeout(this._tapeKeyTimer);
+      this._tapeKeyFlush = null;
+      f();
     },
     // a refusal leaves what was typed in a field: put the saved value back
     _tapeRestoreRows() {
@@ -507,28 +521,27 @@ function kronosTape() {
     async tapeKind(ev, key) {
       const want = ev.target.value, it = this._tapeItems[key], task = this.tapePicked;
       if (!it || want === it.kind) return;
+      this._tapeFlushKeys();
       const before = this._tapeItems;
+      let to = null, said = '';
       try {
         if (want === 'machine') {
-          const out = await this.api('POST', `/api/freelance/blocks/${it.id}/to-machine`, { task_id: task });
-          const said = this._tapeMerged(out.span.merged, before);
-          this.tapeSay(said, true);
-          this.tapeSel = 'm' + out.span.id;
-          await this.tapeLoad();
-          if (said) this._tapeFxOn('merge', 'm' + out.span.id);
-          this.tapeFocusItem('m' + out.span.id, task);
+          const out = await this._tapeTurn(() => this.api('POST', `/api/freelance/blocks/${it.id}/to-machine`, { task_id: task }));
+          said = this._tapeMerged(out.span.merged, before);
+          to = 'm' + out.span.id;
         } else {
-          const out = await this.api('POST', `/api/freelance/machine-spans/${it.id}/to-mine`);
-          this.tapeSay('');
-          this.tapeSel = 'b' + out[0].id;
-          await this.tapeLoad();
-          this.tapeFocusItem('b' + out[0].id, task);
+          const out = await this._tapeTurn(() => this.api('POST', `/api/freelance/machine-spans/${it.id}/to-mine`));
+          to = 'b' + out[0].id;
         }
+        this.tapeSay(said, true);
+        this.tapeSel = to;
       } catch (err) {
         this.tapeSay(err.message);
-        await this.tapeLoad();
-        ev.target.value = it.kind;
       }
+      await this._tapeSettle();
+      if (!to) { ev.target.value = it.kind; return; }
+      if (said) this._tapeFxOn('merge', to);
+      this.tapeFocusItem(to, task);
     },
     async tapeChip(key, chip) {
       const it = this._tapeItems[key], task = this.tapePicked;
@@ -551,14 +564,15 @@ function kronosTape() {
     async tapeSplit(key) {
       const it = this._tapeItems[key], task = this.tapePicked;
       if (!it) return;
+      this._tapeFlushKeys();
       try {
-        const out = await this.api('POST', it.kind === 'me' ? `/api/freelance/blocks/${it.id}/split` : `/api/freelance/machine-spans/${it.id}/split`, {});
+        const out = await this._tapeTurn(() => this.api('POST', it.kind === 'me' ? `/api/freelance/blocks/${it.id}/split` : `/api/freelance/machine-spans/${it.id}/split`, {}));
         this.tapeSay('');
         this.tapeSel = (it.kind === 'me' ? 'b' : 'm') + out[0].id;
       } catch (err) {
         this.tapeSay(err.message);
       }
-      await this.tapeLoad();
+      await this._tapeSettle();
       if (this.tapeSel) this.tapeFocusItem(this.tapeSel, task);
     },
     // A write of the tape waits for the ones made before it: Submit pressed right after a Delete or a drag
@@ -573,6 +587,7 @@ function kronosTape() {
     async tapeDelete(key) {
       const it = this._tapeItems[key], task = this.tapePicked;
       if (!it) return;
+      this._tapeFlushKeys();
       try {
         await this._tapeTurn(() => this.api('DELETE', it.kind === 'me' ? `/api/freelance/blocks/${it.id}` : `/api/freelance/machine-spans/${it.id}`));
         this.tapeSay('');
@@ -580,7 +595,7 @@ function kronosTape() {
       } catch (err) {
         this.tapeSay(err.message);
       }
-      await this.tapeLoad();
+      await this._tapeSettle();
       this.tapeFocusLab(task);
     },
     // a block of mine, or a machine block, written where the tape was double-clicked or the key was pressed
@@ -610,7 +625,7 @@ function kronosTape() {
         this.tapeSay(err.message);
         key = null;
       }
-      await this.tapeLoad();
+      await this._tapeSettle();
       if (key && said) this._tapeFxOn('merge', key);
       if (key) this.tapeFocusItem(key, task);
     },
@@ -978,11 +993,12 @@ function kronosTape() {
       this.tapeOv = { kind: it.kind, id: it.id, s, e };
       this._tapeBuild();
       clearTimeout(this._tapeKeyTimer);
-      this._tapeKeyTimer = setTimeout(() => {
+      this._tapeKeyFlush = () => {
         const ov = this.tapeOv;
         if (ov && (ov.s !== it.s || ov.e !== it.e)) this.tapeWrite(it, ov.s, ov.e);
         else { this.tapeOv = null; this._tapeBuild(); }
-      }, TAPE_KEY_MS);
+      };
+      this._tapeKeyTimer = setTimeout(() => this._tapeFlushKeys(), TAPE_KEY_MS);
     },
   };
 }
