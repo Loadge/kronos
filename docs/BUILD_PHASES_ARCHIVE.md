@@ -1158,6 +1158,28 @@ spoken name differs from their visible text.
 
 Fixed after the phase: the block header (`774acf1`), the previews asked again after each save (`b0d04a2`), and the sideways scroll between 901 and 1279 px (Phase 63).
 
+## Phase 59 — Kronos away from home
+
+**Why.** Kronos trusts the network: there was no sign-in, and the CLI wrote to PROD with nothing but a URL. Reaching it from outside the LAN needed a door first.
+
+**What was built.** Outside this repo between 2026-12-02 and 12-04, brought back on 2026-12-08 on top of Phase 74, and off unless `KRONOS_AUTH=on`:
+- A password plus the code of an authenticator app, or a passkey, and ten single-use recovery codes.
+- Sessions with CSRF, CLI tokens that read or also write, a pause after failed sign-ins and the access log in Settings.
+- The authenticator's secret sealed under a key kept outside the database, and backups that never carry anything of the sign-in.
+
+**Withdrawn (Miguel, 2026-12-09).** Logging in was a hurdle for its one user, and Kronos stays on the trusted network (the LAN and WireGuard). PROD never ran it. One commit took it out, and migration `0026_drop_sign_in` drops its seven tables; `0021` to `0024` stay, because INT had already run them. To bring it back, start from `c2642a1`.
+
+**Kept from it.** A security review on the way back found three things that matter without a sign-in, and they stayed:
+- The markup of a note escapes quotes: a quote in a link could add attributes to it and run script in the page.
+- The service worker never keeps a timesheet report.
+- Wiping the data deletes the breaks itself, instead of leaving them to the database's cascade.
+
+**Lessons.**
+- Enrolling asked for a one-time code printed in the container's log, which nobody wants to go and fetch. Skipping it "from home" meant knowing which proxy named which address, and three review rounds each found a way to fake home: a Docker gateway, a proxy that names nobody, a default that trusted the machine itself.
+- Real homelab addresses went into a commit of this publicly mirrored repo. The mirror's guard stopped them, and `master` was rewound to `39f4a47` with a one-off force-push.
+
+**Commits.** `c2642a1` built it; "bugfix: the sign-in is withdrawn" took it out.
+
 ## Phase 63 — Weeks between 901 and 1279 px
 
 **Why.** With a week open in Weeks › Freelance, the page scrolled sideways on windows between 901 and 1279 px. It was seen while reviewing Phase 58 and was older than it. From 901 px the column header sticks to the page, so the table's wrap does not scroll, and a block row wider than the wrap scrolls the whole page. Measured with long rows (a 28-character source name, notes of 60 to 80 characters): 239 px at 901, 110 px at 1024, 22 px at 1200. The sample data's rows are short, which is why the audit never saw it.

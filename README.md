@@ -3,9 +3,7 @@
 > A self-hosted work-hours tracker for people who don't want to open a spreadsheet every morning —
 > and, if you also freelance on the side, what those hours are really worth after tax.
 
-Single-user. One SQLite file. Runs as a Docker container behind your own reverse proxy. No login
-by default (a trusted network), and an optional sign-in — password, authenticator app, recovery
-codes — for when it has to be reachable from outside (see [Sign-in](#sign-in)).
+Single-user. No auth. One SQLite file. Runs as a Docker container behind your own reverse proxy.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
@@ -253,18 +251,7 @@ Environment variables:
 | `DATABASE_URL` | derived from `KRONOS_DATA_DIR` | Full override for the SQLAlchemy URL |
 | `KRONOS_FX_URL` | the ECB's daily XML | Where the exchange rates come from (the dollar and every other currency the ECB publishes); `""` switches every fetch off (tests, an air-gapped Kronos). `KRONOS_FX_HIST90_URL` / `KRONOS_FX_HIST_URL` override the two dated documents |
 | `KRONOS_CRYPTO_URL` | CoinGecko's API | Where the price of a coin comes from; `""` switches every fetch off |
-| `KRONOS_AUTH` | `off` | `on` turns the [sign-in](#sign-in) on; anything else (or unset) keeps Kronos open, as it always was |
-| `KRONOS_SETUP_CODE` | *(random, printed in the log)* | Fixes the one-time code the first enrollment asks for (12 characters or more; a shorter one is ignored) |
-| `KRONOS_SESSION_DAYS` · `KRONOS_SESSION_IDLE_DAYS` | `30` · `7` | A browser stays signed in at most this long, and less if unused this long |
-| `KRONOS_COOKIE_SECURE` | `auto` | `auto`: the session cookie is `Secure` when the request came over HTTPS (the proxy's `X-Forwarded-Proto` counts); `true` / `false` force it |
-| `KRONOS_FORWARDED_ALLOW_IPS` | `*` | Whose `X-Forwarded-For` / `-Proto` uvicorn believes. `*` believes anyone who reaches the port; with the sign-in on, set it to your proxy's address, or a client can claim any address for the access log and the sign-in pause |
-| `KRONOS_SECRET_KEY` | *(none)* | The key that encrypts the authenticator secret, given directly (a Docker secret, the host's environment); `python -m app.auth_admin new-key` makes one. When set, no key file is used |
-| `KRONOS_SECRET_KEY_FILE` | `<repo>/keys/kronos.key` · `/app/keys/kronos.key` (container, own volume) | Where that key lives otherwise; made on the first enrollment, mode 0600 |
-| `KRONOS_PASSKEY_RP_ID` | *(the host name the browser used)* | The site id passkeys are bound to. Set it when Kronos answers under several names (a passkey made under one name does not work under another) |
-| `KRONOS_CONFIRM_MINUTES` | `5` | How long a browser stays confirmed for the delicate changes |
 | `KRONOS_HISTORY_DAYS` | `365` | How long the history of changes keeps its change sets (at most the newest 5,000 in any case) |
-| `KRONOS_ACCESS_LOG_DAYS` | `180` | How long the access log keeps its lines (at most the newest 20,000 in any case) |
-| `KRONOS_TRUSTED_ORIGINS` | *(none)* | Extra `https://host` origins allowed to send writes, for a proxy that does not pass the original `Host` on |
 
 Everything else is runtime-editable from the Settings tab or `GET`/`PUT /api/config`, and lives
 in the `settings` key-value table:
@@ -317,142 +304,13 @@ resolves against the row in force on that date.
 
 ---
 
-## Sign-in
-
-Off by default: with `KRONOS_AUTH` unset, Kronos has no login and sets no cookie, exactly as before,
-and is meant for a trusted network (a VPN, a private proxy). To reach it from outside, turn it on.
-
-**Turning it on**
-
-1. Set `KRONOS_AUTH=on` (in `docker-compose.yml`'s environment, or Portainer's stack variables)
-   and restart. Serve it over **HTTPS** (your reverse proxy): the password and the session cookie
-   must never cross the internet in clear. Set `KRONOS_COOKIE_SECURE=true` as well, and
-   `KRONOS_FORWARDED_ALLOW_IPS` to the proxy's address, so only the proxy can say where a request
-   came from.
-2. The first boot prints a **one-time setup code** in the log:
-
-   ```sh
-   docker logs kronos 2>&1 | grep -A3 "setup code"
-   ```
-
-   It proves that the person enrolling runs the server: without it, whoever opened the address
-   first could claim your Kronos. A restart prints a new one until somebody enrolls.
-3. Open Kronos: it sends you to **/setup**. Type the code, a user name and a password (10
-   characters or more), scan the QR code with an authenticator app (Google Authenticator, Aegis,
-   1Password, Bitwarden…), type the 6-digit code it shows, and **save the ten recovery codes**.
-   They are shown once. Each one signs you in once without the phone.
-
-**Every day** — user name, password and the app's code at `/login`, or **🔑 Sign in with a passkey**. The browser stays signed in
-for 30 days (7 if unused). Settings → General → **Security** has: the signed-in devices (sign one
-out), **Close all sessions** (every browser, this one too; optionally the CLI tokens as well), the
-**CLI tokens**, the passkeys, new recovery codes and a new password (a new password signs the
-other devices out).
-
-**Confirming it's you.** The delicate changes — new recovery codes, a new password, adding or
-removing a passkey, making a CLI token — first ask you to confirm it's you, with the **strongest
-way you have**: with a passkey, the passkey (a phished password and authenticator code then
-cannot renew your codes or add a key and lock you out); without one, the password and the
-authenticator's code. The password and a **recovery code** always work too (it is spent): the
-way back when the key is lost. A confirmation lasts 5 minutes in that browser
-(`KRONOS_CONFIRM_MINUTES`), is never given by signing in, and is in the access log with how it
-was given. The page asks by itself when a change needs it (`403` with `X-Kronos-Confirm:
-required` from the API) and sends the change again once you have confirmed.
-
-**Passkeys** (a YubiKey, a phone, a password manager) are added in Settings → Security (it asks
-you to confirm it's you first, so a stolen open session cannot add its own key). Then the sign-in
-page offers **Sign in with a passkey**: touch the key and type its PIN (or use your fingerprint),
-and you are in — no password, no code. The PIN is required, which makes the passkey two factors on
-its own, and a passkey only ever answers the site it was made for, so it cannot be phished. The
-checking is Yubico's `fido2` library; Kronos keeps only public keys, spends each challenge once
-within five minutes, and refuses a key whose signature counter goes back (a copied key). A passkey
-still signs you in while the password sign-in is paused after someone's wrong guesses. Passkeys
-need HTTPS (or `localhost`) and Kronos opened by its **name**, not an IP address; a passkey made
-on one name does not work on another (`KRONOS_PASSKEY_RP_ID` to pin it).
-
-**The access log** (Settings → General → Access log) lists every way in and every refusal, newest
-first: when, what (signed in — and how: password and code, recovery code, which passkey —, failed,
-signed out, a device signed out, all sessions closed, a restore, a token made, revoked or used, a
-passkey added or removed, the password or the recovery codes changed), who, from which address
-and browser, and why a refusal was one: *unknown user name*, *wrong password*, or *right password,
-wrong code* — and when that last one happens, the log says in red that your **password is known**
-until you change it. Right after a sign-in, the page says how many failed attempts came since
-your last visit. Repeated noise from one place (tries while paused, wrong setup codes, failed
-passkeys) is one line with a count; lines older than `KRONOS_ACCESS_LOG_DAYS` go. The log is never
-in a backup, and survives a `reset` (with a line saying so). From the server:
-`docker exec kronos python -m app.auth_admin log [--failures]`.
-
-**The CLI and agents** cannot type a code: make a **CLI token** in Settings → Security and give it
-to `bin/kronos.py` as `KRONOS_PROD_TOKEN` (or `_LOCAL_`, `_INT_`) in `kronos.env`. It is shown
-once and kept only as a fingerprint. When you make it you choose, for good, what it may do:
-
-- **Read only** (the default choice) — every read, the backup download, and the three POSTs that
-  only compute (`/api/entries/preview`, `/api/freelance/payouts/preview`, `/api/freelance/calc`).
-  Any other POST, PUT, PATCH or DELETE answers **403** and changes nothing. The clock's `dry_run`
-  counts as a write (it shares its address with the real clock-in). Enough for `smoke.py`,
-  `kronos check`, `today`, `days`, reports and dashboards.
-- **Read and write** — everything the browser can do with your data (the CLI's `log`, `clock`,
-  `plan`, `restore`…).
-
-No token, of either kind, can manage the sign-in: no new tokens, no password, no sessions. A scope
-cannot be changed later: make a new token and revoke the old one. `kronos check` says what its
-token may do (`access: read only`). For the deploy checks, a read-only `DEPLOY_TOKEN` in
-`deploy.env` is all they need (see below).
-
-**The authenticator secret is encrypted.** Passwords, recovery codes, sessions and tokens are
-stored only as hashes; the authenticator secret cannot be (the server computes the codes from it),
-so it is sealed with AES-256-GCM under a key that is **not in the database**: `KRONOS_SECRET_KEY` if
-you give one, else a key file made at the first enrollment — in Docker on its own volume,
-`kronos-keys`, apart from `kronos-data`. A copy of `kronos.db` alone opens nothing. **Back the key
-up separately from the database.** Without it, the authenticator codes stop working (Kronos says so
-with a 503 and a line in the log; it never makes a new key over a sealed secret), while the
-recovery codes still sign you in; put the key back, or `reset`. A Kronos enrolled before the
-encryption seals its secret at the next start.
-
-```sh
-docker exec kronos python -m app.auth_admin status       # the key's id and place, and whether it opens the secret
-docker exec kronos python -m app.auth_admin rotate-key   # a new key; the old file is kept as kronos.key.old-<time>
-docker exec kronos python -m app.auth_admin new-key      # print a key, for KRONOS_SECRET_KEY
-```
-
-**Locked out?** From the server's shell (whoever has it already holds the database):
-
-```sh
-docker exec kronos python -m app.auth_admin status
-docker exec kronos python -m app.auth_admin close-sessions [--tokens]   # sign every browser out
-docker exec kronos python -m app.auth_admin reset --yes                 # lost phone AND codes
-```
-
-`reset` forgets the enrollment (password, authenticator, codes, sessions, tokens) and keeps every
-hour; the next visit goes back to /setup with a new setup code in the log.
-
-**What protects what**
-
-| | |
-|---|---|
-| Password | scrypt (N=2¹⁵, r=8, p=1), salted; a wrong user name takes as long to refuse as a wrong password |
-| Second factor | TOTP (RFC 6238, 30 s, 6 digits), one step of clock drift allowed, and each code works **once**; its secret sealed with AES-256-GCM under a key kept outside the database (a wrong or missing key is detected and said, never misread) |
-| Guessing | five wrong sign-ins in a row are free, then 30 s, 60 s, … up to 15 min; kept in the database, so a restart does not reset it |
-| Sessions | a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS), stored as its SHA-256; a new one on every sign-in; ended on the server by sign-out, "close all", a password change, 30 days or 7 idle |
-| CSRF | every write from a browser carries the session's own token in `X-CSRF-Token`; a write whose `Origin` or `Sec-Fetch-Site` says another site is refused, the sign-in itself included |
-| Redirects | `?next=` after the sign-in only ever goes to a path of this site |
-| Delicate changes | confirmed with the strongest way you have (a passkey if you have one), for 5 minutes, in that browser only |
-| Passkeys | WebAuthn checked by Yubico's `fido2`: user verification (PIN / biometrics) required, challenges single-use for 5 minutes (at most 50 waiting), the origin and the site id checked, a counter that goes back refused; only public keys stored |
-| Access log | every way in and every refusal with its reason, address and browser; noise merged; bounded in age and size |
-| CLI tokens | stored as SHA-256; read-only or read-and-write, fixed when made; a read-only token's writes are a 403 at the gate, before any route runs |
-| Data | who may sign in is not data: no backup carries it, a restore refuses a file that does, and neither restore nor "wipe all data" touches the enrollment |
-| Restore | signs every browser out and revokes every CLI token, in the same transaction as the data, so no session outlives the state it was opened on |
-
-If you turn the sign-in off again, Kronos is open again (the enrollment is kept for the next time).
-
----
-
 ## History and undo
 
 Every change to your data is kept, with what it changed: Settings → General → **History** lists
 them newest first — *Logged a day*, *Changed 2026-04-14*, *Confirmed a payout*, *Changed the
-settings*, *Restored a backup*, *Wiped all data* … — with who made it (you in a browser, a CLI
-token by name, the CLI) and each row before and after (*day 2026-04-14 changed: end_time 17:00 →
-18:30 · break of 2026-04-14 added*). A save's toast offers **Undo** for a few seconds, and
+settings*, *Restored a backup*, *Wiped all data* … — with who made it (you in a browser, or the
+CLI) and each row before and after (*day 2026-04-14 changed: end_time 17:00 → 18:30 · break of
+2026-04-14 added*). A save's toast offers **Undo** for a few seconds, and
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last change made from that tab. `kronos history` and
 `kronos undo N` do the same from a terminal.
 
@@ -460,7 +318,7 @@ token by name, the CLI) and each row before and after (*day 2026-04-14 changed: 
 inserts, updates or deletes is read from the database before and after — cascades, the bulk
 statements of a wipe or a restore and the rows the database deletes along (`ON DELETE CASCADE`)
 included — and stored in the same transaction as the change (a request that fails leaves no
-trace). Who may sign in, sessions, tokens and the log are never in it. Not in a backup either.
+trace). The history is not in a backup.
 
 **What undo does.** It puts every row of the set back as it was, in one transaction, and the undo
 is itself a change (undoing it is a **redo**; a chain of undos has one live end, the others are
@@ -497,20 +355,6 @@ named volume.
   docker run --rm -v kronos-data:/data -v "$PWD":/out alpine \
     sh -c 'cp /data/kronos.db /out/kronos-$(date +%F).db'
   ```
-
-**Backups and the sign-in.** Who may sign in is never part of a backup: no user, password,
-authenticator secret (sealed or not), key, session, CLI token or recovery code is written into
-one, and `POST /api/restore` **refuses a file that carries any** (a 422 naming the keys) instead of
-quietly dropping them. Restoring onto another machine, you enroll there yourself first (with the
-sign-in on, a restore needs someone signed in). And a restore replaces what every open session
-was looking at, so it **signs every browser out and revokes every CLI token** — the one that
-restored included — in the same transaction as the data: both happen or neither does. The
-enrollment of this machine (password, authenticator, recovery codes) stays; you sign in again.
-"Wipe all data" brings nothing in, and leaves the sessions alone.
-
-With the sign-in on, keep a copy of the **key** too (`docker run --rm -v kronos-keys:/k -v "$PWD":/out
-alpine cp /k/kronos.key /out/`), somewhere else than the database copies: together they open the
-authenticator secret, apart they do not.
 
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
@@ -608,11 +452,6 @@ record and writes the spans.
   `KRONOS_INT_URL`, `KRONOS_PROD_URL` — in the environment or in a git-ignored `kronos.env`
   next to the repo root (copy `kronos.env.example`); the environment wins. `local` falls back to
   `http://localhost:8765`; `int` and `prod` must be set. `kronos targets` shows what resolved.
-- **Sign-in.** A target with its sign-in on needs a CLI token: `KRONOS_LOCAL_TOKEN`,
-  `KRONOS_INT_TOKEN`, `KRONOS_PROD_TOKEN`, from the environment or `kronos.env` like the URLs. It is
-  sent as `Authorization: Bearer …`, never printed (`kronos targets` only says where it came from),
-  and a warning is printed if it would cross plain `http://` to another machine. A redirect is not
-  followed (the token would go with it): the CLI stops and names the address to set instead.
 - **`--json`** on every command prints the API's own payloads (errors as `{"error", "exit"}`).
 - **`--dry-run`** on every write prints the request and asks the server what the day *would*
   look like (`POST /api/entries/preview`, `dry_run` on the clock endpoints, the holiday
@@ -622,7 +461,6 @@ record and writes the spans.
   less than ten minutes ago is reused, so an agent that makes many small writes does not fill
   the folder with its own snapshots. `restore` wipes before loading, so it always takes a fresh
   backup, on every target, and needs `--yes`.
-  It also revokes every CLI token, its own included: make a new one before the next command.
 - `log` on a date that is already logged fails unless `--replace`; a range of dates takes one
   leave type and never overwrites. Dates are `2026-10-27`, `today`, `yesterday` or `A..B`.
 - **Tasks.** A task is named, any case; `--project` tells two of the same name apart. A
@@ -632,10 +470,8 @@ record and writes the spans.
   to use instead. A span of the machine that overlaps one the task already has becomes one
   with it. On these commands `--dry-run` prints the request and sends nothing.
 - `check` is a GET-only report of every read the CLI relies on — safe on prod; the deploy
-  scripts run it after `smoke.py`. It ends with what the CLI may do there: `access: open (the
-  sign-in is off)`, `read only`, `read and write` or `not signed in`.
-- Exit codes: 0 ok · 1 the API refused · 2 usage · 3 target unreachable (or the backup failed) ·
-  4 not signed in (no token, or the token was refused — the message names the variable to set).
+  scripts run it after `smoke.py`.
+- Exit codes: 0 ok · 1 the API refused · 2 usage · 3 target unreachable (or the backup failed).
 
 ---
 
@@ -721,7 +557,7 @@ batch.
 | `GET /timesheet?from&to&detail&hours&notes&sign&theme` | The printable timesheet (HTML, not JSON) — every switch is a query parameter, so a URL is a report |
 | `GET /timesheet/freelance?from&to&sources&hours&notes&sign&theme` | The freelance timesheet: one row per block for the sources listed (ids, comma-separated; every source when absent) |
 | `POST /api/import/csv` | Bulk import from a Kronos-format CSV |
-| `GET /api/backup` · `POST /api/restore` | Full JSON snapshot / restore (entries, settings, planner drafts, accounts and the freelance side). Never any sign-in data (a file with some is refused); a restore signs every browser out and revokes every CLI token, and says how many in `closed_sessions` · `revoked_tokens` |
+| `GET /api/backup` · `POST /api/restore` | Full JSON snapshot / restore (entries, settings, planner drafts, accounts and the freelance side) |
 | `DELETE /api/data` · `POST /api/data/seed` | Wipe / sample data (admin, testing) |
 
 **Time-off planner**
@@ -741,28 +577,6 @@ batch.
 | `GET /api/holidays/preview` · `POST /api/holidays/import` | Preview, then commit |
 | `GET · POST /api/templates` · `DELETE /api/templates/{id}` | Day templates |
 | `PUT /api/templates/order` | The order of the templates, as a list of ids |
-
-**Sign-in** (only with `KRONOS_AUTH=on`; otherwise 404, except `status`)
-
-| | |
-|---|---|
-| `GET /api/auth/status` | Is the sign-in on, is somebody enrolled, who is asking (public) |
-| `POST /api/auth/setup/begin` · `/setup/complete` | The enrollment: the setup code, name and password, then the authenticator's code; answers the ten recovery codes once |
-| `POST /api/auth/login` · `/logout` | Sign in (password and `code`, or a `recovery_code`) / out |
-| `GET /api/auth/sessions` · `DELETE /api/auth/sessions/{id}` | The signed-in browsers; sign one out |
-| `POST /api/auth/sessions/close-all` | Every browser, this one too (`include_tokens` revokes the CLI tokens as well) |
-| `GET · POST /api/auth/confirm` | Whether this browser is confirmed, and the ways it may be; confirm with `{password, code}` or `{password, recovery_code}` |
-| `POST /api/auth/confirm/passkey/begin` · `/complete` | Confirm with a passkey |
-| `POST /api/auth/recovery-codes` · `/password` | Ten new codes / a new password `{new_password}` (both need a confirmation) |
-| `POST /api/auth/passkey/login/begin` · `/complete` | Sign in with a passkey (public, like `/login`) |
-| `GET /api/auth/passkeys` · `DELETE /api/auth/passkeys/{id}` | The passkeys |
-| `POST /api/auth/passkeys/register/begin` · `/complete` | Add one: `{name, password, code}`, then the browser's answer |
-| `GET /api/auth/events?limit&before&failures` | The access log, newest first (`before` pages back by id) |
-| `GET · POST /api/auth/tokens` · `DELETE /api/auth/tokens/{id}` | The CLI tokens: `{name, scope}` with `scope` `read` or `read_write` (required, fixed for good); a new one is answered once |
-
-With the sign-in on, everything but the static files, `/healthz`, the manifest, the service worker,
-`robots.txt`, the two sign-in pages and the public `/api/auth` calls answers 401 to nobody (a page
-is redirected to `/login`), and a browser's writes need `X-CSRF-Token`. `/docs` is behind it too.
 
 **History**
 
@@ -789,7 +603,7 @@ make snapshots        # the key screens against their baselines, in the CI image
 make cli-check        # the CLI's GET-only report against SMOKE_URL
 ```
 
-**About 1,500 tests** (`pytest --collect-only`), in `tests/unit`, `tests/api` and
+**1,274 tests** as of v58 (`pytest --collect-only`), in `tests/unit`, `tests/api` and
 `tests/integration`, grouped here by what they cover:
 
 | Suite | |
@@ -798,8 +612,7 @@ make cli-check        # the CLI's GET-only report against SMOKE_URL
 | **API** | Every router — happy paths plus validation failures: duplicate date, end ≤ start, break longer than the span, day-type transitions, invalid config, what a partial leave day may carry, fraction round-trips through backup and CSV, `leave_hours` resolving per date against the schedule, the preview that writes nothing, clock in / out with a pinned server clock, gzip and the vendor cache headers, the ECB rate (once an hour, stale, unavailable, of a date), the freelance side (sources and archiving, blocks with their rate snapshot and the missing-rate path, tax years and inheritance, a year's summary by hand, the calculator's two anchors to the cent, the CSV, the accounts and their order, the payouts with their chain of legs and the preview that saves nothing) — and that none of it moves the dashboard or the timesheet |
 | **Integration** | Full CRUD flows, dashboard recalculation after state changes, cross-month weeks, export/import round-trips |
 | **Regression** | Cumulative start boundary, `as_of` inclusivity, float precision, backup field fidelity (backup → wipe → restore → backup is identical, freelance sources / blocks / tax years included), orphaned-break FK, the non-work zero-target invariant, CSV quoting, per-date target resolution |
-| **Sign-in** | Off by default changes nothing (no cookie, every endpoint open); on: the gate on every route, the enrollment and its setup code, TOTP against the RFC 6238 vectors with one-time codes, recovery codes, the lockout, CSRF and cross-site refusal, `?next=` never leaving the site, sessions (one, all, idle, 30 days), `Secure` cookies over HTTPS, CLI tokens that cannot manage the sign-in, password and code changes, nothing of it in a backup, restore or wipe; the break-glass command; passkeys against a software authenticator that signs like a YubiKey (and forges, replays, skips its PIN, rolls its counter back on demand); the access log (every event, the reasons, the merged noise, the pruning); the CLI's token and exit 4; the migration up and down; and one real uvicorn server enrolled over HTTP from the setup code in its log, with `smoke.py` and `kronos check` run against it |
-| **Repo hygiene** | The models and the Alembic migrations describe the same schema (Alembic runs in-process on an in-memory database; autogenerate finds nothing to add after `upgrade head`); no phase numbers in code; no file mixes line endings; every third-party import is declared (the server's in `requirements.txt`, which is all the runtime image installs) |
+| **Repo hygiene** | The models and the Alembic migrations describe the same schema (Alembic runs in-process on an in-memory database; autogenerate finds nothing to add after `upgrade head`); no phase numbers in code; no file mixes line endings |
 
 ### End-to-end
 
@@ -848,12 +661,7 @@ pass. Both deploy scripts run it after the container is healthy and fail if it d
 
 ```sh
 python bin/smoke.py https://kronos.example.com   # or: make smoke SMOKE_URL=...
-KRONOS_SMOKE_TOKEN=kronos_pat_... python bin/smoke.py --expect-auth https://kronos.example.com
 ```
-
-With the sign-in on, the checks need a CLI token in `KRONOS_SMOKE_TOKEN` (the environment only:
-an argument would show in the process list), and `--expect-auth` adds the lock itself —
-`/api/entries` without the token must be a 401. `deploy.sh` does both when `DEPLOY_TOKEN` is set.
 
 ### Reviewing a checkout in one go
 
@@ -885,21 +693,15 @@ python bin/kctl.py down                                        # kill it, delete
 
 ## Security posture
 
-By default Kronos assumes a **trusted network** — a VPN, or a private reverse proxy — and has no
-login. With `KRONOS_AUTH=on` it has its own [sign-in](#sign-in) and can face the internet, behind
-HTTPS.
+Kronos assumes a **trusted network** — a VPN, or a private reverse proxy.
 
-- **Off:** no auth layer, no cookies (so no CSRF surface); the network is the access control
-- **On:** password + authenticator code (its secret encrypted, the key outside the database),
-  recovery codes, server-side sessions in `HttpOnly` `SameSite=Lax` cookies, a CSRF token on every
-  browser write, cross-site writes refused, a lockout on guessing, read-only or read-and-write CLI
-  tokens that cannot manage the sign-in, and a break-glass command on the server
+- **No auth layer.** The network is the access control
+- **No cookies**, so no CSRF surface
 - **JSON-only mutation API**, Pydantic-validated on every field
-- **Security headers** on every response (a tight CSP, `frame-ancestors 'none'`, `nosniff`…)
 - Container runs as **non-root** (`kronos`, uid 1000)
 
-> ⚠️ With the sign-in off, do not put Kronos on the open internet. With it on, serve it over
-> HTTPS only, and keep the recovery codes away from the phone.
+> ⚠️ Do not put this on the open internet as-is. Put Cloudflare Access, Authelia, or plain
+> Basic Auth in front of it — the app itself has no authentication and never checks who you are.
 
 ---
 
@@ -913,12 +715,10 @@ make revision MSG="add new column"     # autogenerate a new one
 Alembic runs with `render_as_batch=True`, so SQLite-unfriendly `ALTER TABLE` operations (drop
 column, alter type) rebuild the table correctly. A setting that is pure key-value, such as the
 target timeline, is stored as JSON and needs no migration at all. The migrations are numbered
-files in `alembic/versions/`, from `0001_initial` on. Five of them are the sign-in's and the
-history's: `sign_in` adds the sign-in's four tables, empty until the first enrollment;
-`sealed_secret_and_token_scope` makes room for the sealed secret and gives each CLI token its
-scope, the existing ones `read_write`; `passkeys_and_access_log` adds the passkeys, their
-challenges and the access log; `session_confirmations` the confirmation of a session; and
-`history` the history of changes.
+files in `alembic/versions/`, from `0001_initial` on. Four of them (`sign_in`,
+`sealed_secret_and_token_scope`, `passkeys_and_access_log`, `session_confirmations`) belong to
+a sign-in that was built and then withdrawn: `drop_sign_in` takes its tables away again.
+`history` adds the history of changes.
 
 ---
 
@@ -929,13 +729,11 @@ kronos/
 ├── backend/
 │   ├── app/
 │   │   ├── data/         # fiscal_es.json — the Spanish tax figures, one block per year
-│   │   ├── auth_gate.py  # the sign-in's gate in front of every request (a no-op when off)
-│   │   ├── auth_admin.py # python -m app.auth_admin: status · close-sessions · reset
 │   │   ├── history_middleware.py # one change set per writing request (the history's context)
-│   │   ├── routers/      # auth · history · entries · analytics · export · config · backup · admin · holidays · templates · plans · timesheet · clock · fx · currencies · freelance
-│   │   ├── services/     # auth · secretbox (the sealed authenticator secret) · passkeys · access_log · history · computations · settings · views · timesheet · leave · clock · numbers · countries · boe_holidays · fx · crypto · currencies · chains · freelance · tax · tax_simple · taxes
-│   │   └── templates/    # Jinja2 shell + one partial per tab, the two timesheets, the year dial, the 404 page, login · setup
-│   ├── static/           # app.js · auth.js (the sign-in pages) · passkeys.js (WebAuthn in the browser) · dial.js · styles.css · timesheet.css · timesheet.js · sw.js · manifest.json · icons · vendor/
+│   │   ├── routers/      # history · entries · analytics · export · config · backup · admin · holidays · templates · plans · timesheet · clock · fx · currencies · freelance
+│   │   ├── services/     # history · computations · settings · views · timesheet · leave · clock · numbers · countries · boe_holidays · fx · crypto · currencies · chains · freelance · tax · tax_simple · taxes
+│   │   └── templates/    # Jinja2 shell + one partial per tab, the two timesheets, the year dial, the 404 page
+│   ├── static/           # app.js · dial.js · styles.css · timesheet.css · timesheet.js · sw.js · manifest.json · icons · vendor/
 │   └── seed.py           # sample-data generator
 ├── alembic/              # migrations + env.py
 ├── tests/                # unit · api · integration · e2e · fixtures
@@ -978,9 +776,6 @@ the detail and the order; this is only what is open:
   of adding its id by hand each October
 - **Offline PWA** (Phase 30): queue the writes made offline on the phone and sync them on
   reconnect
-- **Kronos away from home** (Phase 59): the sign-in is **built, awaiting confirmation** — off by
-  default; enrollment with a setup code, password and authenticator, recovery codes, sessions
-  with CSRF, "close all sessions", CLI tokens (see [Sign-in](#sign-in))
 - **History and undo** (Phase 60): **built, awaiting confirmation** — every change recorded row by
   row, undo and redo with their conflicts (see [History and undo](#history-and-undo))
 - **Your year in Kronos** (Phase 61) and **The living background** (Phase 62), which are ideas

@@ -34,7 +34,6 @@
   <script src="/static/app.js?v={{ build }}" defer></script>
   <script src="/static/dial.js?v={{ build }}" defer></script>
   <script src="/static/tape.js?v={{ build }}" defer></script>
-  <script src="/static/passkeys.js?v={{ build }}" defer></script>
   <script src="/static/vendor/alpine.min.js?v={{ vendor_v }}" defer></script>
 </head>
 <body>
@@ -164,45 +163,6 @@
   {% include "_tab_freelance.html" %}
   {% include "_tab_settings.html" %}
   {% include "_dial.html" %}
-
-  <!-- Confirm it's you: opened by api() when a delicate change asks for it (the strongest way first) -->
-  <template x-if="confirmBox.open">
-    <div class="bulk-backdrop" @click.self="confirmDone(false)" @keydown.escape.window="confirmDone(false)" role="dialog" aria-modal="true" aria-label="Confirm it's you">
-      <div class="bulk-modal confirm-box">
-        <div class="bulk-modal-header">
-          <h3>Confirm it's you</h3>
-          <button type="button" class="bulk-close" @click="confirmDone(false)" aria-label="Close">✕</button>
-        </div>
-        <p class="muted">This change is delicate. You will not be asked again for a few minutes.</p>
-        <template x-if="confirmBox.mode === 'passkey'">
-          <div>
-            <button type="button" class="btn-action btn-action--block confirm-passkey" :disabled="confirmBox.busy" @click="confirmWithPasskey()">🔑 Use your passkey</button>
-            <button type="button" class="auth-link" @click="confirmBox.mode = 'password_recovery'; confirmBox.error = ''">Lost your passkey? Use your password and a recovery code</button>
-          </div>
-        </template>
-        <template x-if="confirmBox.mode !== 'passkey'">
-          <form class="sec-form" @submit.prevent="confirmWithPassword()">
-            <input type="password" x-model="confirmBox.password" placeholder="Password" autocomplete="current-password" aria-label="Password" required>
-            <template x-if="confirmBox.mode === 'password_code'">
-              <input type="text" x-model="confirmBox.code" placeholder="Code from the app" inputmode="numeric" autocomplete="one-time-code" aria-label="Code from the authenticator app" class="metric" required>
-            </template>
-            <template x-if="confirmBox.mode === 'password_recovery'">
-              <input type="text" x-model="confirmBox.recovery" placeholder="Recovery code (xxxxx-xxxxx)" autocomplete="off" aria-label="Recovery code" class="metric" required>
-            </template>
-            <p class="muted" x-show="confirmBox.mode === 'password_recovery' && confirmBox.methods.includes('passkey') && !pkSupported()">This page cannot use passkeys (it needs HTTPS or localhost), so a recovery code stands in; it is spent.</p>
-            <button type="submit" class="btn-action btn-action--block" :disabled="confirmBox.busy">Confirm</button>
-            <template x-if="confirmBox.mode === 'password_code'">
-              <button type="button" class="auth-link" @click="confirmBox.mode = 'password_recovery'; confirmBox.error = ''">Use a recovery code instead</button>
-            </template>
-            <template x-if="confirmBox.mode === 'password_recovery' && confirmBox.methods.includes('passkey') && pkSupported()">
-              <button type="button" class="auth-link" @click="confirmBox.mode = 'passkey'; confirmBox.error = ''">Use your passkey instead</button>
-            </template>
-          </form>
-        </template>
-        <p class="auth-error" role="alert" x-text="confirmBox.error"></p>
-      </div>
-    </div>
-  </template>
 
   <!-- Command palette -->
   <template x-if="palette.open">

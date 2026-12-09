@@ -12,9 +12,6 @@
 #   DEPLOY_URL         URL the smoke test hits once the container is up
 #   DEPLOY_CONTAINER   container name (optional, default: kronos)
 #   DEPLOY_SKIP_TESTS  set to 1 ONLY from CI, after its test stage passed (optional)
-#   DEPLOY_TOKEN       a read-only CLI token of the deployed Kronos, when its sign-in is on (optional):
-#                      the smoke test and `kronos check` send it, and the smoke test also
-#                      checks that a request without it is refused (the lock is on)
 
 set -euo pipefail
 
@@ -23,7 +20,7 @@ if [[ -f "$DEPLOY_DIR/deploy.env" ]]; then
   # The environment wins over the file: keep what is already set, load the file for the
   # rest, then put the explicit values back. (Without this a stale deploy.env silently
   # overrode DEPLOY_HOST=... and aimed the script at the real host.)
-  _saved="$(declare -p DEPLOY_HOST DEPLOY_PATH DEPLOY_URL DEPLOY_CONTAINER DEPLOY_SKIP_TESTS DEPLOY_TOKEN 2>/dev/null || true)"
+  _saved="$(declare -p DEPLOY_HOST DEPLOY_PATH DEPLOY_URL DEPLOY_CONTAINER DEPLOY_SKIP_TESTS 2>/dev/null || true)"
   # shellcheck disable=SC1091
   source "$DEPLOY_DIR/deploy.env"
   eval "$_saved"
@@ -138,17 +135,13 @@ if ! command -v python &>/dev/null; then
   echo "✗  python is not on PATH — smoke test SKIPPED. Deploy is UNVERIFIED." >&2
   exit 1
 fi
-# With the sign-in on, DEPLOY_TOKEN opens the door for the checks, and --expect-auth proves
-# that the door is locked for everybody else.
-SMOKE_FLAGS=()
-if [[ -n "${DEPLOY_TOKEN:-}" ]]; then SMOKE_FLAGS+=(--expect-auth); fi
-if ! KRONOS_SMOKE_TOKEN="${DEPLOY_TOKEN:-}" python bin/smoke.py ${SMOKE_FLAGS[@]+"${SMOKE_FLAGS[@]}"} "$URL"; then
+if ! python bin/smoke.py "$URL"; then
   echo "✗  Smoke test FAILED — the new container is live but broken. Check: ssh $HOST docker logs $CONTAINER" >&2
   exit 1
 fi
 # The CLI's own GET-only report: every read `bin/kronos.py` relies on, with its shape,
 # against the deployed API — so a deploy that breaks the agent's commands is caught here.
-if ! KRONOS_LOCAL_URL="$URL" KRONOS_LOCAL_TOKEN="${DEPLOY_TOKEN:-}" python bin/kronos.py check; then
+if ! KRONOS_LOCAL_URL="$URL" python bin/kronos.py check; then
   echo "✗  kronos check FAILED — the CLI's reads do not work against $URL" >&2
   exit 1
 fi

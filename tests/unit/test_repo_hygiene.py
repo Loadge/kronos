@@ -97,6 +97,15 @@ class TestDependenciesAreDeclared:
     ALIASES = {"PIL": "pillow", "yaml": "pyyaml"}
     # imported directly but pinned by the framework that depends on them
     VIA = {"starlette": "fastapi", "pydantic": "fastapi"}
+    # imported where no running Kronos can reach any more, so never installed: the file that
+    # imports it, and why
+    UNREACHABLE = {
+        "cryptography": (
+            "alembic/versions/0022_sealed_secret_and_token_scope.py",
+            "its downgrade opens a secret sealed by the sign-in, which was withdrawn (0026): "
+            "nothing seals one any more",
+        ),
+    }
 
     @staticmethod
     def _declared(*files: str) -> set[str]:
@@ -137,6 +146,8 @@ class TestDependenciesAreDeclared:
     def _missing(self, imports: dict[str, str], declared: set[str]) -> list[str]:
         missing = []
         for mod, where in sorted(imports.items()):
+            if self.UNREACHABLE.get(mod, (None,))[0] == where.replace("\\", "/"):
+                continue
             dist = self.VIA.get(mod, self.ALIASES.get(mod, mod)).lower().replace("_", "-")
             if dist not in declared:
                 missing.append(f"{mod} (as {dist!r}, first imported in {where})")

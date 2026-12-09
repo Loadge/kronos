@@ -12,20 +12,6 @@ import os
 # Force in-memory DB *before* any app import (the module-level engine would otherwise
 # try to create data/kronos.db on disk as an import side-effect).
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-# The sign-in is off unless a test turns it on (tests/api/test_auth.py): a KRONOS_AUTH=on left in
-# the shell must not turn every other test into a 401.
-for _var in (
-    "KRONOS_AUTH",
-    "KRONOS_SETUP_CODE",
-    "KRONOS_COOKIE_SECURE",
-    "KRONOS_TRUSTED_ORIGINS",
-    "KRONOS_SECRET_KEY",
-    "KRONOS_NEW_SECRET_KEY",
-):
-    os.environ.pop(_var, None)
-# No test may make the real key file (<repo>/keys/kronos.key). Until the session fixture below
-# points it under a file, nothing is configured here that a key could be written to.
-os.environ["KRONOS_SECRET_KEY_FILE"] = ""
 
 from collections.abc import Callable, Iterator  # noqa: E402
 
@@ -36,18 +22,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _no_key_file_can_be_made(tmp_path_factory):
-    """The default key file of every test lies *under a regular file*, where no folder can be
-    made — not even by root, who may write anywhere else (a path like /nonexistent/... is only
-    unwritable for ordinary users). A test that forgets its own key (auth_kit's ``auth_on`` gives
-    one) fails loudly instead of writing a key somewhere real."""
-    blocker = tmp_path_factory.mktemp("no-key") / "a-file-not-a-folder"
-    blocker.write_text("nothing can be made under a file, whoever asks\n", encoding="utf-8")
-    os.environ["KRONOS_SECRET_KEY_FILE"] = str(blocker / "kronos.key")
-    yield
 
 
 @pytest.fixture

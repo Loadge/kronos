@@ -41,20 +41,9 @@ to anything, every other check would pass meaninglessly (any 200 would look
 fine). If this one fails, the whole run is untrustworthy and must be treated
 as red.
 
-Sign-in
--------
-A Kronos with its sign-in on (``KRONOS_AUTH=on``) answers 401 to anyone without a token. Put a
-CLI token (Settings → General → Security) in ``KRONOS_SMOKE_TOKEN`` and every check sends it as
-``Authorization: Bearer …``. The token is read from the environment only, never from the command
-line, where other users of the host could see it in the process list.
-
-``--expect-auth`` adds one more check, the lock itself: ``/api/entries`` asked for *without* the
-token must be a 401. It proves that the deploy did not come up with the sign-in off.
-
 Usage
 -----
     python bin/smoke.py http://127.0.0.1:8765
-    KRONOS_SMOKE_TOKEN=kronos_pat_... python bin/smoke.py --expect-auth https://kronos.example
 
 Exit codes: 0 every check passed, 1 at least one check failed, 2 bad usage.
 """
@@ -63,7 +52,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 import urllib.error
@@ -79,15 +67,13 @@ class Unreachable(Exception):
     """The server did not answer at all (connection refused, timeout, DNS, ...)."""
 
 
-def get(url: str, token: str | None = None) -> tuple[int, bytes]:
+def get(url: str) -> tuple[int, bytes]:
     """GET url and return (status, body).
 
     Mirrors wctl.request(): an HTTPError is a real answer (its .code is the
     status), while a URLError / timeout is no answer at all -> Unreachable.
     """
     request = urllib.request.Request(url, method="GET")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             return response.status, response.read()
@@ -281,12 +267,6 @@ def check_freelance_timesheet(status: int, body: bytes) -> str | None:
     return None
 
 
-def check_locked(status: int, body: bytes) -> str | None:
-    if status != 401:
-        return f"expected 401 without a token, got {status} - is the sign-in (KRONOS_AUTH) off?"
-    return None
-
-
 def check_negative_control(status: int, body: bytes) -> str | None:
     if status != 404:
         return (
@@ -328,31 +308,26 @@ def _ascii(line: str) -> str:
     return line.encode("ascii", "replace").decode("ascii")
 
 
-def run_checks(base_url: str, token: str | None = None, expect_auth: bool = False) -> int:
-    # (path, validator, send the token?)
-    plan = [(path, validate, True) for path, validate in CHECKS]
-    if expect_auth:
-        plan.append(("/api/entries", check_locked, False))
-    total = len(plan)
+def run_checks(base_url: str) -> int:
+    total = len(CHECKS)
     passed = 0
-    for path, validate, with_token in plan:
+    for path, validate in CHECKS:
         started = time.monotonic()
         status = 0
         reason: str | None
         try:
-            status, body = get(f"{base_url}{path}", token if with_token else None)
+            status, body = get(f"{base_url}{path}")
             reason = validate(status, body)
         except Unreachable as exc:
             reason = f"no response ({exc})"
         except Exception as exc:  # a smoke script reports, it never tracebacks
             reason = f"unexpected error ({exc})"
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        label = path if with_token else f"{path} (no token)"
         if reason is None:
             passed += 1
-            print(_ascii(f"OK    GET {label}  {status}  {elapsed_ms}ms"))
+            print(_ascii(f"OK    GET {path}  {status}  {elapsed_ms}ms"))
         else:
-            print(_ascii(f"FAIL  GET {label}  {reason}"))
+            print(_ascii(f"FAIL  GET {path}  {reason}"))
     print(_ascii(f"smoke: {passed}/{total} checks passed against {base_url}"))
     return 0 if passed == total else 1
 
@@ -365,17 +340,11 @@ def main(argv: list[str] | None = None) -> int:
         "base_url",
         help='base URL to check, e.g. http://127.0.0.1:8765 (a trailing "/" is stripped)',
     )
-    parser.add_argument(
-        "--expect-auth",
-        action="store_true",
-        help="also check that /api/entries without a token is a 401 (the sign-in is on)",
-    )
     args = parser.parse_args(argv)
     base_url = args.base_url.rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         parser.error(f"base-url must start with http:// or https://, got {args.base_url!r}")
-    token = os.environ.get("KRONOS_SMOKE_TOKEN", "").strip() or None
-    return run_checks(base_url, token, args.expect_auth)
+    return run_checks(base_url)
 
 
 if __name__ == "__main__":

@@ -6329,113 +6329,11 @@ body.dragging-acct .slot.over {
   .days-table tr.day-row:hover { background-color: color-mix(in srgb, var(--k-brass) 9%, var(--k-surface)); }
 }
 
-/* ================================================================
-   SIGN-IN PAGES (login.html, setup.html) — only when KRONOS_AUTH is on
-   ================================================================ */
-.auth-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding-block: 2rem;
-  max-width: 26rem;
-}
-.auth-logo { width: 80px; height: 80px; margin-bottom: 0.5rem; transform-origin: 50% 0; animation: nf-swing 1.5s ease-out 1 both; }
-.auth-page h1 { margin: 0 0 1.25rem; font-size: clamp(1.5rem, 5vw, 2rem); font-variant: small-caps; letter-spacing: 0.04em; }
-.auth-card {
-  width: 100%;
-  margin: 0;
-  padding: 1.25rem 1.25rem 1rem;
-  background: var(--k-surface);
-  border: 1px solid var(--k-border);
-  border-top-color: var(--k-border-strong);
-  border-radius: 6px;
-}
-.auth-card label { font-size: 0.9rem; color: var(--k-text); }
-.auth-card label small { font-size: 0.76rem; }
-.auth-card input { margin-top: 0.25rem; }
-.auth-card p { font-size: 0.88rem; }
-.auth-error { min-height: 1.3em; margin: 0 0 0.6rem; color: var(--k-deficit); font-size: 0.88rem; }
-.auth-error.shake { animation: auth-shake 0.3s ease-out 1; }
-.auth-link {
-  display: block;
-  width: auto;
-  margin: 0.8rem auto 0;
-  padding: 0.2rem 0.4rem;
-  border: none;
-  background: none;
-  color: var(--k-muted);
-  font-size: 0.82rem;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.auth-link:hover { color: var(--k-brass); background: none; }
-.auth-steps { display: flex; gap: 1rem; margin: 0 0 1rem; padding: 0; list-style: none; font-size: 0.78rem; color: var(--k-muted); font-variant: small-caps; letter-spacing: 0.05em; }
-.auth-steps li { list-style: none; margin: 0; padding: 0 0 0.2rem; border-bottom: 2px solid transparent; transition: color 0.2s, border-color 0.2s; }
-.auth-steps li.on { color: var(--k-brass); border-bottom-color: var(--k-brass); }
-.auth-steps li.done { color: var(--k-text); }
-.auth-qr { display: block; margin: 0.5rem auto 0.75rem; border-radius: 6px; background: #fff; image-rendering: pixelated; }
-.auth-secret { margin: 0 0 0.75rem; font-size: 0.85rem; }
-.auth-secret code { display: block; margin-top: 0.4rem; padding: 0.4rem 0.6rem; word-break: break-all; color: var(--k-brass); background: var(--k-bg); }
-.auth-codes { columns: 2; margin: 0.5rem 0 1rem; padding-left: 1.6rem; font-size: 0.95rem; color: var(--k-brass); }
-.auth-codes li { margin-bottom: 0.25rem; }
-.auth-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
-.auth-row button { width: auto; margin: 0; }
-.auth-check { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-.auth-check input { margin: 0; }
-@keyframes auth-shake {
-  0%, 100% { transform: none; }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
-}
-
-/* Settings → General → Security (only when the sign-in is on) */
-.sec-list { list-style: none; margin: 0.25rem 0 0.75rem; padding: 0; }
-.sec-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0;
-  padding: 0.55rem 0;
-  border-bottom: 1px solid var(--k-border);
-  list-style: none;
-  font-size: 0.88rem;
-}
-.sec-list li:last-child { border-bottom: none; }
-.sec-list .sec-what { min-width: 0; }
-.sec-list .sec-what b { font-weight: 600; }
-.sec-list .sec-what small { display: block; color: var(--k-muted); font-size: 0.76rem; overflow-wrap: anywhere; }
-.sec-list button { flex: none; width: auto; margin: 0; }
-.sec-here { margin-left: 0.4rem; padding: 0 0.45rem; border: 1px solid var(--k-brass); border-radius: 999px; color: var(--k-brass); font-size: 0.7rem; }
-.sec-form { display: grid; gap: 0.5rem; margin: 0.5rem 0 0.75rem; }
-.sec-form input { margin: 0; }
-.sec-form .sec-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
-.sec-form .sec-actions button { width: auto; margin: 0; }
-.sec-form .sec-actions input { flex: 1 1 14rem; width: auto; margin: 0; }
-.sec-block p { margin: 0.1rem 0 0.5rem; font-size: 0.82rem; }
-.sec-secret { display: block; padding: 0.5rem 0.7rem; margin: 0.4rem 0; color: var(--k-brass); background: var(--k-bg); word-break: break-all; }
-.sec-block { padding: 0.75rem 0; border-bottom: 1px solid var(--k-border); }
-.sec-block:last-child { border-bottom: none; }
-.sec-block > strong { display: block; margin-bottom: 0.2rem; }
-@media (prefers-reduced-motion: reduce) {
-  .auth-logo, .auth-error.shake { animation: none; }
-  .auth-steps li { transition: none; }
-}
+/* Settings → General → History */
 .settings-card button.compact { width: auto; margin: 0; padding: 0.3rem 0.7rem; font-size: 0.8rem; }
 .sec-scope { margin-left: 0.4rem; padding: 0 0.45rem; border: 1px solid var(--k-border-strong); border-radius: 999px; color: var(--k-muted); font-size: 0.7rem; }
-.sec-scope.is-write { border-color: var(--k-deficit); color: var(--k-deficit); }
-.sec-scope-pick { justify-self: start; }
-.auth-note { width: 100%; margin: 0 0 0.9rem; padding: 0.6rem 0.85rem; border: 1px solid var(--k-brass); border-radius: 6px; color: var(--k-text); font-size: 0.86rem; }
-.auth-passkey { width: 100%; margin-top: 1rem; text-align: center; }
-.auth-passkey .auth-passkey-btn { width: 100%; margin: 0.35rem 0 0.4rem; }
-.auth-or { display: block; color: var(--k-muted); font-size: 0.78rem; font-variant: small-caps; letter-spacing: 0.08em; }
-/* Settings → General → Access log */
-/* the ledger (DESIGN.md) on the History and the Access log: the day engraved once, each line a
-   plate whose spine says who (solid a person, striped the machine) and, in the log, how it went */
+/* the ledger (DESIGN.md) on the History: the day engraved once, each line a plate whose spine
+   says who (solid a person, striped the machine) */
 .led-list, .led-rows { list-style: none; margin: 0; padding: 0; }
 .led-list { margin: 0.2rem 0 0.6rem; }
 .led-group, .led-plate { list-style: none; }
@@ -6447,10 +6345,6 @@ body.dragging-acct .slot.over {
 .led-plate.is-machine { border-image: repeating-linear-gradient(180deg, var(--c) 0 3px, transparent 3px 6px) 1; }
 .led-plate.is-undone { border-left-style: dashed; border-image: none; color: var(--k-muted); }
 .led-plate.is-undone .led-what b { text-decoration: line-through; text-decoration-color: var(--k-muted); }
-.led-plate.is-in { --c: var(--k-surplus); }
-.led-plate.is-refused { --c: var(--k-deficit); }
-.led-plate.is-refused .led-what b { color: var(--k-deficit); }
-.led-plate.is-out { --c: var(--k-muted); }
 .led-kind { flex: none; display: inline-flex; align-items: center; gap: 0.4rem; width: 6.5rem; min-width: 0; font-size: 0.8rem; color: var(--k-text); }
 .led-kind span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .led-kind.is-machine { color: var(--k-muted); }
@@ -6458,9 +6352,8 @@ body.dragging-acct .slot.over {
 .led-what { flex: 1 1 auto; min-width: 0; }
 .led-what b { font-weight: 600; }
 .led-what small { display: block; color: var(--k-muted); font-size: 0.76rem; overflow-wrap: anywhere; }
-.led-count { margin-left: 0.35rem; color: var(--k-deficit); font-size: 0.72rem; }
 .led-time { flex: none; width: 3rem; text-align: right; color: var(--k-brass); font-size: 0.9rem; }
-.led-plate.is-undone .led-time, .led-plate.is-out .led-time { color: var(--k-muted); }
+.led-plate.is-undone .led-time { color: var(--k-muted); }
 .led-act { flex: none; display: flex; justify-content: flex-end; width: 4.2rem; }
 .led-act button { width: auto; margin: 0; }
 @media (max-width: 640px) {
@@ -6474,9 +6367,6 @@ body.dragging-acct .slot.over {
 .log-alarm { margin: 0.6rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--k-deficit); border-radius: 6px; font-size: 0.85rem; }
 .log-alarm strong { color: var(--k-deficit); display: block; }
 .log-more { width: auto; }
-/* Confirm it's you (index.html) and Settings → General → History */
-.confirm-box { max-width: 24rem; }
-.confirm-box .auth-link { margin-top: 0.6rem; }
 .hist-conflicts { margin: 0.4rem 0 0; padding-left: 1.1rem; }
 .hist-conflicts li { margin-bottom: 0.3rem; }
 .hist-conflicts button { margin: 0.2rem 0.3rem 0 0; }

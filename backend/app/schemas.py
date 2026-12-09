@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date as date_
 from datetime import datetime as datetime_
 from datetime import timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -392,15 +391,6 @@ class PlanIn(BaseModel):
         return self
 
 
-# A key that names sign-in data, at the top of a backup file or among its settings. No key that
-# Kronos writes in a backup matches (tests/api/test_backup_sign_in.py checks a real backup).
-SIGN_IN_KEY = re.compile(
-    r"^auth|^users?$|^logins?$|passw|totp|otp|secret|token|session|recovery|cookie|csrf"
-    r"|credential|api.?key",
-    re.I,
-)
-
-
 class RestoreIn(BaseModel):
     """Body for POST /api/restore.
 
@@ -437,29 +427,6 @@ class RestoreIn(BaseModel):
     )
     # Version 8: the client timer's totals, typed per source and day.
     freelance_client_timer: list[ClientTimerBackup] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _no_sign_in_data(cls, data: Any) -> Any:
-        """Who may sign in is never part of a backup: GET /api/backup leaves it out, and a file
-        that carries any (a user, a password, an authenticator secret, a session, a token,
-        recovery codes — at the top or among the settings) is refused whole, rather than have
-        part of it quietly dropped. On another machine you enroll there, yourself."""
-        if not isinstance(data, dict):
-            return data
-        found = [k for k in data if isinstance(k, str) and SIGN_IN_KEY.search(k)]
-        settings = data.get("settings")
-        if isinstance(settings, dict):
-            found += [
-                f"settings.{k}" for k in settings if isinstance(k, str) and SIGN_IN_KEY.search(k)
-            ]
-        if found:
-            raise ValueError(
-                f"this file carries sign-in data ({', '.join(sorted(found))}). Kronos never "
-                "restores who may sign in: a backup of Kronos never has it, and on this machine "
-                "you enroll yourself."
-            )
-        return data
 
 
 class CountryOut(BaseModel):

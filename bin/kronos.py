@@ -32,7 +32,7 @@ Usage
     undo ID                                 undo a change (or redo an undo); refused with the
                                             reasons when a later change is in the way
     backup [--out FILE]
-    restore FILE --yes                      (signs every browser out, revokes every token)
+    restore FILE --yes
 
     task [--all]                            the tasks, with their hours
     task show NAME | task log NAME          one task and its spans; its log as a table
@@ -61,15 +61,6 @@ URLs never live in the repo (it is mirrored publicly). They come from the enviro
 ``kronos.env`` next to this repo's root (see ``kronos.env.example``); the environment
 wins. ``local`` falls back to http://localhost:8765; ``int`` and ``prod`` must be set.
 
-Sign-in
--------
-A Kronos running with its sign-in on (``KRONOS_AUTH=on``) answers 401 without a token. Make one
-in Settings → General → Security → CLI tokens and give it to the CLI like the URL:
-``KRONOS_LOCAL_TOKEN``, ``KRONOS_INT_TOKEN``, ``KRONOS_PROD_TOKEN``, in the environment or in
-``kronos.env`` (the environment wins). It is sent as ``Authorization: Bearer …`` and never
-printed. ``targets`` says whether each target has one. A redirect is not followed, so the
-token never goes anywhere but the address given.
-
 Safety
 ------
 A write to PROD first downloads a backup to ``backups/prod/`` (``KRONOS_BACKUP_DIR`` to
@@ -77,7 +68,7 @@ move it) and refuses to go on if that fails; the newest 50 are kept. ``restore``
 the target before loading, so it takes that backup on every target and needs ``--yes``.
 
 Exit codes: 0 ok · 1 the API refused or a check failed · 2 usage · 3 target unreachable
-(or the safety backup could not be taken) · 4 not signed in (no token, or the token was refused).
+(or the safety backup could not be taken).
 """
 
 from __future__ import annotations
@@ -113,7 +104,6 @@ EXIT_OK = 0
 EXIT_API = 1
 EXIT_USAGE = 2
 EXIT_UNREACHABLE = 3
-EXIT_AUTH = 4
 
 
 class Fail(Exception):
@@ -131,10 +121,6 @@ class Fail(Exception):
 
 def env_var(target: str) -> str:
     return f"KRONOS_{target.upper()}_URL"
-
-
-def token_var(target: str) -> str:
-    return f"KRONOS_{target.upper()}_TOKEN"
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -199,37 +185,6 @@ def resolve_target(
     return url
 
 
-def resolve_token(
-    target: str, environ: Mapping[str, str] | None = None, env_file: Path | None = None
-) -> tuple[str | None, str]:
-    """The CLI token of ``target`` and where it came from (env / file / unset). Env wins."""
-    environ = os.environ if environ is None else environ
-    key = token_var(target)
-    if environ.get(key, "").strip():
-        return environ[key].strip(), "env"
-    value = parse_env_file(ENV_FILE if env_file is None else env_file).get(key, "").strip()
-    return (value, "file") if value else (None, "unset")
-
-
-def _is_local(url: str) -> bool:
-    host = urllib.parse.urlsplit(url).hostname or ""
-    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
-
-
-def not_signed_in(target: str) -> Fail:
-    return Fail(
-        f"{target} asks for a sign-in and "
-        + (
-            "refused the token. It may have been revoked: make a new one"
-            if resolve_token(target)[0]
-            else "no token is set. Make one"
-        )
-        + f" in Settings → General → Security → CLI tokens and set {token_var(target)} "
-        "in the environment or in kronos.env.",
-        EXIT_AUTH,
-    )
-
-
 def backup_root(environ: Mapping[str, str] | None = None) -> Path:
     environ = os.environ if environ is None else environ
     raw = environ.get("KRONOS_BACKUP_DIR")
@@ -248,30 +203,14 @@ class ApiError(Exception):
         self.detail = detail
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect is not followed: urllib would send the token on to wherever it points,
-    another host included. The answer comes back as it is, and ``Api.raw`` explains it."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
-        return None
-
-
 class Api:
     """The thinnest client: JSON in, JSON out, one exception per kind of failure."""
 
-    def __init__(self, base_url: str, target: str, token: str | None = None) -> None:
+    def __init__(self, base_url: str, target: str) -> None:
         self.base_url = base_url
         self.target = target
-        self.opener = urllib.request.build_opener(_NoRedirect)
+        self.opener = urllib.request.build_opener()
         self.opener.addheaders = [("User-Agent", "kronos-cli"), ("Accept", "application/json")]
-        if token:
-            self.opener.addheaders.append(("Authorization", f"Bearer {token}"))
-            if base_url.startswith("http://") and not _is_local(base_url):
-                print(
-                    f"kronos: warning: sending the {target} token over plain http to "
-                    f"{base_url}; anyone on the way can read it. Use https.",
-                    file=sys.stderr,
-                )
 
     def raw(self, method: str, path: str, body: object | None = None) -> tuple[int, bytes]:
         data = None if body is None else json.dumps(body).encode("utf-8")
@@ -282,14 +221,6 @@ class Api:
             with self.opener.open(req, timeout=TIMEOUT) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as exc:
-            if 300 <= exc.code < 400:
-                where = exc.headers.get("Location") or "somewhere else"
-                raise Fail(
-                    f"{self.target} at {self.base_url} answered with a redirect to {where}; "
-                    f"the CLI does not follow it, so the token stays here. "
-                    f"Set {env_var(self.target)} to the address Kronos answers on.",
-                    EXIT_UNREACHABLE,
-                ) from None
             return exc.code, exc.read()
         except (urllib.error.URLError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
@@ -308,8 +239,6 @@ class Api:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 parsed = text
-        if status == 401:
-            raise not_signed_in(self.target)
         if status >= 400:
             raise ApiError(status, _detail(parsed), method, path)
         return parsed
@@ -495,9 +424,6 @@ def take_backup(api: Api, folder: Path) -> Path:
         status, payload = api.raw("GET", "/api/backup")
     except Fail as exc:
         raise Fail(f"safety backup failed: {exc}", EXIT_UNREACHABLE) from exc
-    if status == 401:
-        exc = not_signed_in(api.target)
-        raise Fail(f"safety backup failed, nothing was written: {exc}", EXIT_AUTH)
     if status != 200:
         raise Fail(
             f"safety backup failed: GET /api/backup answered HTTP {status} — nothing was written",
@@ -811,15 +737,9 @@ def cmd_config(ctx: Ctx, args) -> int:
 
 def cmd_targets(ctx: Ctx, args) -> int:
     resolved = resolve_targets()
-    tokens = {t: resolve_token(t)[1] for t in resolved}  # where from, never the token itself
-    ctx.emit(
-        {
-            t: {"url": url, "source": source, "token": tokens[t]}
-            for t, (url, source) in resolved.items()
-        }
-    )
-    rows = [[t, url or "(unset)", source, tokens[t]] for t, (url, source) in resolved.items()]
-    ctx.say(table(rows, ["target", "url", "from", "token"]))
+    ctx.emit({t: {"url": url, "source": source} for t, (url, source) in resolved.items()})
+    rows = [[t, url or "(unset)", source] for t, (url, source) in resolved.items()]
+    ctx.say(table(rows, ["target", "url", "from"]))
     ctx.say()
     ctx.say(f"backups  {backup_root()}")
     return EXIT_OK
@@ -856,29 +776,10 @@ CHECKS: list[Check] = [
 ]
 
 
-def _access(ctx: Ctx) -> str | None:
-    """What this CLI may do there: "open" (no sign-in), "read only", "read and write", or
-    "not signed in". From the public /api/auth/status; None when the server does not say."""
-    try:
-        status, payload = ctx.api.raw("GET", "/api/auth/status")
-        data = json.loads(payload) if status == 200 else None
-    except (Fail, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict) or "enabled" not in data:
-        return None
-    if not data["enabled"]:
-        return "open (the sign-in is off)"
-    if not data.get("signed_in"):
-        return "not signed in"
-    scope = data.get("token_scope")
-    return "read only" if scope == "read" else "read and write" if scope else "signed in"
-
-
 def cmd_check(ctx: Ctx, args) -> int:
     """GET-only: every read the other commands rely on, with its expected shape."""
     results = []
     unreachable = 0
-    refused = 0
     for name, path, validate in CHECKS:
         try:
             status, payload = ctx.api.raw("GET", path)
@@ -892,16 +793,12 @@ def cmd_check(ctx: Ctx, args) -> int:
         except Fail as exc:
             reason = str(exc)
             unreachable += 1
-        if reason == "HTTP 401":
-            reason = f"HTTP 401: not signed in (set {token_var(ctx.target)})"
-            refused += 1
         results.append({"check": name, "path": path, "ok": reason is None, "reason": reason})
         ctx.say(
             f"{'OK  ' if reason is None else 'FAIL'}  {name:<11} GET {path}"
             + (f"  {reason}" if reason else "")
         )
     passed = sum(1 for r in results if r["ok"])
-    access = _access(ctx) if unreachable < len(results) else None
     ctx.emit(
         {
             "target": ctx.target,
@@ -909,16 +806,11 @@ def cmd_check(ctx: Ctx, args) -> int:
             "passed": passed,
             "total": len(results),
             "checks": results,
-            "access": access,
         }
     )
-    if access:
-        ctx.say(f"access: {access}")
     ctx.say(f"check: {passed}/{len(results)} passed against {ctx.target} ({ctx.api.base_url})")
     if unreachable == len(results):
         return EXIT_UNREACHABLE
-    if refused:
-        return EXIT_AUTH
     return EXIT_OK if passed == len(results) else EXIT_API
 
 
@@ -1304,8 +1196,6 @@ def cmd_undo(ctx: Ctx, args) -> int:
         ctx.guard_write()
         status, payload = ctx.api.raw("POST", path, {})
     data = _maybe_json(payload)
-    if status == 401:
-        raise not_signed_in(ctx.target)
     if status >= 400:
         if isinstance(data, dict) and data.get("conflicts"):
             ctx.emit(data)
@@ -1382,14 +1272,6 @@ def cmd_restore(ctx: Ctx, args) -> int:
         f"restored {result.get('restored_entries', summary['entries'])} entries "
         f"onto {ctx.target} from {path}"
     )
-    # A restore signs every browser out and revokes every CLI token, this one included.
-    closed, revoked = result.get("closed_sessions", 0), result.get("revoked_tokens", 0)
-    if closed or revoked:
-        ctx.say(
-            f"signed out {closed} browser session(s) and revoked {revoked} CLI token(s), "
-            f"{token_var(ctx.target)} included: make a new token in Settings → Security "
-            "before the next command"
-        )
     return EXIT_OK
 
 
@@ -2750,12 +2632,8 @@ def main(argv: list[str] | None = None) -> int:
     as_json = bool(getattr(args, "json", False))
     try:
         url = resolve_target(args.target)
-        token, _source = resolve_token(args.target)
         ctx = Ctx(
-            args.target,
-            Api(url, args.target, token),
-            as_json,
-            bool(getattr(args, "dry_run", False)),
+            args.target, Api(url, args.target), as_json, bool(getattr(args, "dry_run", False))
         )
         return args.func(ctx, args)
     except ApiError as exc:

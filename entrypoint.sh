@@ -14,4 +14,4 @@ exec uvicorn app.main:app \
   --port "${APP_PORT:-8765}" \
   --workers 1 \
   --proxy-headers \
-  --forwarded-allow-ips="${KRONOS_FORWARDED_ALLOW_IPS:-*}"
+  --forwarded-allow-ips='*'

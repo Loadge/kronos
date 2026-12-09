@@ -15,7 +15,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -752,165 +751,8 @@ class FreelanceTaxYear(Base):
     )
 
 
-# ---------- sign-in --------------------------------------------------------
-# Only used when the sign-in is on (KRONOS_AUTH). None of these tables is in the backup, and
-# neither restore nor "wipe all data" touches them: who may open Kronos is not part of the data.
-# Secrets that only need to be recognised (session cookies, recovery codes, CLI tokens) are
-# stored as their SHA-256, never as they are; the password is an scrypt hash. The authenticator
-# secret has to be kept as it is, because the server computes the expected code from it.
-
-
 def _utcnow_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-class AuthUser(Base):
-    """The one person who may sign in. Created by the enrollment on the first visit."""
-
-    __tablename__ = "auth_users"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    # sealed with the key kept outside the database (services/secretbox.py): "v1:<key id>:…"
-    totp_secret: Mapped[str] = mapped_column(String(255), nullable=False)
-    # the last 30-second step a code was accepted for: a code is good once, never twice
-    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    failed_logins: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
-    )
-    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    password_changed_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=_utcnow_naive
-    )
-    # The random, meaningless id a passkey stores for this user (WebAuthn's "user handle"),
-    # made with the first passkey.
-    passkey_user_handle: Mapped[bytes | None] = mapped_column(LargeBinary(64), nullable=True)
-
-
-class AuthSession(Base):
-    """A signed-in browser. The cookie holds a random token; this row holds its hash."""
-
-    __tablename__ = "auth_sessions"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    # sent back by the page on every write (X-CSRF-Token); a forged cross-site write lacks it
-    csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # "It's me" for the delicate changes: when, and how ("passkey", "password and code", …).
-    # Good for a few minutes (services/auth.py, CONFIRM_FOR), then asked again.
-    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    confirmed_with: Mapped[str | None] = mapped_column(String(40), nullable=True)
-
-
-class AuthRecoveryCode(Base):
-    """A single-use code that stands in for the authenticator app (lost phone)."""
-
-    __tablename__ = "auth_recovery_codes"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-class AuthApiToken(Base):
-    """A long-lived token for the CLI or an agent, which cannot type an authenticator code.
-
-    Sent as ``Authorization: Bearer <token>``. Its ``scope`` is fixed when it is made: ``read``
-    (reads, and the POSTs that only compute) or ``read_write`` (everything the browser can do
-    with the data). No token can manage the sign-in itself (no new tokens, no password, no
-    sessions).
-    """
-
-    __tablename__ = "auth_api_tokens"
-    __table_args__ = (
-        CheckConstraint("scope IN ('read', 'read_write')", name="ck_auth_api_tokens_scope"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name: Mapped[str] = mapped_column(String(80), nullable=False)
-    scope: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="read_write", server_default="read_write"
-    )
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    # the first characters, shown in the list so two tokens can be told apart
-    prefix: Mapped[str] = mapped_column(String(24), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-class AuthPasskey(Base):
-    """A passkey (WebAuthn credential): a security key such as a YubiKey, or one kept by a phone
-    or a password manager. Only its public key is kept — nothing here can sign in by itself."""
-
-    __tablename__ = "auth_passkeys"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    name: Mapped[str] = mapped_column(String(80), nullable=False)
-    credential_id: Mapped[bytes] = mapped_column(LargeBinary(1024), nullable=False, unique=True)
-    # fido2's AttestedCredentialData as bytes: the AAGUID, the credential id and the public key
-    credential_data: Mapped[bytes] = mapped_column(LargeBinary(4096), nullable=False)
-    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    # the authenticator says it may be copied to other devices (a synced passkey) or not (a key)
-    synced: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-class AuthChallenge(Base):
-    """A passkey ceremony in progress: the challenge the browser must sign, good once, for five
-    minutes. The browser holds a random handle; this row holds its hash."""
-
-    __tablename__ = "auth_challenges"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    handle_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    purpose: Mapped[str] = mapped_column(String(16), nullable=False)  # "register" | "login"
-    state: Mapped[str] = mapped_column(Text, nullable=False)  # fido2's state + the name, as JSON
-    rp_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    origin: Mapped[str] = mapped_column(String(255), nullable=False)
-    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow_naive)
-    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-
-
-class AuthEvent(Base):
-    """One line of the access log (Settings → Access log): who came in, when, from where, with
-    which browser, and every refusal with its reason. No foreign key: the log outlives a reset of
-    the enrollment. Repeated anonymous noise is one row with a ``count``."""
-
-    __tablename__ = "auth_events"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=_utcnow_naive, index=True
-    )
-    kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
-    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    detail: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 # ---------- history (the changelog, and undo) -------------------------------
@@ -930,8 +772,8 @@ class ChangeSet(Base):
     label: Mapped[str] = mapped_column(String(200), nullable=False)
     method: Mapped[str | None] = mapped_column(String(8), nullable=True)
     path: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    who: Mapped[str | None] = mapped_column(String(64), nullable=True)  # the user, when signed in
-    via: Mapped[str | None] = mapped_column(String(120), nullable=True)  # browser, a token, …
+    who: Mapped[str | None] = mapped_column(String(64), nullable=True)  # who, when known
+    via: Mapped[str | None] = mapped_column(String(120), nullable=True)  # browser, CLI or server
     rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # an undo points at what it undid; what was undone points at its undo
     undoes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

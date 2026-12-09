@@ -1,12 +1,12 @@
 """One change set per request that writes: the context the history records into.
 
 For every POST / PUT / PATCH / DELETE, a ``history.RequestContext`` is set for the time of the
-request: what the action is called ("Logged a day"), and who did it — the signed-in user and how
-(a browser, a CLI token by name), or, with the sign-in off, the kind of client. The rows its
+request: what the action is called ("Logged a day"), and who did it: the kind of client (a
+browser, or the CLI by its User-Agent). The rows its
 commits change are recorded into one change set (services/history.py), and the answer carries the
 set's id in ``X-Kronos-Change``, which is how the page offers "Undo" right after a save.
 
-Inside the sign-in gate (it reads the identity the gate found), outside the routes.
+Outside the routes.
 """
 
 from __future__ import annotations
@@ -17,11 +17,6 @@ SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def _who(scope) -> tuple[str | None, str]:
-    identity = (scope.get("state") or {}).get("auth")
-    if identity is not None:
-        if identity.kind == "token":
-            return identity.username, f"CLI token “{identity.token_name}”"
-        return identity.username, "browser"
     agent = dict(scope.get("headers") or []).get(b"user-agent", b"").decode("latin-1")
     return None, "CLI" if agent.startswith("kronos-cli") else "browser"
 

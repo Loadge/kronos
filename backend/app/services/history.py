@@ -4,8 +4,7 @@
 settings, templates, accounts, income sources and their chains, freelance blocks, payouts and
 their legs, tax years, and the tasks: projects and their rules, tasks, the blocks they share,
 machine spans and the client's timer days) that a request inserts, updates or
-deletes, as the database had it before and after. Never the sign-in's tables (secrets have no
-business in a history, and "undo a sign-out" means nothing), nor the history itself.
+deletes, as the database had it before and after. Never the history itself.
 
 **How.** Row by row, where SQLAlchemy writes it, so nothing escapes:
 
@@ -40,7 +39,7 @@ import re
 from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Boolean, Date, DateTime, Table, and_, delete, event, insert, select, update
@@ -389,17 +388,20 @@ def _save(session: Session) -> None:
         record(session.connection(), rows, current.get())
 
 
+def utcnow() -> datetime:
+    """Naive UTC, like every other timestamp in the database. Tests move it with monkeypatch."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 def record(conn, rows: list[tuple[str, str, dict | None, dict | None]], ctx) -> int:
     """Add ``rows`` (table, pk json, before, after) to the context's change set (made at its
     first rows), and return the set's id."""
-    from app.services import auth  # noqa: PLC0415 — the clock the tests move
-
     ctx = ctx or RequestContext(label="A change outside a request", via="server")
     if ctx.set_id is None:
         ctx.set_id = conn.execute(
             insert(ChangeSet.__table__)
             .values(
-                at=auth.utcnow(),
+                at=utcnow(),
                 label=ctx.label[:200],
                 method=ctx.method,
                 path=(ctx.path or "")[:200] or None,
@@ -410,7 +412,7 @@ def record(conn, rows: list[tuple[str, str, dict | None, dict | None]], ctx) -> 
             )
             .returning(ChangeSet.__table__.c.id)
         ).scalar_one()
-        _prune(conn, auth.utcnow(), keep=ctx.extra.get("undoes_id"))
+        _prune(conn, utcnow(), keep=ctx.extra.get("undoes_id"))
     sets = ChangeSet.__table__
     total = conn.execute(select(sets.c.rows).where(sets.c.id == ctx.set_id)).scalar_one()
     if total + len(rows) > MAX_ROWS:

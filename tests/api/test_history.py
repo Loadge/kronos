@@ -1,7 +1,7 @@
 """The history of changes and undo (services/history.py, routers/history.py).
 
 What is recorded (one change set per writing request, every row before and after, nothing of a
-refused request, nothing of the sign-in), and undo with its edge cases: out of order, changed
+refused request), and undo with its edge cases: out of order, changed
 back, already undone, redo, rows still in use, rows whose parent is gone, ids taken since, bulk
 wipes and restores, a database with foreign keys enforced (as in production), too-large sets,
 the dry run, and who may undo. Before: there was no history, and every test here fails.
@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from app.database import Base, get_session
@@ -34,9 +34,28 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from tests.api import payout_setup
-from tests.api.auth_kit import csrf, enroll, make_token
 
 DAY = "2026-04-14"
+
+
+class Clock:
+    """The history's clock (``history.utcnow``), moved by hand."""
+
+    def __init__(self) -> None:
+        self.t = datetime(2026, 4, 14, 12, 0, tzinfo=UTC).timestamp()
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+
+    def now(self) -> datetime:
+        return datetime.fromtimestamp(self.t, UTC).replace(tzinfo=None)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    c = Clock()
+    monkeypatch.setattr(history, "utcnow", c.now)
+    return c
 
 
 def _day(d=DAY, start="09:00", end="17:00", breaks=(30,), notes=None) -> dict:
@@ -518,37 +537,6 @@ class TestWho:
         client.post("/api/entries", json=_day(), headers={"User-Agent": "kronos-cli"})
         assert _sets(client)[0]["via"] == "CLI"
 
-    @pytest.mark.usefixtures("auth_on")
-    def test_signed_in_and_by_token(self, client, clock):
-        kit = enroll(client, clock)
-        client.post("/api/entries", json=_day(), headers=csrf(client))
-        rw = make_token(client, clock, kit.secret, name="bot", scope="read_write")
-        cli = TestClient(app, headers={"Authorization": f"Bearer {rw['token']}"})
-        cli.post("/api/entries", json=_day("2026-04-15"))
-        sets = _sets(client)
-        assert (sets[0]["who"], sets[0]["via"]) == ("ana", "CLI token “bot”")
-        assert (sets[1]["who"], sets[1]["via"]) == ("ana", "browser")
-
-    @pytest.mark.usefixtures("auth_on")
-    def test_the_sign_in_is_never_in_the_history(self, client, clock, db_session):
-        kit = enroll(client, clock)
-        make_token(client, clock, kit.secret)
-        client.post("/api/auth/logout", headers=csrf(client))
-        db_session.expire_all()
-        tables = {r.table_name for r in db_session.scalars(select(ChangeRow))}
-        assert tables <= set(history.TRACKED)
-        assert not any(t.startswith("auth") for t in tables)
-
-    @pytest.mark.usefixtures("auth_on")
-    def test_a_read_only_token_reads_but_cannot_undo(self, client, clock):
-        kit = enroll(client, clock)
-        cid = _change(client.post("/api/entries", json=_day(), headers=csrf(client)))
-        ro = make_token(client, clock, kit.secret, name="r", scope="read")
-        cli = TestClient(app, headers={"Authorization": f"Bearer {ro['token']}"})
-        assert cli.get("/api/history").status_code == 200
-        assert cli.post(f"/api/history/{cid}/undo").status_code == 403
-        assert client.post(f"/api/history/{cid}/undo", headers=csrf(client)).status_code == 200
-
 
 # ── keeping it small ─────────────────────────────────────────────────────────────────────────
 
@@ -750,15 +738,12 @@ class TestTasks:
 def test_every_data_table_is_tracked():
     """A table added later is in the history, or named here as never in it. Without this, a
     delete that also takes rows of an untracked table offers an Undo that cannot put them back."""
-    never = {"change_sets", "change_rows"} | {
-        t for t in Base.metadata.tables if t.startswith("auth_")
-    }
+    never = {"change_sets", "change_rows"}
     assert set(Base.metadata.tables) - never == set(history.TRACKED)
 
 
-# writes that change no data the history keeps: the sign-in, the undo itself, the dry runs
+# writes that change no data the history keeps: the undo itself, the dry runs
 UNLABELLED = (
-    r"/api/auth/.*",
     r"/api/history/.*",
     r"/api/entries/preview",
     r"/api/freelance/payouts/preview",

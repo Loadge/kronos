@@ -5,9 +5,7 @@
     POST /api/history/{id}/undo[?dry_run] undo it (an undo's undo is a redo); 409 with
                                           ``conflicts`` when it cannot be, as things stand
 
-Reading the history is reading the data, so a read-only CLI token may; an undo is a write, so
-it may not (the gate refuses it, as any other write). See services/history.py for what is
-recorded and when an undo is refused.
+See services/history.py for what is recorded and when an undo is refused.
 """
 
 from __future__ import annotations

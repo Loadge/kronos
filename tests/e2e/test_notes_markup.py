@@ -1,6 +1,6 @@
 """E2E: the markup of a note cannot leave the note.
 
-Notes are drawn with ``x-html`` (bold, italics, code and links). A note can come from a CLI token,
+Notes are drawn with ``x-html`` (bold, italics, code and links). A note can come from the CLI,
 a CSV import or a restored file, so its text is not trusted: a quote in a link must not close the
 ``href`` and add attributes of its own (Alpine runs an ``x-init`` it finds in ``x-html``).
 """

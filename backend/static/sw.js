@@ -14,6 +14,7 @@ const CACHE_NAME = 'kronos-__BUILD__';
 /** Assets to pre-cache on install so the app shell is available offline. The two files that
  *  change with every build are linked with their build id (`?v=`), exactly as index.html does. */
 const PRECACHE_URLS = [
+  '/',
   '/manifest.json',
   '/static/styles.css?v=__BUILD__',
   '/static/app.js?v=__BUILD__',
@@ -30,23 +31,10 @@ const PRECACHE_URLS = [
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => Promise.all([cache.addAll(PRECACHE_URLS), cacheShell(cache)]))
+      .then(cache => cache.addAll(PRECACHE_URLS))
       .then(() => self.skipWaiting())  // activate immediately, don't wait for old SW to die
   );
 });
-
-// The page itself is kept only when the server really gave the page: with the sign-in on, a
-// signed-out visit is redirected to /login, and that must never be stored as the app.
-async function cacheShell(cache) {
-  try {
-    const response = await fetch('/', { credentials: 'same-origin' });
-    if (isShell(response)) await cache.put('/', response);
-  } catch { /* offline while installing: the next visit fills it */ }
-}
-
-function isShell(response) {
-  return response && response.ok && !response.redirected && response.type === 'basic';
-}
 
 // ── Activate: prune stale caches ────────────────────────────────────────────
 self.addEventListener('activate', event => {
@@ -72,9 +60,6 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/healthz'
       || url.pathname === '/timesheet' || url.pathname.startsWith('/timesheet/')) return;
 
-  // The sign-in pages (when the sign-in is on) always come from the server, never from the cache
-  if (url.pathname === '/login' || url.pathname === '/setup') return;
-
   // The page itself: the network decides, so a reload shows the newest version.
   // The cache is only for being offline.
   if (request.mode === 'navigate' || url.pathname === '/') {
@@ -91,9 +76,7 @@ async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
-    // only the shell itself: any other page (a report, a sign-in page) is never kept, so
-    // nothing private outlives a sign-out in the cache
-    if (isShell(response) && new URL(request.url).pathname === '/') {
+    if (response && response.ok) {
       cache.put(request, response.clone());
     }
     return response;

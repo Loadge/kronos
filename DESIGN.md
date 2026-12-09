@@ -49,10 +49,6 @@ a component.
   the Employee/Freelance switches, "Balance over time"). Both are `aria-hidden`.
 - Two charts that share a row fill the height the neighbouring column leaves, instead of leaving a
   hole (Analytics: Weekday pattern and Daily surplus under the balance chart).
-- The sign-in pages (`login.html`, `setup.html`, only with `KRONOS_AUTH=on`) are standalone like the 404
-  page: the swinging logo, one surface card (`.auth-card`), one brass primary button, the error in
-  `--k-deficit` with a short shake. The enrollment's three steps are small-caps tabs that light in brass.
-  They carry no inline script (`auth.js`), so the page's CSP stays as tight as the app's.
 
 ## The ledger: how a list of things looks
 
@@ -61,9 +57,8 @@ ledger. Miguel picked it on mockups for the list under the Tasks tape (2026-12-0
 "indistinguishable from one another", and asked for the same look wherever it applies. The list of a
 task (`.tp-list`) is the reference. Weeks (months engraved, a day or a block as a plate, the line of a
 week of payouts) and the freelance blocks of Days follow it; `tests/e2e/test_ledger.py` holds them to it.
-So do the History and the Access log in Settings (`test_ledger_settings.py`): the spine is solid for a
-person in a browser and striped for a CLI token, dashed for an undone change, and in the log its colour says
-how it went (surplus in, deficit refused, muted out).
+So does the History in Settings (`test_ledger_settings.py`): the spine is solid for a person
+in a browser and striped for the CLI, and dashed for a change that was undone.
 In a table the spine is drawn on the first cell (`--spine`), and on a phone on the row itself.
 
 - **An engraved heading instead of a repeated column.** What several rows share (the day, the month, the

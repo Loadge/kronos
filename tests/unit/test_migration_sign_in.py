@@ -1,4 +1,6 @@
-"""Migration 0021 adds the sign-in's four tables and touches nothing else; down removes them."""
+"""The migrations of the sign-in, built and then withdrawn: 0021 to 0024 add its tables and
+0026 takes them away again; each touches nothing else, and each comes back down. The data of
+the app (the hours) goes through all of it untouched."""
 
 from __future__ import annotations
 
@@ -57,8 +59,9 @@ def test_up_down_up_keeps_the_hours():
         assert _tables(engine) == before
         assert _entries(engine) == [("2026-04-14", "work", "09:00")]
 
-        _move(engine, "upgrade", "head")
-        assert _tables(engine) >= AUTH_TABLES
+        _move(engine, "upgrade", "head")  # 0021 to 0024 add them, 0026 takes them away
+        assert not _tables(engine) & AUTH_TABLES
+        assert _entries(engine) == [("2026-04-14", "work", "09:00")]
     finally:
         engine.dispose()
 
@@ -104,46 +107,6 @@ def test_0022_keeps_the_old_tokens_writing():
         engine.dispose()
 
 
-def test_0022_down_opens_the_seal_with_the_key(monkeypatch, tmp_path):
-    from app.services import secretbox
-
-    monkeypatch.setenv("KRONOS_SECRET_KEY_FILE", str(tmp_path / "kronos.key"))
-    key = secretbox.create_key_file()
-    engine = _enrolled_at_0021()
-    try:
-        _move(engine, "upgrade", "0022")
-        with engine.begin() as conn:
-            conn.execute(
-                text("UPDATE auth_users SET totp_secret = :v"),
-                {"v": secretbox.seal(SECRET, key)},
-            )
-        _move(engine, "downgrade", "0021")
-        assert _one(engine, "SELECT totp_secret FROM auth_users") == SECRET
-        assert "scope" not in {c["name"] for c in inspect(engine).get_columns("auth_api_tokens")}
-    finally:
-        engine.dispose()
-
-
-def test_0022_down_without_the_key_changes_nothing(monkeypatch, tmp_path):
-    from app.services import secretbox
-
-    monkeypatch.setenv("KRONOS_SECRET_KEY_FILE", str(tmp_path / "kronos.key"))
-    key = secretbox.create_key_file()
-    engine = _enrolled_at_0021()
-    try:
-        _move(engine, "upgrade", "0022")
-        sealed = secretbox.seal(SECRET, key)
-        with engine.begin() as conn:
-            conn.execute(text("UPDATE auth_users SET totp_secret = :v"), {"v": sealed})
-        (tmp_path / "kronos.key").unlink()
-        with pytest.raises(RuntimeError, match="needs the key"):
-            _move(engine, "downgrade", "0021")
-        assert _one(engine, "SELECT version_num FROM alembic_version") == "0022"
-        assert _one(engine, "SELECT totp_secret FROM auth_users") == sealed
-    finally:
-        engine.dispose()
-
-
 def test_0024_adds_the_confirmation_and_takes_it_back():
     engine = create_engine("sqlite://", poolclass=StaticPool)
     try:
@@ -169,5 +132,87 @@ def test_0025_adds_the_history_and_takes_it_back():
         assert _tables(engine) == before | {"change_sets", "change_rows"}
         _move(engine, "downgrade", "0024")
         assert _tables(engine) == before
+    finally:
+        engine.dispose()
+
+
+def _schema(engine, prefix: str) -> dict[str, dict]:
+    """The structure of the tables whose name starts with ``prefix``: columns, keys, uniques,
+    checks and indexes. Not the SQL text: SQLite keeps it as written, and a table that 0022
+    rebuilt lists its UNIQUE and FOREIGN KEY in an order that changes from one run to the next."""
+    insp = inspect(engine)
+    out: dict[str, dict] = {}
+    for table in insp.get_table_names():
+        if not table.startswith(prefix):
+            continue
+        out[table] = {
+            "columns": [
+                (c["name"], str(c["type"]), c["nullable"], str(c.get("default")))
+                for c in insp.get_columns(table)
+            ],
+            "pk": insp.get_pk_constraint(table)["constrained_columns"],
+            "fks": sorted(
+                (tuple(f["constrained_columns"]), f["referred_table"], f["options"].get("ondelete"))
+                for f in insp.get_foreign_keys(table)
+            ),
+            "uniques": sorted(tuple(u["column_names"]) for u in insp.get_unique_constraints(table)),
+            "checks": sorted(c["sqltext"] for c in insp.get_check_constraints(table)),
+            "indexes": sorted(
+                (x["name"], tuple(x["column_names"])) for x in insp.get_indexes(table)
+            ),
+        }
+    return out
+
+
+SIGN_IN_TABLES = AUTH_TABLES | {"auth_passkeys", "auth_challenges", "auth_events"}
+
+
+def test_0026_drops_the_sign_in_and_down_puts_it_back_as_it_was():
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    try:
+        _move(engine, "upgrade", "0025")
+        before, schema = _tables(engine), _schema(engine, "auth_")
+        assert before >= SIGN_IN_TABLES and set(schema) == SIGN_IN_TABLES
+        assert sum(len(s["indexes"]) for s in schema.values()) == 5
+        _move(engine, "upgrade", "0026")
+        assert _tables(engine) == before - SIGN_IN_TABLES
+        assert _schema(engine, "auth_") == {}
+        _move(engine, "downgrade", "0025")
+        assert _schema(engine, "auth_") == schema
+        _move(engine, "upgrade", "head")
+        assert not any(t.startswith("auth_") for t in _tables(engine))
+    finally:
+        engine.dispose()
+
+
+def test_0026_drops_an_enrolled_sign_in_and_keeps_the_hours():
+    """INT enrolled nobody, but a Kronos might have: its rows go with the tables."""
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    try:
+        _move(engine, "upgrade", "0025")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO work_entries (date, day_type, start_time, end_time) "
+                    "VALUES ('2026-04-14', 'work', '09:00', '17:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO auth_users (id, username, password_hash, totp_secret, created_at,"
+                    " password_changed_at) VALUES (1, 'ana', 'x', 'y', '2026-01-01', '2026-01-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO auth_sessions (user_id, token_hash, csrf_token, created_at,"
+                    " last_seen_at, expires_at) VALUES (1, 'h', 'c', '2026-01-01', '2026-01-01',"
+                    " '2026-02-01')"
+                )
+            )
+        hours = _entries(engine)
+        _move(engine, "upgrade", "0026")
+        assert not any(t.startswith("auth_") for t in _tables(engine))
+        assert len(hours) == 1 and _entries(engine) == hours
     finally:
         engine.dispose()

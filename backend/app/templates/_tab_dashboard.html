@@ -180,13 +180,13 @@
               </span>
               <span class="wd-foot">
                 <template x-if="d.entry && d.entry.day_type === 'work'">
-                  <span class="wd-nums"><span class="wd-net" x-text="fmtPlain(d.entry?.net_hours ?? 0) + 'h'"></span><span class="wd-delta" :class="surplusClass(d.entry?.surplus_hours ?? 0)" x-text="formatSurplus(d.entry?.surplus_hours ?? 0).replace('h', '')"></span></span>
+                  <span class="wd-nums"><span class="wd-net" x-text="fmtPlain(d.entry.net_hours) + 'h'"></span><span class="wd-delta" :class="surplusClass(d.entry.surplus_hours)" x-text="formatSurplus(d.entry.surplus_hours).replace('h', '')"></span></span>
                 </template>
                 <template x-if="d.entry && d.entry.day_type !== 'work'">
                   <span class="wd-nums">
-                    <span class="day-pill" :class="d.entry?.day_type" x-text="d.entry ? pillLabel(d.entry) : ''"></span>
-                    <template x-if="d.entry && isPartial(d.entry)">
-                      <span class="wd-delta" :class="surplusClass(d.entry?.surplus_hours ?? 0)" x-text="fmtPlain(d.entry?.net_hours ?? 0) + 'h ' + formatSurplus(d.entry?.surplus_hours ?? 0).replace('h', '')"></span>
+                    <span class="day-pill" :class="d.entry.day_type" x-text="pillLabel(d.entry)"></span>
+                    <template x-if="isPartial(d.entry)">
+                      <span class="wd-delta" :class="surplusClass(d.entry.surplus_hours)" x-text="fmtPlain(d.entry.net_hours) + 'h ' + formatSurplus(d.entry.surplus_hours).replace('h', '')"></span>
                     </template>
                   </span>
                 </template>

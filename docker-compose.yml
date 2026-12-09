@@ -18,25 +18,8 @@ services:
       TZ: "${TZ:-Europe/Madrid}"
       APP_PORT: "${APP_PORT:-8765}"
       KRONOS_DATA_DIR: /app/data
-      # The sign-in: off unless you set KRONOS_AUTH=on in the stack's environment. On the first
-      # boot with it on, the one-time setup code is in `docker logs kronos`.
-      KRONOS_AUTH: "${KRONOS_AUTH:-off}"
-      KRONOS_COOKIE_SECURE: "${KRONOS_COOKIE_SECURE:-auto}"
-      KRONOS_SESSION_DAYS: "${KRONOS_SESSION_DAYS:-30}"
-      KRONOS_SESSION_IDLE_DAYS: "${KRONOS_SESSION_IDLE_DAYS:-7}"
-      # The authenticator secret is encrypted with a key kept OUT of the database: by default a
-      # file made on the first enrollment in the kronos-keys volume below. Or give the key itself
-      # here (from `python -m app.auth_admin new-key`), and no file is made.
-      KRONOS_SECRET_KEY: "${KRONOS_SECRET_KEY:-}"
-      # Who may set X-Forwarded-For / -Proto (the client's address in the access log, HTTPS
-      # for the Secure cookie): only your reverse proxy's address once the sign-in is on.
-      # `*` trusts anyone who reaches the port, which the published port lets the whole LAN do.
-      KRONOS_FORWARDED_ALLOW_IPS: "${KRONOS_FORWARDED_ALLOW_IPS:-*}"
     volumes:
       - kronos-data:/app/data
-      # its own volume: backing up or copying kronos-data never carries the key along
-      - kronos-keys:/app/keys
 
 volumes:
   kronos-data:
-  kronos-keys:

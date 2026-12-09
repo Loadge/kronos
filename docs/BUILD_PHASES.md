@@ -53,6 +53,7 @@ it for the history of a decision, not by default). This file keeps only open and
 | 56 | Notes on v55: short tooltips, tabs renamed Days, Weeks and Year, payouts from Days, compact calculator, the logo as a mini dial | `bce7201`, `4d1c828` |
 | 57 | Sent and arrived: two lines on a payout, FX renamed DIFF. Superseded by Phase 58 | `1303288`, `f356a6d` |
 | 58 | The chain of accounts: a payout goes through 1 to 4 accounts, set per source by dragging them into boxes; Confirm saves it and ends in the seal | `d50f1d6`, `25c3bea`, `84f6ba2` |
+| 59 | Kronos away from home: a sign-in (password and authenticator, passkeys, CLI tokens, access log). Built, then withdrawn on 2026-12-09 because logging in was a hurdle; migration 0026 drops its tables | `c2642a1` built it; "bugfix: the sign-in is withdrawn" took it out |
 | 63 | Weeks between 901 and 1279 px: block rows drop Start and End, and Rate and Amount below 1024 px, so the page never scrolls sideways | `7b7a402` |
 | 65–71 | Tasks and parallel time: projects with dated rules, tasks, machine time, what a task pays, shared blocks, the Tasks tab, Split and one pill. Its live clocks and its bench were replaced by Phase 72 | `8be414f`, `718f2d7`, `17bde41`, `7825159`, `0e28ca9`, `8ea891b`, `a09a5c5` |
 | 72 | Tasks by hand: no live clocks; the Tasks page is a tape of time with one lane per task, and under it the picked task's blocks as a ledger | `c3ec855`, `c447a2e`, `df6b63e`, `0a2dfbe`, `990279e` |
@@ -62,66 +63,18 @@ it for the history of a decision, not by default). This file keeps only open and
 
 ## Open phases
 
-Suggested order (2026-12-08): 32, 37 to 58, 63, 65 to 72 and 74 are archived (57 superseded by 58, and the
-live clocks of 65 to 71 by 72). 59 and 60 were built outside this repo and are being brought back onto
-`master`, with 61 and 62 as ideas behind them; 28 after 59 (Anselmo logs through the CLI of Phase 32); 29
-any time, and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging
-from the phone outside the LAN turns out to be common, and after 59.
-
-### Phase 59 — Kronos away from home (planned 2026-11-11)
-
-**Status (2026-12-08).** Built outside this repo between 2026-12-02 and 12-04, and brought back on 2026-12-08 on top of Phase 74. It is on INT, waiting for confirmation. Off by default: PROD only changes when `KRONOS_AUTH=on` is set there.
-
-What entered, and the decisions the phase left open:
-- Signing in is a user name, a password and the code of an authenticator app (TOTP), or a passkey with its PIN. Ten single-use recovery codes are the way back without the phone.
-- The delicate changes (new recovery codes, a new password, a passkey, a CLI token) ask you to confirm it's you again, with the strongest way you have.
-- A backup never carries a user, a secret, a session or a token, and a file that holds one is refused. A restore signs every browser out and revokes every CLI token in the same transaction as the data; the enrollment stays. The file format did not change, so the backup stays at version 12.
-- The authenticator's secret is sealed with AES-GCM under a key kept outside the database (`KRONOS_SECRET_KEY` or a key file).
-- CLI tokens are read only or read and write, chosen for good when made. `bin/kronos.py` takes them from `KRONOS_<TARGET>_TOKEN`.
-
-Hardening added on the way back, each with a test that goes red without it:
-- A note no longer turns a quote inside a link into attributes of the link (it could run script in the page).
-- Failed sign-ins under a name that does not exist pause only those attempts, never the owner's.
-- With the key missing, any sign-in with a code answers 503 before the password is checked, so the answer no longer tells a right password from a wrong one.
-- A code or a recovery code is spent once, even by two requests at the same time.
-- The service worker keeps only the page itself, and signing out clears what it kept.
-- The CLI does not follow a redirect, so the token only goes to the address it was given.
-- `KRONOS_FORWARDED_ALLOW_IPS` says whose forwarded headers to believe (default `*`, as before).
-
-Known limits: CLI tokens never expire (revoke them in Settings); deleting all data or restoring a backup does not ask you to confirm it's you. Turning it on in PROD needs `KRONOS_AUTH=on`, `KRONOS_COOKIE_SECURE=true` and `KRONOS_FORWARDED_ALLOW_IPS` set to NPM's address.
-
-**Why.** Kronos trusts the network: there is no sign-in, and the CLI of Phase 32 and the chat bot write to PROD with
-nothing but a URL. Logging from the phone outside the LAN (Phase 30) needs the app to be reachable from outside, and
-that needs a door first.
-
-**What.**
-- **Off by default.** With auth off, today's deploys keep working as they are. With auth on, every page and every
-  API call needs a session or a token, except the health check and the static files.
-- **Signing in.** A passkey (WebAuthn) first, TOTP as the second way in, and ten single-use recovery codes. One
-  user, set up on the first run with auth on. Whether a password exists at all is decided in the phase, and
-  explained.
-- **Sessions.** An `HttpOnly`, `Secure`, `SameSite` cookie with an idle and an absolute expiry, "sign out
-  everywhere", and CSRF protection on every write made with the cookie.
-- **Tokens for the CLI and agents.** Named, read or write, shown once, stored hashed, revocable from Settings, with
-  the last time each was used. `bin/kronos.py` takes `KRONOS_TOKEN` and says plainly when one is missing or refused.
-- **Limits.** Failed sign-ins and failed codes slow down and then lock for a while, without locking the owner out
-  for good.
-- **The access log.** Sign-ins, failures, new and revoked tokens, and which token wrote what, visible in Settings.
-- **Backups.** A backup never carries a secret in a form that can be used. What a restore does with sessions and
-  tokens is decided in the phase, and explained.
-
-**Checks.** Everything above is proven with pytest and no browser: TOTP against a fixed clock, WebAuthn against a
-software authenticator, tokens through the CLI as a subprocess. The browser tests are an extra.
-
-**Not in this phase.** More than one user, OAuth or SSO, password reset by email, and exposing PROD to the internet
-(that is a deploy decision, after the phase).
+Suggested order (2026-12-09): 32, 37 to 59, 63, 65 to 72 and 74 are archived (57 superseded by 58, the
+live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for confirmation,
+with 61 and 62 as ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
+phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 
 **Status (2026-12-08).** Built outside this repo between 2026-12-02 and 12-04, and brought back on 2026-12-08 on top of Phase 74. It is on INT, waiting for confirmation.
 
 What entered:
-- Every write to the data (days, blocks, payouts, settings, templates, accounts, the tasks and their spans) is kept as a change set, with when, what it is called ("Logged a day"), who made it (you in a browser, or a CLI token by name) and every row before and after. The sign-in's own tables are never in it.
+- Every write to the data (days, blocks, payouts, settings, templates, accounts, the tasks and their spans) is kept as a change set, with when, what it is called ("Logged a day"), who made it (you in a browser, or the CLI) and every row before and after.
 - Settings → General → History lists the changes as a ledger, newest first, and any of them can be undone. The undo is itself a change, so undoing it is a redo. A toast offers Undo right after a save, Ctrl+Z undoes the last change made from that tab, and `kronos history` and `kronos undo N` do the same from a terminal.
 - An undo that a later change stands in the way of says which one, and offers to undo that first.
 - Change sets older than `KRONOS_HISTORY_DAYS` (365) go, and at most the newest 5,000 are kept.
@@ -133,9 +86,9 @@ Decided against the plan: the history does not travel in the backup; a restore i
 history and let you go back.
 
 **What.** Every write to a day, a block, a payout or a setting keeps the previous version, with when and from where
-(the UI, the CLI, which token). A day shows its history and what changed between versions; any version can be
+(the UI or the CLI). A day shows its history and what changed between versions; any version can be
 restored, and the restore is itself a new version. "Undo" reaches past the ribbon's last action. The history has a
-retention and travels in the backup. With Phase 59 in place, the access log and the history name the same writer.
+retention and travels in the backup.
 
 ### Phase 61 — Your year in Kronos (idea, 2026-11-11)
 

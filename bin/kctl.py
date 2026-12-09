@@ -362,10 +362,6 @@ def cmd_up(args) -> int:
         "DATABASE_URL": db_url,
         "KRONOS_DATA_DIR": str(data_dir),
         "PYTHONPATH": str(BACKEND_DIR),
-        # A throwaway instance has nothing to protect, and `api` / `shot` send no token: the
-        # sign-in stays off unless asked for with KCTL_AUTH=on (a KRONOS_AUTH=on left in the
-        # shell must not lock it).
-        "KRONOS_AUTH": os.environ.get("KCTL_AUTH", "off"),
         # Captured pipes fall back to the locale codepage (cp1252 here), where
         # seed.py's "→" cannot encode. Force UTF-8 on every child's stdio.
         "PYTHONIOENCODING": "utf-8",

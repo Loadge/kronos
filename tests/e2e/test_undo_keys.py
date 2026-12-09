@@ -6,11 +6,13 @@ change before, instead of redoing the one just undone.
 
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path
 
 import httpx
 import pytest
+from playwright.sync_api import expect
 
 from .conftest import wait_until
 from .test_tasks_tape import NOW, serve
@@ -65,3 +67,32 @@ def test_ctrl_z_goes_back_one_change_at_a_time(page, fresh_url):
         "() => document.body.innerText.includes('Nothing to undo from this tab')", timeout=5000
     )
     assert _templates(fresh_url) == []
+
+
+DAY = {"date": "2026-11-02", "day_type": "work", "start_time": "09:00", "end_time": "17:00"}
+
+
+def _end(url: str) -> str | None:
+    days = httpx.get(url + "/api/entries", timeout=30).json()
+    return days[0]["end_time"][:5] if days else None
+
+
+def test_an_undo_refused_names_the_later_change_and_offers_to_undo_it_first(page, fresh_url):
+    """Change #1 logs a day, #2 changes its end: undoing #1 first is refused, and the page says
+    why, with a button that undoes #2; after it, #1 goes."""
+    with httpx.Client(base_url=fresh_url, timeout=30) as c:
+        assert c.post("/api/entries", json=DAY).status_code == 201
+        r = c.put(f"/api/entries/{DAY['date']}", json={**DAY, "end_time": "18:00"})
+        assert r.status_code == 200, r.text
+    page.goto(fresh_url + "/#settings")
+    page.wait_for_selector(".settings-content", state="attached", timeout=10000)
+    page.evaluate("() => Alpine.$data(document.querySelector('main')).setSettingsGroup('general')")
+    first = page.locator("[data-testid=history] .led-plate", has_text="#1 ·")
+    first.get_by_role("button", name="Undo").click()
+    box = page.get_by_test_id("undo-conflict")
+    expect(box).to_contain_text("Change #1 cannot be undone")
+    expect(box.locator("li")).to_have_count(1)  # the reason, not an empty list
+    box.get_by_role("button", name=re.compile(r"^Undo #2 first")).click()
+    wait_until(page, lambda: _end(fresh_url) == "17:00", lambda: _end(fresh_url))
+    first.get_by_role("button", name="Undo").click()
+    wait_until(page, lambda: _end(fresh_url) is None, lambda: _end(fresh_url))
