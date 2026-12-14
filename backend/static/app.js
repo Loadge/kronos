@@ -383,6 +383,8 @@ function app() {
     settingsGroup: localStorage.getItem('k-settings-group') || 'employee',
     settingsActive: 'work',
     _settingsSpy: null,
+    _settingsPicked: false,   // a section picked from the index: the scroll spy waits for a scroll by hand
+    _settingsUnpick: null,
 
     // the history of changes (Settings → General → History) and undo
     hist: { sets: [], more: false, busy: false, conflict: null, openId: null },
@@ -5102,7 +5104,9 @@ function app() {
       return s.fields.some(k => JSON.stringify(this.settingsForm[k]) !== JSON.stringify(this._settingsSaved[k]));
     },
 
-    // The index follows the scroll: the topmost card in view is the active section.
+    // The index follows the scroll: the topmost card in view is the active section. A section picked
+    // from the index stays the active one until the reader scrolls by hand: near the foot of the page the
+    // card asked for cannot reach the top, and the card above it would take the mark back.
     initSettingsSpy(root) {
       if (this._settingsSpy) this._settingsSpy.disconnect();
       const cards = [...root.querySelectorAll('.settings-card[id]')];
@@ -5110,10 +5114,15 @@ function app() {
       const visible = new Map();
       this._settingsSpy = new IntersectionObserver(entries => {
         for (const en of entries) visible.set(en.target.id, en.isIntersecting);
+        if (this._settingsPicked) return;
         const first = cards.find(c => visible.get(c.id));
         if (first) this.settingsActive = first.id.replace('settings-', '');
       }, { rootMargin: '-10% 0px -60% 0px', threshold: 0 });
       cards.forEach(c => this._settingsSpy.observe(c));
+      if (!this._settingsUnpick) {
+        this._settingsUnpick = () => { this._settingsPicked = false; };
+        for (const ev of ['wheel', 'touchmove', 'keydown']) window.addEventListener(ev, this._settingsUnpick, { passive: true });
+      }
     },
     settingsJump(id) {
       const section = this.SETTINGS_SECTIONS.find(s => s.id === id);
@@ -5122,6 +5131,7 @@ function app() {
         return;
       }
       this.settingsActive = id;
+      this._settingsPicked = true;
       document.getElementById('settings-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
     // The first level: switching the group swaps the cards; the index follows.
@@ -5130,6 +5140,7 @@ function app() {
       this.settingsGroup = id;
       localStorage.setItem('k-settings-group', id);
       this.settingsActive = section || this.settingsSections(id)[0].id;
+      this._settingsPicked = !!section;
       if (load) this.loadSettingsGroupData();
       this.$nextTick(() => {
         const root = document.querySelector('.settings-layout');

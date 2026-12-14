@@ -201,6 +201,29 @@ class TestSettingsSections:
         page.reload()
         page.wait_for_selector("#settings-data", timeout=5000)
 
+    def test_a_picked_section_keeps_the_mark_until_a_scroll_by_hand(self, page, base_url):
+        """The last sections cannot reach the top of the window: the one picked from the index keeps
+        the mark all the same, and gives it back to the scroll once the reader turns the wheel."""
+        page.goto(f"{base_url}/#settings")
+        page.evaluate("localStorage.removeItem('k-settings-group')")
+        page.reload()
+        page.wait_for_selector(".settings-index a", timeout=5000)
+        active = "() => document.querySelector('.settings-index a.active')?.innerText"
+        active_is = "name => document.querySelector('.settings-index a.active')?.innerText === name"
+        page.locator(".settings-index a", has_text="Templates").click()
+        page.wait_for_function(active_is, arg="Templates", timeout=3000)
+        # the smooth scroll ends at the foot of the page, and the mark has not moved
+        page.wait_for_function(
+            "() => Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight",
+            timeout=5000,
+        )
+        stays(page, 400, "the scroll spy would take the mark back here")
+        assert page.evaluate(active) == "Templates"
+        # by hand, back to the top: the spy leads again
+        page.mouse.move(640, 360)
+        page.mouse.wheel(0, -20000)
+        page.wait_for_function(active_is, arg="Work", timeout=5000)
+
     def test_sections_save_themselves(self, page, base_url):
         """No save buttons: a field saves half a second after the last keystroke, a switch
         at once, an invalid value waits and says so; each section sends only its fields."""
