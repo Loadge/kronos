@@ -85,7 +85,6 @@ def make_page(browser, demo_url, drafted):
             color_scheme="dark",
             reduced_motion="reduce" if reduced else "no-preference",
         )
-        context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
         contexts.append(context)
         page = context.new_page()
         page.clock.set_fixed_time(DEMO_NOW)
@@ -271,36 +270,32 @@ def test_the_figure_cards_are_a_compact_row(make_page):
                    height: r.height, spare: r.bottom - Math.max(...bottoms) };
         })"""
     )
-    assert len(cards) == 3
+    assert len(cards) == 2
     assert all(c["height"] <= 170 for c in cards), cards
     assert max(c["top"] for c in cards) - min(c["top"] for c in cards) <= 1, cards
-    assert (
-        cards[0]["width"] > cards[1]["width"] * 1.4
-        and abs(cards[1]["width"] - cards[2]["width"]) <= 1
-    ), cards
+    assert cards[0]["width"] > cards[1]["width"] * 1.2, cards
     # nothing inside a card is a block of empty space: what is left under the last child is its padding
     assert all(c["spare"] <= 24 for c in cards), cards
-    # the balance caption sits to the right of the figure, in the same card
+    # the "?" sits to the right of the balance figure, in the same card
     pos = page.evaluate(
         """() => {
           const c = document.querySelector('.plan-stat');
           const m = c.querySelector('.metric').getBoundingClientRect();
-          const s = c.querySelector('.sub').getBoundingClientRect();
-          return { metricRight: m.right, subLeft: s.left, metricTop: m.top, subBottom: s.bottom };
+          const q = c.querySelector('.q-chip').getBoundingClientRect();
+          return { metricRight: m.right, chipLeft: q.left, metricTop: m.top, chipBottom: q.bottom };
         }"""
     )
-    assert pos["subLeft"] >= pos["metricRight"], pos
-    # the pips fill the space to the right of the figure on the two other cards
-    for sel in ("vacation", "drafted"):
-        box = page.evaluate(
-            f"""() => {{
-              const el = document.querySelector('[data-testid=plan-pips-{sel}]');
-              const p = el.getBoundingClientRect();
-              const m = el.parentElement.querySelector('.metric').getBoundingClientRect();
-              return {{ pipsLeft: p.left, metricRight: m.right, pipsWidth: p.width }};
-            }}"""
-        )
-        assert box["pipsLeft"] >= box["metricRight"] and box["pipsWidth"] > 100, (sel, box)
+    assert pos["chipLeft"] >= pos["metricRight"], pos
+    # the pips fill the space to the right of the figure on the Drafted card
+    box = page.evaluate(
+        """() => {
+          const el = document.querySelector('[data-testid=plan-pips-drafted]');
+          const p = el.getBoundingClientRect();
+          const m = el.parentElement.querySelector('.metric').getBoundingClientRect();
+          return { pipsLeft: p.left, metricRight: m.right, pipsWidth: p.width };
+        }"""
+    )
+    assert box["pipsLeft"] >= box["metricRight"] and box["pipsWidth"] > 100, box
 
 
 def test_the_calendar_comes_up_the_page(make_page):

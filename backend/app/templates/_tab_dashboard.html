@@ -8,14 +8,9 @@
       <template x-if="dashboard">
         <button type="button" class="dial-tile" data-testid="dial-tile" aria-label="Open the year dial" @click="openDial()">
           <span class="dial-ring" aria-hidden="true" x-html="yearRing()"></span>
-          <span class="dial-tile-txt">
-            <span class="dial-tile-day" data-testid="dial-tile-day"><b x-text="'Day ' + dialTile().doy"></b> <span x-text="'of ' + dialTile().total"></span></span>
-            <span class="dial-tile-sub" data-testid="dial-tile-sub"><span x-text="dialTile().left"></span><template x-if="dialTile().balance"><span> · <b class="metric" :class="dialTile().cls" data-testid="dial-tile-balance" x-text="dialTile().balance"></b></span></template></span>
-          </span>
-          <span class="dial-tile-go">Open dial <kbd class="dial-tile-key" aria-hidden="true">K</kbd></span>
+          <span class="dial-tile-day" data-testid="dial-tile-day"><b x-text="'Day ' + dialTile().doy"></b> <span x-text="'· ' + dialTile().left + ' left'"></span></span>
         </button>
       </template>
-      <span class="today-chip" x-text="todayChip()" :title="dashboard ? 'Today is ' + dashboard.today : ''"></span>
     </div>
   </header>
 
@@ -47,8 +42,11 @@
           <div class="hero-cap">
             <b x-text="fmtPlain(dashboard.cumulative.net_hours) + 'h'"></b> worked /
             <b x-text="fmtPlain(dashboard.cumulative.target_hours) + 'h'"></b> target
-            · <span x-text="fmtPlain(dashboard.daily_target_hours) + 'h a day'"></span>
           </div>
+          <!-- last year's balance at this date: only when last year has data -->
+          <template x-if="yoyLine()">
+            <div class="hero-yoy metric" data-testid="yoy-line" x-text="yoyLine()"></div>
+          </template>
         </div>
         <!-- The trajectory is built as markup in app.js (buildTrajectory): Alpine's x-for needs
              an HTML <template>, which the parser turns into an SVG element inside <svg>. -->
@@ -56,16 +54,8 @@
              role="img" :aria-label="traj.aria"></div>
       </div>
 
-      <!-- Week · month · vs last year: the three numbers the dashboard is read for. -->
+      <!-- This month: the figure the dashboard is read for next to the total. -->
       <div class="chips">
-        <div class="chip" :title="daysTitle(dashboard.week)">
-          <span class="chip-label">this week</span>
-          <span class="chip-sub" x-text="fmtPlain(dashboard.week.net_hours) + 'h / ' + fmtPlain(dashboard.week.target_hours) + 'h'"></span>
-          <span class="chip-value metric" :class="surplusClass(dashboard.week.surplus_hours)">
-            <span x-text="dashboard.week.surplus_hours > 0.01 ? '+' : dashboard.week.surplus_hours < -0.01 ? '−' : '±'"></span><span x-text="animText(animWeek)"></span>h
-          </span>
-          <span class="bullet"><i :class="surplusClass(dashboard.week.surplus_hours)" :style="bulletStyle(dashboard.week.surplus_hours, 10)"></i></span>
-        </div>
         <button type="button" class="chip chip--link" @click="go('analytics')" :title="daysTitle(dashboard.month) + ' — open Year'">
           <span class="chip-label">this month</span>
           <span class="chip-sub" x-text="fmtPlain(dashboard.month.net_hours) + 'h / ' + fmtPlain(dashboard.month.target_hours) + 'h'"></span>
@@ -73,19 +63,6 @@
             <span x-text="dashboard.month.surplus_hours > 0.01 ? '+' : dashboard.month.surplus_hours < -0.01 ? '−' : '±'"></span><span x-text="animText(animMonth)"></span>h
           </span>
           <span class="bullet"><i :class="surplusClass(dashboard.month.surplus_hours)" :style="bulletStyle(dashboard.month.surplus_hours, 20)"></i></span>
-        </button>
-        <button type="button" class="chip chip--link" @click="go('analytics')" title="This year against the same period last year — open Year">
-          <span class="chip-label">vs last year</span>
-          <template x-if="yoy">
-            <span class="chip-sub" x-text="yoy.last_year.label.slice(0, 4) + ' to date: ' + formatSurplus(yoy.last_year.surplus_hours)"></span>
-          </template>
-          <template x-if="yoy">
-            <span class="chip-value metric" :class="surplusClass(yoyDelta())" x-text="formatSurplus(yoyDelta())"></span>
-          </template>
-          <template x-if="!yoy">
-            <span class="chip-value metric neutral">—</span>
-          </template>
-          <span class="bullet"><i :class="surplusClass(yoyDelta())" :style="bulletStyle(yoyDelta(), 20)"></i></span>
         </button>
       </div>
 
@@ -108,11 +85,13 @@
                   <span class="fl-dash-num metric"><b x-text="fmtMoney(flCard().week.blockEst)" data-testid="fl-dash-est-week"></b></span>
                   <span class="fl-dash-sub metric" x-text="fmtHours(flCard().week.hours)"></span>
                 </span>
-                <span class="fl-dash-fig fl-dash-fig--paid">
-                  <span class="fl-dash-cap">Paid out</span>
-                  <span class="fl-dash-num metric"><b :class="flCard().week.hasPaid ? '' : 'none'" x-text="flCard().week.hasPaid ? fmtMoney(flCard().week.paid) : '—'" data-testid="fl-dash-paid-week"></b></span>
-                  <span class="fl-dash-sub metric" x-text="flCard().week.hasPaid ? payGapLabel(flCard().week.gap, 'EUR') + ' vs est.' : ''" data-testid="fl-dash-gap-week"></span>
-                </span>
+                <template x-if="flCard().week.hasPaid">
+                  <span class="fl-dash-fig fl-dash-fig--paid">
+                    <span class="fl-dash-cap">Paid out</span>
+                    <span class="fl-dash-num metric"><b x-text="fmtMoney(flCard().week.paid)" data-testid="fl-dash-paid-week"></b></span>
+                    <span class="fl-dash-sub metric" x-text="payGapLabel(flCard().week.gap, 'EUR') + ' vs est.'" data-testid="fl-dash-gap-week"></span>
+                  </span>
+                </template>
               </span>
             </template>
           </span>
@@ -128,11 +107,13 @@
                   <span class="fl-dash-num metric"><b x-text="fmtMoney(flCard().month.blockEst)" data-testid="fl-dash-est-month"></b></span>
                   <span class="fl-dash-sub metric" x-text="fmtHours(flCard().month.hours)"></span>
                 </span>
-                <span class="fl-dash-fig fl-dash-fig--paid">
-                  <span class="fl-dash-cap">Paid out</span>
-                  <span class="fl-dash-num metric"><b :class="flCard().month.hasPaid ? '' : 'none'" x-text="flCard().month.hasPaid ? fmtMoney(flCard().month.paid) : '—'" data-testid="fl-dash-paid-month"></b></span>
-                  <span class="fl-dash-sub metric" x-text="flCard().month.hasPaid ? payGapLabel(flCard().month.gap, 'EUR') + ' vs est.' : ''" data-testid="fl-dash-gap-month"></span>
-                </span>
+                <template x-if="flCard().month.hasPaid">
+                  <span class="fl-dash-fig fl-dash-fig--paid">
+                    <span class="fl-dash-cap">Paid out</span>
+                    <span class="fl-dash-num metric"><b x-text="fmtMoney(flCard().month.paid)" data-testid="fl-dash-paid-month"></b></span>
+                    <span class="fl-dash-sub metric" x-text="payGapLabel(flCard().month.gap, 'EUR') + ' vs est.'" data-testid="fl-dash-gap-month"></span>
+                  </span>
+                </template>
               </span>
             </template>
           </span>
@@ -230,13 +211,6 @@
             <template x-if="plannedVacationDays() > 0"><span x-text="' · ' + fmtDays(plannedVacationDays()) + ' planned'"></span></template>
             <span x-text="' · ' + fmtDays(vacationLeftAfterPlan()) + ' left of ' + fmtDays(vacationStatus().budget)"></span>
           </span>
-        </div>
-      </template>
-
-      <template x-if="streakStats">
-        <div class="streak-line">
-          <span>🔥 <b x-text="streakStats.logging_streak + 'd'"></b> logging · <span x-text="streakStats.total_logged_days + ' all-time'"></span></span>
-          <span>🎯 <b :class="streakStats.on_target_streak > 0 ? 'surplus' : ''" x-text="streakStats.on_target_streak + 'd'"></b> on target</span>
         </div>
       </template>
 

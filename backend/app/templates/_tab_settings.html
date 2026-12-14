@@ -1,4 +1,14 @@
 <!-- ========================= SETTINGS ========================= -->
+{# A "?" help: the hint of a setting in one short line. The name carries the same line for a screen reader. #}
+{% macro qhelp(name, tip) -%}
+<button type="button" class="q-chip" aria-label="{{ name }}: {{ tip }}" data-tip="{{ tip }}" title="{{ tip }}"
+        @click="$el.classList.toggle('open')" @click.outside="$el.classList.remove('open')" @keydown.escape="if ($el.classList.contains('open')) { $event.stopPropagation(); $el.classList.remove('open') }">?</button>
+{%- endmacro %}
+{# The same, for a line that depends on the page's state: `tip` is an Alpine expression. #}
+{% macro qhelp_x(name, tip) -%}
+<button type="button" class="q-chip" :aria-label="'{{ name }}: ' + ({{ tip|safe }})" :data-tip="{{ tip|safe }}" :title="{{ tip|safe }}"
+        @click="$el.classList.toggle('open')" @click.outside="$el.classList.remove('open')" @keydown.escape="if ($el.classList.contains('open')) { $event.stopPropagation(); $el.classList.remove('open') }">?</button>
+{%- endmacro %}
 <template x-if="tab==='settings'">
 <section aria-label="Settings" class="settings-layout" x-init="$nextTick(() => initSettingsSpy($el))">
   <svg class="acct-sprite" width="0" height="0" aria-hidden="true" focusable="false">
@@ -8,7 +18,7 @@
   </svg>
 
   <header class="page-head settings-head">
-    <div class="page-head-title"><h2>Settings <span class="page-sub" x-text="'· ' + settingsGroupLabel()"></span></h2></div>
+    <div class="page-head-title"><h2>Settings</h2></div>
     <div class="page-head-controls">
       <template x-if="settingsGroup === 'freelance'">
         <button type="button" class="head-btn" @click="openCalculator()" title="See what these numbers mean for a rate, a day, a year">⚡ Open the calculator</button>
@@ -78,8 +88,8 @@
         </div>
       </div>
       <div class="srow">
-        <span class="srow-key">Work week
-          <small>Days that count toward the target; the forecast counts the remaining ones.</small></span>
+        <span class="srow-key q-host">Work week
+          {{ qhelp('Work week', 'Days that count toward the target.') }}</span>
         <div class="srow-ctl">
           <div class="work-week-picker" role="group" aria-label="Work week">
             <template x-for="(day, i) in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']" :key="i">
@@ -93,15 +103,15 @@
         </div>
       </div>
       <div class="srow">
-        <label class="srow-key" for="set-since">Cumulative since
-          <small>The running surplus / deficit starts on this date.</small></label>
+        <div class="srow-key q-host"><label for="set-since">Cumulative since</label>
+          {{ qhelp('Cumulative since', 'The running surplus / deficit starts on this date.') }}</div>
         <div class="srow-ctl">
           <input id="set-since" type="date" class="ctl-date" x-model="settingsForm.cumulative_start_date" required>
         </div>
       </div>
       <div class="srow">
-        <label class="srow-key" for="set-reset">Reset on January 1st
-          <small>The cumulative clock restarts every year; past years stay in the yearly breakdown.</small></label>
+        <div class="srow-key q-host"><label for="set-reset">Reset on January 1st</label>
+          {{ qhelp('Reset on January 1st', 'The cumulative clock restarts every year; past years stay in the breakdown.') }}</div>
         <div class="srow-ctl">
           <input id="set-reset" type="checkbox" role="switch" x-model="settingsForm.reset_annually">
         </div>
@@ -160,8 +170,8 @@
     <div class="settings-card" id="settings-holidays">
       <div class="settings-card-head">
         <div>
-          <h3>Holidays</h3>
-          <p class="muted">Import <strong x-text="holidayYear"></strong>'s official public holidays as <code>holiday</code> days. Logged dates are skipped, nothing is overwritten.</p>
+          <div class="settings-card-title q-host"><h3>Holidays</h3>
+            {{ qhelp('Importing holidays', "Imports the year's public holidays as holiday days; logged dates are skipped.") }}</div>
         </div>
         <button type="button" class="btn-action btn-action--outline" @click="importHolidays()"
                 :aria-busy="holidayImporting"
@@ -181,8 +191,8 @@
         </div>
       </div>
       <div class="srow" x-show="holidaySubdivisions.length > 0">
-        <label class="srow-key" for="set-region">Region
-          <small>Needed for the regional dates; without one only the holidays every region shares are imported.</small></label>
+        <div class="srow-key q-host"><label for="set-region">Region</label>
+          {{ qhelp('Region', 'Without one, only the holidays every region shares are imported.') }}</div>
         <div class="srow-ctl">
           <select id="set-region" class="ctl-select" x-model="settingsForm.holiday_region" @change="loadHolidayPreview()">
             <option value="">National only</option>
@@ -243,8 +253,8 @@
     <form class="settings-card" id="settings-profile" @submit.prevent="saveSettings('profile')" @input="settingsTouched('profile', $event)" @change="settingsTouched('profile', $event, true)">
       <div class="settings-card-head">
         <div>
-          <h3>Profile</h3>
-          <p class="muted">Printed in the header of the timesheet (Weeks → PDF). Leave blank what you don't want on it.</p>
+          <div class="settings-card-title q-host"><h3>Profile</h3>
+            {{ qhelp('Profile', "Printed in the timesheet header (Weeks → PDF); leave blank what you don't want.") }}</div>
         </div>
         <span class="settings-saved" :class="settingsStatusCls('profile')" x-text="settingsStatusText('profile')" aria-live="polite"></span>
       </div>
@@ -302,8 +312,8 @@
     <div class="settings-card" id="settings-sources" @pointerdown.window="chainOutside($event)">
       <div class="settings-card-head">
         <div>
-          <h3>Income sources</h3>
-          <p class="muted">Who you bill, at what rate, in which currency. A block takes its source's rate when it is saved — changing a rate here never rewrites the past.</p>
+          <div class="settings-card-title q-host"><h3>Income sources</h3>
+            {{ qhelp('Income sources', "A block takes its source's rate when it is saved; changing a rate never rewrites the past.") }}</div>
         </div>
       </div>
       <template x-if="sources.length === 0">
@@ -488,14 +498,14 @@
     <div class="settings-card" id="settings-taxes" @input="taxTouched($event)" @change="taxTouched($event, true)">
       <div class="settings-card-head">
         <div>
-          <h3>Taxes</h3>
-          <p class="muted">What the year's estimate needs. A year without values of its own uses the latest earlier year's. <template x-if="isSpain()"><span>Region: Andalucía.</span></template> <a class="calc-link-inline" @click.prevent="openCalculator()" href="#freelance">See them in the calculator →</a></p>
+          <div class="settings-card-title q-host"><h3>Taxes</h3>
+            {{ qhelp_x('Taxes', "'A year without values of its own uses the latest earlier year’s.' + (isSpain() ? ' Region: Andalucía.' : '')") }}</div>
         </div>
         <span class="settings-saved" :class="settingsStatusCls('taxes')" x-text="settingsStatusText('taxes')" aria-live="polite"></span>
       </div>
       <div class="srow">
-        <span class="srow-key">Year
-          <small x-text="taxOrigin()"></small></span>
+        <span class="srow-key q-host">Year
+          {{ qhelp_x('Year', 'taxOrigin()') }}</span>
         <div class="srow-ctl">
           <nav class="year-step" aria-label="Tax year">
         <button type="button" @click="switchTaxYear(taxYear - 1)" aria-label="Previous year">‹</button>
@@ -508,8 +518,8 @@
         <div>
           <template x-if="isSpain()">
           <div class="srow">
-            <label class="srow-key" for="tax-salary">Gross salary of the job
-              <small>Held at the same time (pluriactividad): the freelance income is taxed at the marginal rate on top of it. 0 if none.</small></label>
+            <div class="srow-key q-host"><label for="tax-salary">Gross salary of the job</label>
+              {{ qhelp('Gross salary of the job', 'Held at the same time (pluriactividad): the freelance income is taxed on top of it. 0 if none.') }}</div>
             <div class="srow-ctl">
               <input id="tax-salary" type="number" class="ctl-num ctl-money" x-model.number="taxForm.salary_annual" min="0" step="100">
               <span class="unit">€ / year</span>
@@ -518,21 +528,21 @@
           </template>
           <template x-if="isSpain()">
           <div class="srow">
-            <label class="srow-key" for="tax-plana">Tarifa plana
-              <small>The flat RETA cuota of the first twelve months instead of the one by income tramo.</small></label>
+            <div class="srow-key q-host"><label for="tax-plana">Tarifa plana</label>
+              {{ qhelp('Tarifa plana', 'The flat RETA cuota of the first twelve months.') }}</div>
             <div class="srow-ctl"><input id="tax-plana" type="checkbox" role="switch" x-model="taxForm.tarifa_plana"></div>
           </div>
           </template>
           <template x-if="isSpain()">
           <div class="srow">
-            <label class="srow-key" for="tax-startup">Start-up reduction
-              <small>20 % off the net yield in the first two years with a positive yield. Lowers the Renta, not the quarterly 130.</small></label>
+            <div class="srow-key q-host"><label for="tax-startup">Start-up reduction</label>
+              {{ qhelp('Start-up reduction', '20 % off the net yield in the first two years with a positive yield.') }}</div>
             <div class="srow-ctl"><input id="tax-startup" type="checkbox" role="switch" x-model="taxForm.inicio_actividad"></div>
           </div>
           </template>
           <div class="srow">
-            <label class="srow-key" for="tax-aside">Set aside
-              <small>The share of every payment put by for the tax office. The dashboard card shows the month's.</small></label>
+            <div class="srow-key q-host"><label for="tax-aside">Set aside</label>
+              {{ qhelp('Set aside', 'The share of every payment put by for the tax office.') }}</div>
             <div class="srow-ctl">
               <input id="tax-aside" type="number" class="ctl-num" x-model.number="taxForm.set_aside_pct" min="0" max="100" step="1">
               <span class="unit">%</span>
@@ -540,8 +550,8 @@
           </div>
           <template x-if="isSpain()">
           <div class="srow">
-            <label class="srow-key" for="tax-gestoria">Gestoría
-              <small>Deductible, per year.</small></label>
+            <div class="srow-key q-host"><label for="tax-gestoria">Gestoría</label>
+              {{ qhelp('Gestoría', 'Deductible, per year.') }}</div>
             <div class="srow-ctl">
               <input id="tax-gestoria" type="number" class="ctl-num ctl-money" x-model.number="taxForm.gestoria_annual" min="0" step="10">
               <span class="unit">€ / year</span>
@@ -550,8 +560,8 @@
           </template>
           <template x-if="isSpain()">
           <div class="srow">
-            <label class="srow-key" for="tax-other">Other deductible expenses
-              <small>Software, hardware, a share of the connection… per year.</small></label>
+            <div class="srow-key q-host"><label for="tax-other">Other deductible expenses</label>
+              {{ qhelp('Other deductible expenses', 'Software, hardware, a share of the connection… per year.') }}</div>
             <div class="srow-ctl">
               <input id="tax-other" type="number" class="ctl-num ctl-money" x-model.number="taxForm.other_expenses" min="0" step="10">
               <span class="unit">€ / year</span>
@@ -575,22 +585,22 @@
     <form class="settings-card" id="settings-projection" @submit.prevent="saveSettings('projection')" @input="settingsTouched('projection', $event)" @change="settingsTouched('projection', $event, true)">
       <div class="settings-card-head">
         <div>
-          <h3>Projection</h3>
-          <p class="muted">How the Freelance tab carries the year to December 31: the hours you plan to bill a week, and the days you plan not to.</p>
+          <div class="settings-card-title q-host"><h3>Projection</h3>
+            {{ qhelp('Projection', 'How the Freelance tab carries the year to December 31.') }}</div>
         </div>
         <span class="settings-saved" :class="settingsStatusCls('projection')" x-text="settingsStatusText('projection')" aria-live="polite"></span>
       </div>
       <div class="srow">
-        <label class="srow-key" for="set-fl-hpw">Planned hours a week
-          <small>At the rate realised so far this year, or the default source's before the first block.</small></label>
+        <div class="srow-key q-host"><label for="set-fl-hpw">Planned hours a week</label>
+          {{ qhelp('Planned hours a week', "At the rate realised so far this year, or the default source's before the first block.") }}</div>
         <div class="srow-ctl">
           <input id="set-fl-hpw" type="number" class="ctl-num" x-model.number="settingsForm.freelance_hours_per_week" min="0" max="168" step="0.5">
           <span class="unit">h / week</span>
         </div>
       </div>
       <div class="srow">
-        <label class="srow-key" for="set-fl-off">Days off a year
-          <small>Days without freelance work — holidays, trips. Spread over the year.</small></label>
+        <div class="srow-key q-host"><label for="set-fl-off">Days off a year</label>
+          {{ qhelp('Days off a year', 'Days without freelance work — holidays, trips.') }}</div>
         <div class="srow-ctl">
           <input id="set-fl-off" type="number" class="ctl-num" x-model.number="settingsForm.freelance_days_off" min="0" max="366" step="1">
           <span class="unit">days</span>
@@ -602,21 +612,21 @@
     <div class="settings-card" id="settings-currency">
       <div class="settings-card-head">
         <div>
-          <h3>Currency</h3>
-          <p class="muted">Sources bill in euros or dollars; everything is added up in euros with the European Central Bank's reference rate.</p>
+          <div class="settings-card-title q-host"><h3>Currency</h3>
+            {{ qhelp('Currency', "Sources bill in euros or dollars; everything is added up in euros at the ECB's rate.") }}</div>
         </div>
         <button type="button" class="secondary outline compact fx-again" @click="loadFx(true)">Ask again</button>
       </div>
       <div class="srow">
-        <span class="srow-key">EUR / USD today
-          <small>This asks the European Central Bank.</small></span>
+        <span class="srow-key q-host">EUR / USD today
+          {{ qhelp('EUR / USD today', 'This asks the European Central Bank.') }}</span>
         <div class="srow-ctl">
           <span class="fx-pill metric" :class="fxInfo && fxInfo.available ? (fxInfo.stale ? 'stale' : 'ok') : 'off'" x-text="fxLabel()"></span>
         </div>
       </div>
       <div class="srow">
-        <span class="srow-key">A dollar block
-          <small>keeps the rate of its own day, taken once when it is saved (a weekend takes Friday's) and editable by hand from the Days tab (✎). It is never fetched again, so a later rate never moves an old amount.</small></span>
+        <span class="srow-key q-host">A dollar block
+          {{ qhelp('A dollar block', 'Keeps the rate of its own day, taken once when it is saved.') }}</span>
         <div class="srow-ctl"></div>
       </div>
     </div>
@@ -671,8 +681,8 @@
     <div class="settings-card" id="settings-history">
       <div class="settings-card-head">
         <div>
-          <h3>History</h3>
-          <p class="muted">Every change to your data, newest first. Undo one, or press <kbd>Ctrl</kbd>+<kbd>Z</kbd> for your last.</p>
+          <div class="settings-card-title q-host"><h3>History</h3>
+            {{ qhelp('History', 'Every change to your data, newest first. Ctrl+Z undoes your last.') }}</div>
         </div>
       </div>
       <template x-if="hist.conflict">
@@ -726,14 +736,13 @@
       <div class="settings-card-head">
         <div>
           <h3 class="fun-zone-title">🎢 Fun zone</h3>
-          <p class="muted">Everything that moves data in bulk. The two that destroy ask you to type first.</p>
         </div>
       </div>
 
       <div class="fun-zone-action">
         <div>
           <strong>Backup &amp; restore</strong>
-          <p class="muted">Download a full snapshot — entries, planner drafts, freelance sources, blocks and tax years, settings — as JSON. Use <em>Restore</em> on any Kronos instance to migrate your data. <strong>Restore wipes the current database first.</strong></p>
+          <p class="muted"><strong>Restore wipes the current database first.</strong></p>
         </div>
         <div class="backup-actions">
           <button type="button" class="secondary outline" @click="downloadBackup()">↓ Download backup</button>
@@ -748,7 +757,7 @@
       <div class="fun-zone-action">
         <div>
           <strong>Import CSV</strong>
-          <p class="muted">Adds historical days from a Kronos CSV export — existing dates are skipped and nothing is wiped. The freelance blocks have their own CSV (Year → Export); they travel in the backup.</p>
+          <p class="muted">Existing dates are skipped.</p>
         </div>
         <div class="backup-actions">
           <button type="button" class="secondary outline" @click="$refs.importCsvInput.click()">⇪ Import CSV…</button>
@@ -762,7 +771,7 @@
       <div class="fun-zone-action">
         <div>
           <strong>Seed with sample data</strong>
-          <p class="muted">Wipe all entries and repopulate with ~3 months of realistic sample days. Useful for demos or resetting after experiments. Settings are kept.</p>
+          <p class="muted">Wipes all entries first.</p>
         </div>
 
         <template x-if="!seedConfirming">
@@ -800,7 +809,7 @@
       <div class="fun-zone-action">
         <div>
           <strong>Wipe all data</strong>
-          <p class="muted">Permanently delete every logged day and break, every planner draft and every freelance block. Your settings (daily target, cumulative start date, income sources, tax years) are kept. <strong>This cannot be undone.</strong></p>
+          <p class="muted"><strong>This cannot be undone.</strong> Settings are kept.</p>
         </div>
 
         <template x-if="!wipeConfirming">

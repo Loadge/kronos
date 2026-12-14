@@ -443,8 +443,13 @@ def _payout_setup(base_url: str) -> int:
 
 
 def _payout_field(page):
-    """The amount of the one line of last week's row."""
-    return page.locator(f"tr.wk-row#wk-{LAST_MONDAY.isoformat()}").get_by_test_id("pay-amount")
+    """The amount of the one line of last week's row, opened by its "Pay out" while it is shut."""
+    row = page.locator(f"tr.wk-row#wk-{LAST_MONDAY.isoformat()}")
+    row.locator(".wk-tail").first.wait_for()
+    opener = row.get_by_test_id("pay-open")
+    if opener.count():
+        opener.click()
+    return row.get_by_test_id("pay-amount")
 
 
 def _confirm_payout(page) -> None:

@@ -85,59 +85,18 @@
           <div class="subdial-label" :class="surplusClass(planYearEndBalance())" x-text="subdialLabel(planYearEndBalance())"></div>
         </div>
         <div class="plan-stat-main">
-          <div class="metric" :class="surplusClass(planYearEndBalance())" x-text="formatSurplus(planYearEndBalance())"></div>
+          <div class="plan-stat-fig q-host">
+            <div class="metric" :class="surplusClass(planYearEndBalance())" x-text="formatSurplus(planYearEndBalance())"></div>
+            <button type="button" class="q-chip" :data-tip="planBalanceHelp()" :title="planBalanceHelp()" :aria-label="'How the balance is worked out: ' + planBalanceHelp()"
+                    @click="$el.classList.toggle('open')" @click.outside="$el.classList.remove('open')" @keydown.escape="if ($el.classList.contains('open')) { $event.stopPropagation(); $el.classList.remove('open') }">?</button>
+          </div>
           <div class="seg-toggle" role="radiogroup" aria-label="Projection assumption">
             <button type="button" role="radio" :aria-checked="planMode === 'on_target' ? 'true' : 'false'" :class="planMode === 'on_target' ? 'on' : ''" @click="setPlanMode('on_target')">On target</button>
             <button type="button" role="radio" :aria-checked="planMode === 'at_pace' ? 'true' : 'false'" :class="planMode === 'at_pace' ? 'on' : ''" @click="setPlanMode('at_pace')">At my pace</button>
           </div>
         </div>
-        <div class="sub plan-stat-cap">
-          <template x-if="planMode === 'on_target'">
-            <span>
-              <span x-text="formatSurplus(projection.balance_today)"></span> today
-              <template x-if="projection.drafted_flex_hours > 0"><span x-text="' − ' + fmtHours(projection.drafted_flex_hours) + ' flex drafted'"></span></template>
-              · <span x-text="fmtDays(projection.open_days_left)"></span> open days land on target
-              <br><span class="muted">at my pace it would be <span :class="surplusClass(projection.at_pace)" x-text="formatSurplus(projection.at_pace)"></span></span>
-            </span>
-          </template>
-          <template x-if="planMode === 'at_pace'">
-            <span>
-              <span x-text="formatSurplus(projection.balance_today)"></span> today ·
-              <span x-text="formatSurplus(projection.pace_per_day)"></span> per work day ×
-              <span x-text="fmtDays(projection.open_days_left)"></span> open days
-              <template x-if="projection.drafted_flex_hours > 0"><span x-text="' − ' + fmtHours(projection.drafted_flex_hours) + ' flex'"></span></template>
-              <br><span class="muted">on target it would be <span :class="surplusClass(projection.on_target)" x-text="formatSurplus(projection.on_target)"></span></span>
-            </span>
-          </template>
-        </div>
       </article>
-      <article class="summary-card plan-stat">
-        <h3>Vacation after this plan</h3>
-        <div class="plan-stat-body">
-          <template x-if="projection.vacation_budget_days > 0">
-            <div class="metric" :class="projection.vacation_remaining_after_plan < 0 ? 'deficit' : ''">
-              <span x-text="fmtDays(projection.vacation_remaining_after_plan)"></span><span class="metric-unit" x-text="' / ' + fmtDays(projection.vacation_budget_days)"></span>
-            </div>
-          </template>
-          <template x-if="!(projection.vacation_budget_days > 0)">
-            <div class="metric"><span x-text="fmtDays(projection.vacation_drafted_days)"></span><span class="metric-unit"> days</span></div>
-          </template>
-          <div class="plan-viz plan-pips" role="img" data-testid="plan-pips-vacation"
-               :aria-label="fmtDays(projection.vacation_used_days) + ' vacation days used, ' + fmtDays(projection.vacation_drafted_days) + ' drafted'">
-            <template x-for="p in planVacationPips()" :key="p.k"><i class="pip pip--vacation" :class="p.cls"></i></template>
-          </div>
-        </div>
-        <template x-if="projection.vacation_budget_days > 0">
-          <div class="sub">
-            <span x-text="fmtDays(projection.vacation_used_days)"></span> logged ·
-            <span x-text="fmtDays(projection.vacation_drafted_days)"></span> drafted
-          </div>
-        </template>
-        <template x-if="!(projection.vacation_budget_days > 0)">
-          <div class="sub">vacation drafted · <a @click.prevent="go('settings')">set a budget</a> to track what's left</div>
-        </template>
-      </article>
-      <article class="summary-card plan-stat">
+      <article class="summary-card plan-stat plan-stat--drafted">
         <h3>Drafted</h3>
         <div class="plan-stat-body">
           <div class="metric"><span x-text="fmtDays(projection.drafted_days)"></span><span class="metric-unit" x-text="projection.drafted_days === 1 ? ' day' : ' days'"></span></div>
@@ -147,8 +106,16 @@
           </div>
         </div>
         <div class="sub">
-          <span x-text="fmtDays(projection.open_days_left) + ' of ' + fmtDays(projection.scheduled_days_left) + ' scheduled days still open'"></span>
-          <template x-if="projection.drafted_flex_hours > 0"><span x-text="' · −' + fmtHours(projection.drafted_flex_hours) + ' pool'"></span></template>
+          <span data-testid="plan-drafted-kinds" x-text="planDraftKinds()"></span>
+          <span aria-hidden="true">·</span>
+          <span data-testid="plan-drafted-budget">
+            <template x-if="projection.vacation_budget_days > 0">
+              <span><span :class="projection.vacation_remaining_after_plan < 0 ? 'deficit' : ''" x-text="fmtDays(projection.vacation_remaining_after_plan)"></span> of <span x-text="fmtDays(projection.vacation_budget_days)"></span> vacation days left</span>
+            </template>
+            <template x-if="!(projection.vacation_budget_days > 0)">
+              <a @click.prevent="go('settings')" href="#settings">Set a vacation budget</a>
+            </template>
+          </span>
         </div>
       </article>
     </div>
@@ -192,7 +159,9 @@
           <button type="button" class="bulk-pill-btn plan-type holiday"  :class="planType === 'holiday' ? 'on' : ''"  @click="planType = 'holiday'">Holiday</button>
           <button type="button" class="bulk-pill-btn plan-type flex"     :class="planType === 'flex' ? 'on' : ''"     @click="planType = 'flex'">Flex</button>
         </div>
-        <input type="text" class="plan-note" x-model="planNote" placeholder="Note for new drafts (optional)" aria-label="Note for new drafts" maxlength="120">
+        <button type="button" class="secondary outline plan-note-open" x-show="!planNoteShown()" @click="openPlanNote()">+ Add note</button>
+        <input type="text" class="plan-note" x-ref="planNoteField" x-show="planNoteShown()" x-model="planNote" placeholder="Note for new drafts" aria-label="Note for new drafts" maxlength="120"
+               @blur="closePlanNoteIfEmpty($event)" @keydown.escape="closePlanNoteIfEmpty()">
         <p class="muted bulk-hint" title="Click a day to draft it&#10;Click it again to remove it&#10;Drag for a range of work days&#10;Click a logged or past day to open it in Days">Click or drag days to draft them as <span class="day-pill" :class="planType" x-text="planType"></span></p>
       </div>
       <div class="section-header an-head">

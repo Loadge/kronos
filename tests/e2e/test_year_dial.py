@@ -176,7 +176,6 @@ def _open_app(
 ):
     """The app on `tab`, its data loaded. Reduced motion by default: a key lands on its day."""
     # the milestone toast belongs to a first visit
-    page.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
     page.set_viewport_size({"width": size[0], "height": size[1]})
     if calm:
         page.emulate_media(reduced_motion="reduce")
@@ -365,8 +364,8 @@ def test_it_opens_by_the_logo_by_y_and_by_the_palette(page, base_url, how):
 def test_y_typed_in_a_field_does_not_open_it(page, base_url):
     _seed(base_url)
     _open_app(page, base_url, tab="days")
+    page.get_by_role("button", name="Search notes").click()
     field = page.get_by_role("searchbox", name="Filter entries by notes")
-    field.click()
     field.press("k")
     assert field.input_value() == "k"
     stays(page, 300, "the dial opening from a key typed in a field")
@@ -879,13 +878,15 @@ def test_sound_is_off_by_default_makes_a_context_only_when_on_and_is_remembered(
     _open_app(page, base_url)
     _open_dial(page)
     button = page.locator("[data-yd=sound]")
-    assert button.text_content() == "Sound off"
+    assert button.get_attribute("title") == "Sound off"
+    assert button.get_attribute("aria-pressed") == "false"
     for _ in range(3):
         page.keyboard.press("ArrowRight")
     _wait_day(page, "2026-11-07")
     assert page.evaluate("window.__audio") == 0
     button.click()
-    assert button.text_content() == "Sound on"
+    assert button.get_attribute("title") == "Sound on"
+    assert button.get_attribute("aria-pressed") == "true"
     page.locator(RING).focus()
     for _ in range(2):
         page.keyboard.press("ArrowRight")
@@ -895,10 +896,10 @@ def test_sound_is_off_by_default_makes_a_context_only_when_on_and_is_remembered(
     page.reload()
     page.wait_for_function(LOADED, arg=True, timeout=8000)
     _open_dial(page)
-    assert page.locator("[data-yd=sound]").text_content() == "Sound on"
+    assert page.locator("[data-yd=sound]").get_attribute("title") == "Sound on"
     page.locator("[data-yd=sound]").click()
     assert page.evaluate("localStorage.getItem('k-dial-sound')") == "0"
-    assert page.locator("[data-yd=sound]").text_content() == "Sound off"
+    assert page.locator("[data-yd=sound]").get_attribute("title") == "Sound off"
 
 
 # ── motion ──────────────────────────────────────────────────────────────────────

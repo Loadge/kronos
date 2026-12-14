@@ -2,14 +2,13 @@
 """E2E: Miguel's notes on v55 (2026-11-09).
 
 Interface text got short (the day bar's help is four gestures), the header hairline has the working hours on
-it, the FX chip says its share, payouts can be typed from the page where days are logged, the calculator's
+it, the FX chip says its share, the page where days are logged says when payouts wait, the calculator's
 labels sit next to their values, and three tabs have new names and addresses (Days, Weeks, Year).
 """
 
 from __future__ import annotations
 
 import datetime
-import re
 
 import httpx
 import pytest
@@ -303,10 +302,9 @@ def test_the_fx_chip_stays_one_line_at_375(browser, money_url):
         ctx.close()
 
 
-# ── 4. payouts from the page where days are logged ───────────────────────────────
+# ── 4. payouts waiting on the page where days are logged (one chip: test_less_weeks_days.py) ──
 
 WAIT = "[data-testid=pay-wait]"
-CHIPS = "[data-testid=pay-wait-chip]"
 
 
 def _open_days(page, base_url):
@@ -314,143 +312,11 @@ def _open_days(page, base_url):
     page.wait_for_selector("[data-testid=freelance-panel]")
 
 
-def _payouts(base_url):
-    return httpx.get(f"{base_url}/api/freelance/payouts").json()
-
-
-def _chip_state(page):
-    return page.evaluate(
-        f"""() => [...document.querySelectorAll('{CHIPS}')].map(c => ({{
-          text: c.textContent.trim(), on: c.classList.contains('on'), title: c.title, week: c.dataset.week }}))"""
-    )
-
-
-def test_a_week_without_a_payout_has_a_chip_newest_first_and_the_newest_is_selected(
-    page, base_url, clean
-):
-    src = _source(base_url)
-    older = LAST_MONDAY - datetime.timedelta(days=7)
-    _block(base_url, src, LAST_MONDAY + datetime.timedelta(days=1), hours=2)
-    _block(base_url, src, older + datetime.timedelta(days=1), hours=3.5)
-    _open_days(page, base_url)
-    chips = _chip_state(page)
-    assert [c["text"] for c in chips] == [_wk(LAST_MONDAY), _wk(older)]
-    assert [c["on"] for c in chips] == [True, False]
-    assert [c["title"] for c in chips] == ["2h · €120.00 billed", "3.5h · €210.00 billed"]
-    # selected: teal outline and text; the other one muted
-    colors = page.evaluate(
-        f"""() => [...document.querySelectorAll('{CHIPS}')].map(c => {{
-          const s = getComputedStyle(c); return [s.color, s.borderTopColor]; }})"""
-    )
-    teal = page.evaluate(
-        "(() => { const d = document.createElement('i'); d.style.color = getComputedStyle("
-        "document.documentElement).getPropertyValue('--paid').trim(); document.body.append(d);"
-        " const v = getComputedStyle(d).color; d.remove(); return v; })()"
-    )
-    assert colors[0] == [teal, teal], (colors, teal)
-    assert colors[1][0] != teal
-
-
-def test_a_week_with_two_sources_gets_a_chip_per_source(page, base_url, clean):
-    a, b = _source(base_url, "Northwind"), _source(base_url, "Local", 50)
-    day = LAST_MONDAY + datetime.timedelta(days=2)
-    _block(base_url, a, day)
-    _block(base_url, b, day)
-    _open_days(page, base_url)
-    assert [c["text"] for c in _chip_state(page)] == [
-        f"{_wk(LAST_MONDAY)} Northwind",
-        f"{_wk(LAST_MONDAY)} Local",
-    ]
-
-
-def test_more_than_six_weeks_show_six_chips_and_a_link_to_weeks(page, base_url, clean):
-    src = _source(base_url)
-    for i in range(9):
-        _block(base_url, src, LAST_MONDAY - datetime.timedelta(days=7 * i), hours=1)
-    _open_days(page, base_url)
-    assert page.locator(CHIPS).count() == 6
-    more = page.get_by_test_id("pay-wait-more")
-    assert more.inner_text() == "+3"
-    more.click()
-    page.wait_for_url("**/#weeks")
-
-
 def test_no_waiting_row_without_weeks_waiting(page, base_url, clean):
     src = _source(base_url)
     _block(base_url, src, MONDAY, hours=2)  # this week is not over
     _open_days(page, base_url)
     assert page.locator(WAIT).count() == 0
-
-
-def test_saving_from_the_row_makes_the_same_payout_as_the_weeks_page(page, base_url, clean):
-    src = _source(base_url, chain=True)
-    older = LAST_MONDAY - datetime.timedelta(days=7)
-    _block(base_url, src, LAST_MONDAY + datetime.timedelta(days=1), hours=2)
-    _block(base_url, src, older + datetime.timedelta(days=1), hours=2)
-    # the Weeks page: the older week, typed in its row and confirmed
-    page.goto(f"{base_url}/#weeks")
-    page.wait_for_selector(".page-head .hm-switch")
-    _app(page, "d.daysYear = 'all';")
-    page.locator(".page-head .hm-switch button").nth(1).click()
-    page.wait_for_selector("[data-testid='days-freelance']")
-    row = page.locator(f"tr.wk-row#wk-{older.isoformat()}")
-    row.get_by_test_id("pay-amount").fill("150")
-    row.get_by_role("button", name=f"Confirm the payout of Local {_wk(older)}").click()
-    page.wait_for_function(
-        "() => Alpine.$data(document.querySelector('main')).payouts.length === 1"
-    )
-    # the waiting row: the newest week, typed and confirmed with its own button
-    _open_days(page, base_url)
-    assert [c["text"] for c in _chip_state(page)] == [_wk(LAST_MONDAY)]
-    page.locator(".fl-wait-form").get_by_test_id("pay-amount").fill("150")
-    page.get_by_test_id("pay-wait-save").click()
-    page.wait_for_function(
-        "() => Alpine.$data(document.querySelector('main')).payouts.length === 2"
-    )
-    got = {p["week_start"]: p for p in _payouts(base_url)}
-    assert set(got) == {older.isoformat(), LAST_MONDAY.isoformat()}
-    skip = {"id", "week_start", "week_end", "rate_date", "created_at", "updated_at"}
-    a, b = got[older.isoformat()], got[LAST_MONDAY.isoformat()]
-    assert {k: v for k, v in a.items() if k not in skip} == {
-        k: v for k, v in b.items() if k not in skip
-    }
-    assert (
-        b["amount"] == 150 and b["source_id"] == src and b["week_start"] == LAST_MONDAY.isoformat()
-    )
-
-
-def test_saving_removes_the_chip_and_selects_the_next(page, base_url, clean):
-    src = _source(base_url, chain=True)
-    weeks = [LAST_MONDAY - datetime.timedelta(days=7 * i) for i in range(3)]
-    for w in weeks:
-        _block(base_url, src, w + datetime.timedelta(days=1))
-    _open_days(page, base_url)
-    # pick the middle one: saving it selects the one after it (the oldest), and the newest stays
-    page.locator(f"{CHIPS}[data-week='{weeks[1].isoformat()}']").click()
-    assert [c["on"] for c in _chip_state(page)] == [False, True, False]
-    page.locator(".fl-wait-form").get_by_test_id("pay-amount").fill("99")
-    page.get_by_test_id("pay-wait-save").click()
-    page.wait_for_function(f"() => document.querySelectorAll('{CHIPS}').length === 2", timeout=6000)
-    state = _chip_state(page)
-    assert [c["text"] for c in state] == [_wk(weeks[0]), _wk(weeks[2])]
-    assert [c["on"] for c in state] == [False, True]
-    assert [p["week_start"] for p in _payouts(base_url)] == [weeks[1].isoformat()]
-    # the field shows only what the week now picked would be (the 2 h billed, as a suggestion), not the 99 typed
-    field = page.locator(".fl-wait-form").get_by_test_id("pay-amount")
-    expect(field).to_have_value("120")
-    expect(field).to_have_class(re.compile(r"\bis-sug\b"))
-
-
-def test_an_invalid_amount_marks_the_field_and_leaves_confirm_off(page, base_url, clean):
-    src = _source(base_url, chain=True)
-    _block(base_url, src, LAST_MONDAY + datetime.timedelta(days=1))
-    _open_days(page, base_url)
-    field = page.locator(".fl-wait-form").get_by_test_id("pay-amount")
-    field.fill("abc")
-    expect(field).to_have_class(re.compile(r"\bbad\b"))
-    expect(page.get_by_test_id("pay-wait-save")).to_be_disabled()
-    assert _payouts(base_url) == []
-    assert page.locator(CHIPS).count() == 1
 
 
 # ── 5. the calculator's parameters ───────────────────────────────────────────────
@@ -466,6 +332,7 @@ CALC_ROWS = """() => [...document.querySelectorAll('[data-testid=fl-calc] .calc-
 def _open_calc(page, base_url, size):
     page.set_viewport_size({"width": size[0], "height": size[1]})
     page.goto(f"{base_url}/#freelance")
+    page.locator("[data-testid=calc-assumptions] summary").click()  # the assumptions are folded
     page.wait_for_selector("[data-testid=fl-calc] .calc-p")
     settled(page)
     return page.evaluate(CALC_ROWS)
@@ -688,10 +555,7 @@ DOT_ANGLE = """(sel) => {
 
 
 def _tile_text(page):
-    return (
-        page.get_by_test_id("dial-tile-day").inner_text().strip(),
-        page.get_by_test_id("dial-tile-sub").inner_text().strip(),
-    )
+    return " ".join(page.get_by_test_id("dial-tile-day").inner_text().split())
 
 
 def _css_colour(page, token):
@@ -703,42 +567,36 @@ def _css_colour(page, token):
     )
 
 
-def test_the_tile_says_which_day_of_the_year_it_is_and_the_balance_of_the_hero(
-    page, base_url, clean
-):
+def test_the_tile_says_which_day_of_the_year_it_is_and_nothing_else(page, base_url, clean):
     r = httpx.post(
         f"{base_url}/api/entries",
         json={"date": "2026-11-04", "day_type": "work", "start_time": "09:00", "end_time": "19:00"},
     )
     assert r.status_code == 201, r.text
     _at_day(page, base_url, "2026-11-09")
-    page.wait_for_selector("[data-testid=dial-tile-balance]")
-    day, sub = _tile_text(page)
-    assert day == "Day 313 of 365", day
-    assert sub.startswith("52 days left · "), sub
+    page.wait_for_selector("[data-testid=dial-tile]")
     page.wait_for_function("() => document.querySelector('.hero-num').innerText.trim().length > 4")
-    balance = page.get_by_test_id("dial-tile-balance")
-    assert balance.inner_text() == page.locator(".hero-num").inner_text().strip() == "+2.00h"
-    assert "surplus" in balance.get_attribute("class")
+    assert _tile_text(page) == "Day 313 · 52 left"
+    assert page.get_by_test_id("dial-tile-balance").count() == 0  # the balance is the hero's
     brass = page.locator("[data-testid=dial-tile-day] b")
     assert brass.inner_text() == "Day 313"
     assert brass.evaluate("e => getComputedStyle(e).color") == _css_colour(page, "--k-brass")
 
 
 @pytest.mark.parametrize(
-    "iso,day,left",
+    "iso,text",
     [
-        ("2026-12-30", "Day 364 of 365", "1 day left"),
-        ("2026-12-31", "Day 365 of 365", "0 days left"),  # on purpose: true, and the same sentence
-        ("2028-02-29", "Day 60 of 366", "306 days left"),
-        ("2028-12-31", "Day 366 of 366", "0 days left"),
-        ("2026-01-01", "Day 1 of 365", "364 days left"),
+        ("2026-12-30", "Day 364 · 1 left"),
+        ("2026-12-31", "Day 365 · 0 left"),  # on purpose: true, and the same sentence
+        ("2028-02-29", "Day 60 · 306 left"),
+        ("2028-12-31", "Day 366 · 0 left"),
+        ("2026-01-01", "Day 1 · 364 left"),
     ],
 )
-def test_the_tile_counts_the_end_of_the_year_and_leap_years(page, base_url, clean, iso, day, left):
+def test_the_tile_counts_the_end_of_the_year_and_leap_years(page, base_url, clean, iso, text):
     _at_day(page, base_url, iso)
     page.wait_for_selector("[data-testid=dial-tile]")
-    assert _tile_text(page) == (day, left)  # an empty database: no balance
+    assert _tile_text(page) == text
 
 
 @pytest.mark.parametrize(
@@ -798,27 +656,6 @@ def test_the_tile_and_the_logo_both_open_the_dial(page, base_url, clean):
         page.wait_for_selector(DIAL_READY, timeout=8000)
         page.keyboard.press("Escape")
         page.wait_for_selector("#yd", state="detached")
-
-
-def test_the_tile_loses_its_key_cap_on_a_touch_screen(browser, base_url, clean):
-    ctx = browser.new_context(
-        viewport={"width": 1280, "height": 900}, locale="en-GB", has_touch=True, is_mobile=True
-    )
-    page = ctx.new_page()
-    try:
-        page.goto(f"{base_url}/#dashboard")
-        page.wait_for_selector("[data-testid=dial-tile]")
-        assert page.evaluate("matchMedia('(hover: none)').matches") is True
-        assert page.locator(".dial-tile-key").is_hidden()
-    finally:
-        ctx.close()
-
-
-def test_the_tile_shows_open_dial_and_a_k_key_on_a_pointer_screen(page, base_url, clean):
-    page.goto(f"{base_url}/#dashboard")
-    page.wait_for_selector("[data-testid=dial-tile]")
-    assert page.locator(".dial-tile-go").inner_text().split() == ["Open", "dial", "K"]
-    assert page.locator(".dial-tile-key").is_visible()
 
 
 def test_the_ring_turns_once_on_hover_and_not_under_reduced_motion(page, base_url, clean):

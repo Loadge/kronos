@@ -40,7 +40,6 @@ def make_page(browser, demo_url):
             color_scheme="dark",
             reduced_motion="reduce" if reduced else "no-preference",
         )
-        context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
         contexts.append(context)
         page = context.new_page()
         page.clock.set_fixed_time(DEMO_NOW)
@@ -207,7 +206,7 @@ def test_log_has_one_filled_primary_and_add_block_is_an_outline(make_page):
     page.wait_for_selector("button.fl-submit", timeout=5000)
     assert page.evaluate(FILLED_BUTTONS) == ["Create entry"]
     add = page.locator("button.fl-submit")
-    assert add.inner_text().strip() == "+ Add block"
+    assert add.inner_text().strip().startswith("+ Add block · ")  # the amount is in the button
     style = add.evaluate(
         "el => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.color]; }"
     )
@@ -221,7 +220,7 @@ def test_save_block_while_editing_stays_filled(make_page):
     # the form's own state, as the block editor sets it: an id means "editing this block"
     _data(page, "d.flForm.id = 1; d.flForm.source_id = d.flForm.source_id || 1;")
     page.wait_for_function(
-        "() => document.querySelector('button.fl-submit')?.innerText.trim() === 'Save block'",
+        "() => document.querySelector('button.fl-submit')?.innerText.trim().startsWith('Save block')",
         timeout=3000,
     )
     filled = page.evaluate(
@@ -246,7 +245,7 @@ def test_the_head_chip_reads_add_freelance_in_sentence_case(make_page):
     )
 
 
-# ── 4 and 5. Plan: three cards, one row; the balance drawing is the year line under the strip; Commit; no hole ──
+# ── 4 and 5. Plan: two cards, one row; the balance drawing is the year line under the strip; Commit; no hole ──
 # These run on the live server, which they may write to: the demo has no drafts.
 
 CARDS = """
@@ -283,14 +282,14 @@ def planned(page, base_url):
 
 def test_plan_cards_are_one_row_of_equal_height_at_1280(planned):
     cards = planned.evaluate(CARDS)
-    assert len(cards) == 3
+    assert len(cards) == 2
     assert max(c["top"] for c in cards) - min(c["top"] for c in cards) <= 1, cards
     assert max(c["height"] for c in cards) - min(c["height"] for c in cards) <= 1, cards
-    # the pips are on the vacation and drafted cards; the balance card's drawing is the year line
-    assert [c["viz"] for c in cards] == [False, True, True]
+    # the pips are on the drafted card; the balance card's drawing is the year line
+    assert [c["viz"] for c in cards] == [False, True]
     assert planned.locator("[data-testid=plan-line] .pl-real").count() == 1
     lefts = [c["left"] for c in cards]
-    assert lefts == sorted(lefts) and len(set(lefts)) == 3, lefts
+    assert lefts == sorted(lefts) and len(set(lefts)) == 2, lefts
 
 
 def test_plan_cards_stack_on_a_phone_and_keep_their_drawing(planned):
@@ -298,10 +297,10 @@ def test_plan_cards_stack_on_a_phone_and_keep_their_drawing(planned):
     planned.wait_for_function("() => window.innerWidth === 375")
     settled(planned)
     cards = planned.evaluate(CARDS)
-    assert len(cards) == 3 and [c["viz"] for c in cards] == [False, True, True]
+    assert len(cards) == 2 and [c["viz"] for c in cards] == [False, True]
     assert planned.locator("[data-testid=plan-line] .pl-real").count() == 1
     tops = [c["top"] for c in cards]
-    assert tops == sorted(tops) and len(set(tops)) == 3, tops
+    assert tops == sorted(tops) and len(set(tops)) == 2, tops
     assert len({c["left"] for c in cards}) == 1
 
 
@@ -316,10 +315,6 @@ def test_plan_drawings_draw_the_figures_on_their_cards(planned):
           return {
             drafted: p.drafted_days,
             draftedPips: weight('[data-testid=plan-pips-drafted] .pip'),
-            vacUsed: p.vacation_used_days, vacDrafted: p.vacation_drafted_days,
-            vacBudget: p.vacation_budget_days,
-            vacPips: document.querySelectorAll('[data-testid=plan-pips-vacation] .pip').length,
-            vacDraftPips: weight('[data-testid=plan-pips-vacation] .pip.draft'),
             path: line.getAttribute('d'),
             stroke: getComputedStyle(line).stroke,
             pips: document.querySelectorAll('.pl-pip--today, .pl-pip--end').length,
@@ -327,8 +322,6 @@ def test_plan_drawings_draw_the_figures_on_their_cards(planned):
         }"""
     )
     assert got["drafted"] == 4.5 and got["draftedPips"] == got["drafted"], got
-    assert got["vacBudget"] == 20 and got["vacPips"] == 20, got  # one pip per budget day
-    assert got["vacDraftPips"] == got["vacDrafted"] == 3, got  # lit as drafted, not as used
     # the year line: one move, then one segment per day up to today, in brass, with a pip on today and on Dec 31
     assert re.fullmatch(r"M[\d.]+ [\d.]+(L[\d.]+ [\d.]+)+", got["path"]), got
     assert got["stroke"] == BRASS and got["pips"] == 2, got
@@ -576,10 +569,12 @@ ROWS = """
   // rows by the middle of each control: a pill and a year differ in height, not in row
   const mid = k => { const r = k.getBoundingClientRect(); return Math.round(r.top + r.height / 2); };
   const mids = kids.map(mid).sort((a, b) => a - b);
+  // the Export menu is a wrapper whose button is the head button
   const of = cls => kids.filter(k => k.classList.contains(cls));
+  const btns = [...of('head-btn'), ...of('exp-menu').map(k => k.querySelector('.head-btn'))];
   return { rows: mids.filter((m, i) => i === 0 || m - mids[i - 1] > 10).length,
-           buttons: of('head-btn').map(mid), pill: of('hm-switch').map(mid), year: of('year-step').map(mid),
-           heights: of('head-btn').map(k => Math.round(k.getBoundingClientRect().height)) };
+           buttons: btns.map(mid), pill: of('hm-switch').map(mid), year: of('year-step').map(mid),
+           heights: btns.map(k => Math.round(k.getBoundingClientRect().height)) };
 }
 """
 
@@ -588,11 +583,10 @@ def test_analytics_head_fits_two_rows_on_a_phone(make_page):
     page = make_page(PHONE, "analytics")
     page.wait_for_selector(".head-btn", timeout=5000)
     got = page.evaluate(ROWS)
-    assert len(got["buttons"]) == 4, got  # CSV, JSON, Freelance CSV, Payouts CSV
+    assert len(got["buttons"]) == 1, got  # the one Export menu button
     assert got["rows"] == 2, got
-    assert max(got["buttons"]) - min(got["buttons"]) <= 2, got  # the four exports share one row
-    assert abs(got["pill"][0] - got["year"][0]) <= 2, got  # the pill and the year share the next
-    assert got["pill"][0] > got["buttons"][0] + 10, got
+    assert abs(got["pill"][0] - got["buttons"][0]) <= 2, got  # Export and the pill share one row
+    assert got["year"][0] > got["pill"][0] + 10, got  # the year takes the next, at the right edge
     assert all(24 <= h <= 30 for h in got["heights"]), got  # smaller, still a target
 
 
@@ -686,6 +680,7 @@ def test_calculator_fields_share_one_grid(make_page):
     """The parameters are rows of a three-column grid (label beside value), under one line of switches:
     the columns line up from row to row, and the switches sit above them."""
     page = make_page(DESKTOP, "freelance")
+    page.locator("[data-testid=calc-assumptions] summary").click()  # the assumptions are folded
     page.wait_for_selector(".calc-assume", timeout=5000)
     page.locator(".calc-assume .seg-toggle[aria-label=Currency] button", has_text="USD").click()
     page.wait_for_selector(".calc-a--fx", timeout=5000)
@@ -737,6 +732,7 @@ def test_calculator_inputs_show_the_grouping_of_its_results_until_focused(make_p
     net = calc.locator("input[aria-label='Net yearly']")
     salary = calc.locator("input[aria-label='Salary']")
     hourly.wait_for(timeout=5000)
+    page.locator("[data-testid=calc-assumptions] summary").click()  # Salary is behind the opener
     hourly.fill("95")
     page.wait_for_function(
         "() => !Alpine.$data(document.querySelector('main')).calc.busy", timeout=10000
@@ -881,7 +877,7 @@ def test_settings_content_uses_the_width(make_page):
 
 def test_import_holidays_looks_disabled_only_when_it_is(make_page):
     page = make_page(DESKTOP, "settings")
-    button = page.locator("#settings-holidays .settings-card-head button")
+    button = page.locator("#settings-holidays .settings-card-head button.btn-action")
     button.wait_for(timeout=5000)
     style = "el => { const c = getComputedStyle(el); return [c.borderTopStyle, c.backgroundColor, c.borderTopColor]; }"
     assert button.is_disabled()  # it needs a country
@@ -889,7 +885,7 @@ def test_import_holidays_looks_disabled_only_when_it_is(make_page):
     assert button.get_attribute("title") == "Pick a country first"
     _data(page, "d.settingsForm.holiday_country = 'ES'; d.holidayPreview = [];")
     page.wait_for_function(
-        "() => !document.querySelector('#settings-holidays .settings-card-head button').disabled",
+        "() => !document.querySelector('#settings-holidays .settings-card-head button.btn-action').disabled",
         timeout=3000,
     )
     assert button.evaluate(style) == ["solid", TRANSPARENT, BRASS]  # a brass outline when ready

@@ -40,7 +40,6 @@ def demo_page(browser, demo_url):
             color_scheme="dark",
             reduced_motion="reduce",
         )
-        context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
         contexts.append(context)
         page = context.new_page()
         page.clock.set_fixed_time(DEMO_NOW)

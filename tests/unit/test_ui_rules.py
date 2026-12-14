@@ -47,6 +47,21 @@ def test_export_buttons_use_the_short_names():
             )
 
 
+def test_the_year_exports_are_one_menu_in_the_head():
+    src = _pages()["_tab_analytics.html"]
+    head = src[src.index('<header class="page-head">') : src.index("</header>")]
+    assert head.count('role="menu"') == 1, "one Export menu"
+    assert head.count('aria-haspopup="menu"') == 1
+    items = re.findall(r'<a href="([^"]+)" role="menuitem"[^>]*\bdownload\b', head)
+    assert items == [
+        "/api/export.csv",
+        "/api/export.json",
+        "/api/freelance/export.csv",
+        "/api/freelance/payouts.csv",
+    ]
+    assert 'class="head-btn" download' not in head, "no loose export button next to the menu"
+
+
 def test_one_primary_button_look():
     for name, src in _pages().items():
         assert "log-submit-btn" not in src, f"{name}: primary buttons are btn-action"
@@ -74,6 +89,11 @@ def test_the_removed_hints_stay_removed():
         "Billed · ",
         "hourly ⇄ daily ⇄ net yearly",
         "nothing yet",
+        "Vacation after this plan",
+        "scheduled days still open",
+        "Note for new drafts (optional)",
+        "Everything that moves data in bulk",
+        "awaiting payout",  # Weeks: only a paid row carries a badge
     ]
     for name, src in _pages().items():
         # the text may survive inside an HTML comment or a title="" tooltip, not as visible text
@@ -89,3 +109,14 @@ def test_page_level_titles_are_h2():
         src = _read(next(p for p in TEMPLATES if p.name == name))
         assert not re.search(r"<h3[^>]*>\s*Modelo 130", src), name
         assert not re.search(r"<h3[^>]*>\s*Upcoming time off", src), name
+
+
+def test_a_hint_under_a_setting_is_a_help_chip_not_a_line():
+    # UI_GUIDE.md, "Titles, hints and empty states": in Settings the hint is a "?" beside the label
+    src = _read(next(p for p in TEMPLATES if p.name == "_tab_settings.html"))
+    assert 'class="srow-key' in src  # a guard for the guard: the rows are still there
+    assert "qhelp(" in src
+    under_a_key = re.search(
+        r'class="srow-key[^>]*>(?:(?!</(?:label|span|div)>).)*?<small', src, flags=re.S
+    )
+    assert under_a_key is None, "a setting's hint goes in qhelp(), not in a <small> under its label"

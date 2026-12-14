@@ -1,6 +1,6 @@
 """E2E: the shared UI rules that can be seen in a browser (UI_GUIDE.md).
 
-Exports are pills in the page head, hints that said what the page already shows are gone, every
+Exports are one menu in the page head, hints that said what the page already shows are gone, every
 primary button wears the same look (`.btn-action`), and the Dashboard marks the employee side with
 👔 the way the Freelance strip is marked with ⚡.
 """
@@ -64,24 +64,28 @@ def _open_analytics(page, base_url):
 
 
 class TestAnalyticsExports:
-    def test_head_holds_the_export_pills_before_the_switch(self, page, base_url):
+    """The four exports are the items of one "Export" menu in the head (UI_GUIDE.md rule 4)."""
+
+    def test_head_holds_one_export_menu_before_the_switch(self, page, base_url):
         _open_analytics(page, base_url)
         head = page.locator("main .page-head .page-head-controls")
+        export = head.get_by_role("button", name="Export", exact=True)
+        assert export.count() == 1
+        assert "head-btn" in export.get_attribute("class")
         for name in ("CSV", "JSON", "Freelance CSV", "Payouts CSV"):
-            pill = head.get_by_role("button", name=name, exact=True)
-            assert pill.count() == 1, f"missing head pill {name!r}"
-            assert "head-btn" in pill.get_attribute("class")
+            assert head.get_by_role("button", name=name, exact=True).count() == 0, name
         order = head.evaluate(
             "el => [...el.children].filter(c => c.offsetParent !== null).map(c =>"
             " c.classList.contains('hm-switch') ? 'pill'"
-            " : c.classList.contains('head-btn') ? c.textContent.trim()"
+            " : c.classList.contains('exp-menu') ? 'export'"
             " : c.classList.contains('year-step') ? 'year' : 'other')"
         )
-        assert order == ["CSV", "JSON", "⚡ Freelance CSV", "⚡ Payouts CSV", "pill", "year"], order
+        assert order == ["export", "pill", "year"], order
 
     def test_the_downloads_still_point_at_their_endpoints(self, page, base_url):
         _open_analytics(page, base_url)
         head = page.locator("main .page-head .page-head-controls")
+        head.get_by_role("button", name="Export", exact=True).click()
         hrefs = {
             "CSV": "/api/export.csv",
             "JSON": "/api/export.json",
@@ -89,7 +93,7 @@ class TestAnalyticsExports:
             "Payouts CSV": "/api/freelance/payouts.csv",
         }
         for name, href in hrefs.items():
-            assert head.get_by_role("button", name=name, exact=True).get_attribute("href") == href
+            assert head.get_by_role("menuitem", name=name, exact=True).get_attribute("href") == href
 
     def test_the_freelance_pills_wait_for_a_source(self, page, base_url):
         with httpx.Client(base_url=base_url) as c:
@@ -99,10 +103,12 @@ class TestAnalyticsExports:
         page.goto(f"{base_url}/#year")
         page.wait_for_selector("main .page-head .year-step", timeout=10000)
         head = page.locator("main .page-head .page-head-controls")
-        assert head.get_by_role("button", name="CSV", exact=True).count() == 1
-        assert head.get_by_role("button", name="JSON", exact=True).count() == 1
-        assert head.get_by_role("button", name="Freelance CSV", exact=True).count() == 0
-        assert head.get_by_role("button", name="Payouts CSV", exact=True).count() == 0
+        head.get_by_role("button", name="Export", exact=True).click()
+        head.get_by_role("menu").wait_for(state="visible", timeout=3000)
+        assert head.get_by_role("menuitem", name="CSV", exact=True).count() == 1
+        assert head.get_by_role("menuitem", name="JSON", exact=True).count() == 1
+        assert head.get_by_role("menuitem", name="Freelance CSV", exact=True).count() == 0
+        assert head.get_by_role("menuitem", name="Payouts CSV", exact=True).count() == 0
 
     def test_no_export_block_at_the_bottom(self, page, base_url):
         _open_analytics(page, base_url)
@@ -113,7 +119,7 @@ class TestAnalyticsExports:
 
     def test_its_page_level_titles_are_all_section_heads(self, page, base_url):
         _open_analytics(page, base_url)
-        for title in ("Year at a glance", "Years", "Records"):
+        for title in ("Year at a glance", "Records"):  # "Years" needs two years of data
             h2 = page.locator("section[aria-label=Year] h2", has_text=title).first
             assert h2.evaluate("e => e.parentElement.classList.contains('an-head')"), title
             root = float(page.evaluate("getComputedStyle(document.documentElement).fontSize")[:-2])

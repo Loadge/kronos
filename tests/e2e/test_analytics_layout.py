@@ -64,6 +64,19 @@ class TestAnalyticsLayout:
             ],
         )
 
+        _seed(
+            base_url,
+            [
+                {
+                    "date": f"{datetime.date.today().year - 1}-06-01",
+                    "day_type": "work",
+                    "start_time": "09:00",
+                    "end_time": "17:00",
+                    "breaks": [{"break_minutes": 60}],
+                }
+            ],
+        )  # a second year: the Years table is drawn from two years on
+
         page.goto(f"{base_url}/#year")
         page.wait_for_selector(".hm-cell", timeout=10000)
 
@@ -139,9 +152,8 @@ def _seed_year(base_url: str, *, freelance: bool) -> None:
 
 
 class TestBalanceRow:
-    """The Balance row: chart column on the left, ledger aside on the right. The aside (with a
-    Freelance block) is the taller one, and Weekday pattern + Daily surplus sit under the brush
-    to fill the hole that used to open under it."""
+    """The Balance row: chart column on the left, ledger aside on the right. The Range card shows
+    four figures (ten with More open) and Weekday pattern + Daily surplus sit under the brush."""
 
     @pytest.fixture(autouse=True)
     def _clean(self, base_url):
@@ -156,20 +168,26 @@ class TestBalanceRow:
         page.wait_for_selector("[data-testid=an-freelance], .an-ledger-rows", timeout=10000)
         settled(page)
 
-    def test_panels_end_where_the_ledger_ends(self, page, base_url):
+    def test_the_ledger_never_outgrows_the_chart_column(self, page, base_url):
+        """The Range card (four figures, ten with More open, on either side) is shorter than the
+        chart column, so the column sets the row. The panels sit under the brush, side by side."""
         _seed_year(base_url, freelance=True)
         self._open(page, base_url)
-        assert page.locator("[data-testid=an-freelance]").count() == 1
-        ledger = page.locator(".an-ledger").bounding_box()
-        ledger_bottom = ledger["y"] + ledger["height"]
+        col = page.locator(".an-chart-col").bounding_box()
+        for side in ("Employee", "Freelance"):
+            page.locator(".page-head .hm-switch").get_by_role("radio", name=side).click()
+            page.wait_for_selector(".an-ledger .an-more")
+            page.locator(".an-ledger .an-more").click()
+            settled(page)
+            ledger = page.locator(".an-ledger").bounding_box()
+            assert ledger["y"] + ledger["height"] <= col["y"] + col["height"] + 1, (
+                side,
+                ledger,
+                col,
+            )
+            page.locator(".an-ledger .an-more").click()
         panels = page.locator(".an-chart-col .an-panel")
         assert panels.count() == 2
-        for i in range(2):
-            box = panels.nth(i).bounding_box()
-            assert abs(box["y"] + box["height"] - ledger_bottom) <= 4, (
-                f"panel {i} ends at {box['y'] + box['height']:.0f}, ledger at {ledger_bottom:.0f}"
-            )
-        # the panels sit under the brush, side by side, inside the chart column
         brush = page.locator(".an-brush").bounding_box()
         first, second = panels.nth(0).bounding_box(), panels.nth(1).bounding_box()
         assert first["y"] >= brush["y"] + brush["height"]
@@ -183,12 +201,12 @@ class TestBalanceRow:
         col = page.locator(".an-chart-col").bounding_box()
         # the aside is the shorter one here, so the column sets the row height...
         assert ledger["height"] < col["height"]
-        # ...and the panels stay compact (their natural size) and clear of the Years heading
+        # ...and the panels stay compact (their natural size) and clear of the next heading
         for panel in page.locator(".an-chart-col .an-panel").all():
             box = panel.bounding_box()
             assert box["height"] < 260
-        years = page.locator("section[aria-label=Year] h2", has_text="Years").bounding_box()
-        assert years["y"] >= col["y"] + col["height"]
+        records = page.locator("section[aria-label=Year] h2", has_text="Records").bounding_box()
+        assert records["y"] >= col["y"] + col["height"]
 
     def test_hints_captions_gone_and_tie_present(self, page, base_url):
         _seed_year(base_url, freelance=True)

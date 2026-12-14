@@ -280,6 +280,7 @@ def test_miguels_case_by_hand_in_the_ui(page, money_url):
     # 3. W44 in Days > Freelance: the field's mark follows the account, not the source
     _open_days_freelance(page, money_url)
     line = page.locator(f"tr.wk-row#wk-{W44} .wk-line.wk-main")
+    line.get_by_test_id("pay-open").click()
     assert line.locator(".cur").inner_text().strip() == "€"
     assert line.locator("select.payacct option:checked").inner_text() == "Deutsche Bank"
 
@@ -443,6 +444,7 @@ def test_an_old_coin_payout_asks_for_worth_and_sends_it(page, money_url, stub):
     _open_days_freelance(page, money_url)
     line = page.locator(f"tr.wk-row#wk-{OLD_MONDAY} .wk-line.wk-main")
     line.scroll_into_view_if_needed()
+    line.get_by_test_id("pay-open").click()
     assert line.locator(".cur").inner_text().strip() == "₿"
     # no price for the day: the line says so, and its amount is typed by hand
     amount = line.get_by_test_id("pay-amount")

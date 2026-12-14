@@ -17,6 +17,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .conftest import settled
+from .test_payout_chain_cell import OPEN_PAY_ROWS
 
 pytestmark = pytest.mark.e2e
 
@@ -110,9 +111,11 @@ def _wait_payouts(base_url: str, n: int, timeout=5.0) -> list[dict]:
 
 
 def _open_days_freelance(page, base_url: str) -> None:
+    """Weeks › Freelance with every payout row open, as if its "Pay out" had been pressed."""
     page.goto(f"{base_url}/#weeks")
     page.wait_for_selector(".page-head .hm-switch", timeout=5000)
     page.evaluate("Alpine.$data(document.querySelector('main')).daysYear = 'all'")
+    page.evaluate(OPEN_PAY_ROWS)
     page.locator(".page-head .hm-switch button").nth(1).click()
     page.wait_for_selector("[data-testid='days-freelance']", timeout=3000)
 
@@ -211,15 +214,17 @@ class TestPayoutsInDays:
             timeout=3000,
         )
 
-    def test_unpaid_weeks_are_estimated_and_old_ones_await_a_payout(self, page, base_url):
+    def test_unpaid_weeks_say_no_estimate_and_no_wait_and_fold_their_days(self, page, base_url):
         src = _source(base_url, "Local", 60)
         _block(base_url, date=MONDAY.isoformat(), source_id=src, hours=1)
         _block(base_url, date=LAST_WEDNESDAY.isoformat(), source_id=src, hours=1)
         _open_days_freelance(page, base_url)
         now, old = _week_row(page, MONDAY), _week_row(page, LAST_MONDAY)
-        # a one-source week has a Confirm button where its tag will be; an old one says it waits
-        assert _confirm(page, MONDAY).count() == 1 and "awaiting payout" not in now.inner_text()
-        assert _confirm(page, LAST_MONDAY).count() == 1 and "awaiting payout" in old.inner_text()
+        # a one-source week has a Confirm button where its badge will be, and no words of waiting
+        for monday, row in ((MONDAY, now), (LAST_MONDAY, old)):
+            text = row.inner_text().lower()
+            assert _confirm(page, monday).count() == 1
+            assert "awaiting payout" not in text and "estimated" not in text
 
         # a closed week keeps its numbers and hides its days: only the current week shows them
         assert page.locator(".days-table--fl .day-row").count() == 1
@@ -381,8 +386,10 @@ class TestPayoutSplitOnScreens:
         paid = page.locator(".flm-bar").first.evaluate("e => e.getBBox().height")
         est = page.locator(".flm-est").first.evaluate("e => e.getBBox().height")
         assert est > 0 and abs(paid / est - 3) < 0.05  # 150 against 50
-        legend = page.locator(".fl-legend").inner_text()
-        assert "paid out" in legend and "estimated" in legend
+        # the legend under the number says it once; the chart has no second one
+        assert page.locator(".fl-legend").count() == 0
+        split = page.locator("[data-testid='fl-split']").inner_text()
+        assert "paid out" in split and "estimated" in split
 
     def test_weeks_still_awaiting_a_payout_link_to_days(self, page, base_url):
         src = _source(base_url, "Local", 60)
@@ -422,15 +429,15 @@ class TestPayoutSplitOnScreens:
         assert page.locator("[data-testid='fl-dash-paid-month']").inner_text() == "€150.00"
         assert "paid out" in page.locator("[data-testid='freelance-card']").inner_text().lower()
 
-    def test_a_week_without_a_payout_shows_a_dash_for_paid_out(self, page, base_url):
+    def test_a_week_without_a_payout_hides_paid_out(self, page, base_url):
         src = _source(base_url, "Local", 60)
         _block(base_url, date=TODAY.isoformat(), source_id=src, hours=2)
         _block(base_url, date=LAST_WEDNESDAY.isoformat(), source_id=src, hours=1)
         _payout(base_url, source_id=src, week_start=LAST_MONDAY.isoformat(), amount=70)
         page.goto(f"{base_url}/#dashboard")
-        page.wait_for_selector("[data-testid='fl-dash-paid-week']", timeout=5000)
-        assert page.locator("[data-testid='fl-dash-paid-week']").inner_text() == "—"
-        assert page.locator("[data-testid='fl-dash-gap-week']").inner_text() == ""
+        page.wait_for_selector("[data-testid='fl-dash-est-week']", timeout=5000)
+        assert page.locator("[data-testid='fl-dash-paid-week']").count() == 0
+        assert page.locator("[data-testid='fl-dash-gap-week']").count() == 0
         assert page.locator("[data-testid='fl-dash-est-week']").inner_text() == "€120.00"
 
     def test_paid_out_has_its_own_colour_apart_from_estimates(self, page, base_url):
@@ -472,22 +479,6 @@ class TestPayoutSplitOnScreens:
             assert tags.nth(i).evaluate("e => getComputedStyle(e).color") == paid_token
         assert colour(".wk-line.has-pay .payin:not(.is-sug)") == paid_token
 
-    def test_the_estimated_tag_keeps_its_muted_colour(self, page, base_url):
-        # a week of two sources keeps its tag (a one-source week shows Confirm there)
-        src = _source(base_url, "Local", 60)
-        side = _source(base_url, "Side", 50)
-        _block(base_url, date=TODAY.isoformat(), source_id=src, hours=2)
-        _block(base_url, date=TODAY.isoformat(), source_id=side, hours=1)
-        _open_days_freelance(page, base_url)
-        tag = page.locator(".wk-tag.est").first
-        tag.wait_for(timeout=3000)
-        paid = page.evaluate(
-            "() => { const d = document.createElement('i'); d.style.color = 'var(--paid)';"
-            " document.body.appendChild(d); const c = getComputedStyle(d).color;"
-            " d.remove(); return c; }"
-        )
-        assert tag.evaluate("e => getComputedStyle(e).color") != paid
-
     def test_the_blocks_of_a_week_hang_under_its_line(self, page, base_url):
         src = _source(base_url, "Local", 60)
         _block(base_url, date=MONDAY.isoformat(), source_id=src, hours=1)
@@ -514,9 +505,11 @@ class TestPayoutSplitOnScreens:
         page.goto(f"{base_url}/#year")
         page.wait_for_selector(".an-chart", timeout=5000)
         page.locator(".an-presets button", has_text="This year").click()
+        page.locator(".page-head .hm-switch button", has_text="Freelance").click()
         ledger = page.locator("[data-testid='an-freelance']")
         ledger.wait_for(timeout=5000)
         assert "€200.00" in ledger.inner_text()
+        ledger.get_by_role("button", name="More").click()  # the split is behind More
         assert "€150.00" in page.locator("[data-testid='an-fl-paid']").inner_text()
         assert "€50.00" in page.locator("[data-testid='an-fl-est']").inner_text()
 
@@ -551,7 +544,10 @@ class TestPayoutSplitOnScreens:
         page.goto(f"{base_url}/#year")
         page.wait_for_selector(".an-chart", timeout=5000)
         page.locator(".an-presets button", has_text="This year").click()
-        page.locator("[data-testid='an-freelance']").wait_for(timeout=5000)
+        page.locator(".page-head .hm-switch button", has_text="Freelance").click()
+        ledger = page.locator("[data-testid='an-freelance']")
+        ledger.wait_for(timeout=5000)
+        ledger.get_by_role("button", name="More").click()
         assert page.locator("[data-testid='an-fl-paid']").count() == 0
         assert page.locator("[data-testid='an-fl-est']").count() == 0
 
@@ -673,6 +669,7 @@ class TestWeekLine:
         _week_row(page, older).locator(".wk-head").click()  # opened by hand before the search
         assert _expanded(page, older) == "true" and _expanded(page, newer) == "false"
 
+        page.get_by_role("button", name="Search notes").click()
         search = page.get_by_label("Filter entries by notes")
         search.fill("alpha")
         # a hit is never hidden: both weeks show it

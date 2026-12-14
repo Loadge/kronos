@@ -1,19 +1,29 @@
 <!-- ========================= YEAR (tab id "analytics", address #year) ========================= -->
 <template x-if="tab==='analytics'">
-<section aria-label="Year" @mouseleave="hmTip.show = false" x-init="anPinInit($el)">
+<section aria-label="Year" @mouseleave="hmTip.show = false" x-init="anPinInit($el); anExp = false">
 
   <header class="page-head">
     <div class="page-head-title"><h2>Year</h2></div>
     <div class="page-head-controls">
-      <!-- the exports: pills in the head, before the Employee/Freelance switch and the year -->
-      <a href="/api/export.csv" role="button" class="head-btn" download>CSV</a>
-      <a href="/api/export.json" role="button" class="head-btn" download>JSON</a>
-      <template x-if="hasFreelance()">
-        <a href="/api/freelance/export.csv" role="button" class="head-btn" download><span aria-hidden="true">⚡</span> Freelance CSV</a>
-      </template>
-      <template x-if="hasFreelance()">
-        <a href="/api/freelance/payouts.csv" role="button" class="head-btn" download><span aria-hidden="true">⚡</span> Payouts CSV</a>
-      </template>
+      <!-- the exports: one menu button in the head, before the Employee/Freelance switch and the year.
+           A WAI-ARIA menu button: Enter, Space and the arrows open it, Escape closes it and gives the
+           focus back to the button (anExpKey in app.js). -->
+      <div class="exp-menu" @click.outside="anExp = false">
+        <button type="button" class="head-btn exp-btn" x-ref="anExpBtn" aria-haspopup="menu" aria-controls="an-export-menu"
+                :aria-expanded="anExp ? 'true' : 'false'"
+                @click="anExpToggle($event.detail === 0)" @keydown="anExpBtnKey($event)">Export <span class="exp-caret" aria-hidden="true">▾</span></button>
+        <div class="exp-pop" id="an-export-menu" role="menu" aria-label="Export" x-ref="anExpMenu" x-show="anExp" x-cloak
+             @keydown="anExpKey($event)" @focusout="anExpFocusOut($event)">
+          <a href="/api/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)">CSV</a>
+          <a href="/api/export.json" role="menuitem" tabindex="-1" download @click="anExpClose(true)">JSON</a>
+          <template x-if="hasFreelance()">
+            <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Freelance CSV</a>
+          </template>
+          <template x-if="hasFreelance()">
+            <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Payouts CSV</a>
+          </template>
+        </div>
+      </div>
       {% with pill_label="Heatmap shows" %}{% include "_side_pill.html" %}{% endwith %}
       <nav class="year-step" aria-label="Year selector">
         <button type="button" @click="anStepYear(-1)" aria-label="Previous year">‹</button>
@@ -31,36 +41,25 @@
   </div>
   <template x-if="heatmapCells()">
     <div>
-      <div class="heatmap-legend" x-show="hmMode === 'freelance' && hasFreelance()">
-        <span class="legend-item"><span class="hm-swatch hm-fl hm-fl-1"></span> under 1h</span>
-        <span class="legend-item"><span class="hm-swatch hm-fl hm-fl-2"></span> 1–2h</span>
-        <span class="legend-item"><span class="hm-swatch hm-fl hm-fl-3"></span> 2–4h</span>
-        <span class="legend-item"><span class="hm-swatch hm-fl hm-fl-4"></span> 4h and more</span>
-        <span class="legend-item"><span class="hm-swatch hm-empty"></span> No freelance</span>
-      </div>
-      <div class="heatmap-legend" x-show="!(hmMode === 'freelance' && hasFreelance())">
-        <span class="legend-item"><span class="hm-swatch hm-surplus"></span> Surplus</span>
-        <span class="legend-item"><span class="hm-swatch hm-deficit"></span> Deficit</span>
-        <span class="legend-item"><span class="hm-swatch hm-neutral"></span> On target</span>
-        <span class="legend-item"><span class="hm-swatch hm-vacation"></span> Vacation</span>
-        <span class="legend-item"><span class="hm-swatch hm-sick"></span> Sick</span>
-        <span class="legend-item"><span class="hm-swatch hm-holiday"></span> Holiday</span>
-        <span class="legend-item"><span class="hm-swatch hm-flex"></span> Flex</span>
-        <span class="legend-item"><span class="hm-swatch hm-partial-swatch"></span> Partial</span>
-        <span class="legend-item"><span class="hm-swatch hm-ghost hm-ghost-vacation"></span> Planned</span>
-        <span class="legend-item"><span class="hm-swatch hm-empty"></span> No entry</span>
-      </div>
+      <!-- only the colours of the year shown; an empty day is not a colour -->
+      <template x-if="hmLegend().length">
+        <div class="heatmap-legend">
+          <template x-for="item in hmLegend()" :key="item.cls">
+            <span class="legend-item"><span :class="'hm-swatch ' + item.cls"></span> <span x-text="item.label"></span></span>
+          </template>
+        </div>
+      </template>
       <div class="heatmap-scroll" tabindex="0" role="region" aria-label="Year at a glance"
            x-init="anHeatmapStart($el)" @scroll.passive="anHeatmapFade($el)">
         <div class="heatmap"
              :style="`grid-template-columns: ${heatmapCells().colTemplate}`"
              @mousemove="hmHover($event)" @mouseleave="hmTip.show = false" @click="hmClick($event)">
           <template x-for="cell in heatmapCells().cells" :key="cell.key">
-            <div :class="cell.type === 'label' ? 'hm-month-label' : cell.type === 'week' ? 'hm-week-label' : 'hm-cell ' + cell.cls + (cell.weekend ? ' hm-weekend' : '') + (cell.today ? ' hm-today' : '')"
+            <div :class="cell.type === 'label' ? 'hm-month-label' : 'hm-cell ' + cell.cls + (cell.weekend ? ' hm-weekend' : '') + (cell.today ? ' hm-today' : '')"
                  :style="`grid-row: ${cell.row}; grid-column: ${cell.col};` + (cell.style || '')"
                  :role="cell.title ? 'img' : null" :aria-label="cell.title || null"
                  :data-date="cell.type === 'day' ? cell.date : null"
-                 x-text="cell.type === 'label' || cell.type === 'week' ? cell.label : ''"></div>
+                 x-text="cell.type === 'label' ? cell.label : ''"></div>
           </template>
         </div>
       </div>
@@ -122,7 +121,9 @@
           </template>
         </div>
         <span class="an-range metric" x-text="anRangeLabel()"></span>
-        <button type="button" class="secondary outline compact an-reset" @click="anPreset('year')" :disabled="an.preset !== null">Reset zoom</button>
+        <template x-if="an.preset === null">
+          <button type="button" class="secondary outline compact an-reset" @click="anPreset('year')">Reset zoom</button>
+        </template>
       </div>
       <!-- Built as markup (x-for cannot live inside <svg>); pointer events attached once by anInit. -->
       <div class="an-chart-wrap" x-init="anInit($el)" x-html="anChart.svg" role="img" :aria-label="anChart.aria"
@@ -184,44 +185,58 @@
           <button type="button" role="radio" :aria-checked="an.preset === p.id ? 'true' : 'false'" :class="an.preset === p.id ? 'on' : ''" @click="anPreset(p.id)" x-text="p.label"></button>
         </template>
       </div>
-      <template x-if="anSummary()">
-        <div class="an-ledger-rows">
-          <div class="an-lrow an-lrow--big"><span>Balance</span><b class="metric" :class="surplusClass(anSummary().surplus)" x-text="formatSurplus(anSummary().surplus)"></b></div>
-          <div class="an-lrow"><span>Net worked</span><b class="metric" x-text="fmtPlain(anSummary().net) + 'h'"></b></div>
-          <div class="an-lrow"><span>Target</span><b class="metric" x-text="fmtPlain(anSummary().target) + 'h'"></b></div>
-          <div class="an-lrow"><span>Per work day</span><b class="metric" :class="surplusClass(anSummary().perDay)" x-text="anSummary().workDays ? formatSurplus(anSummary().perDay) : '—'"></b></div>
-          <div class="an-lrow"><span>Work days</span><b class="metric" x-text="fmtDays(anSummary().workDays)"></b></div>
-          <div class="an-lrow"><span>Off</span><b class="metric" x-text="fmtDays(anSummary().offDays)"></b></div>
-          <div class="an-lrow"><span>Vacation · sick</span><b class="metric" x-text="fmtDays(anSummary().vacation) + ' · ' + fmtDays(anSummary().sick)"></b></div>
-          <div class="an-lrow"><span>Logged days</span><b class="metric" x-text="anSummary().logged"></b></div>
+      <!-- four figures of the side shown (the pill chooses it); the rest is behind "More", which stays open -->
+      <template x-if="!anFreelanceSide() && anSummary()">
+        <div>
+          <div class="an-ledger-rows">
+            <div class="an-lrow an-lrow--big"><span>Balance</span><b class="metric" :class="surplusClass(anSummary().surplus)" x-text="formatSurplus(anSummary().surplus)"></b></div>
+            <div class="an-lrow"><span>Net worked</span><b class="metric" x-text="fmtPlain(anSummary().net) + 'h'"></b></div>
+            <div class="an-lrow"><span>Target</span><b class="metric" x-text="fmtPlain(anSummary().target) + 'h'"></b></div>
+            <div class="an-lrow"><span>Per work day</span><b class="metric" :class="surplusClass(anSummary().perDay)" x-text="anSummary().workDays ? formatSurplus(anSummary().perDay) : '—'"></b></div>
+            <template x-if="anMore">
+              <div class="an-more-rows" id="an-more-rows">
+                <div class="an-lrow"><span>Work days</span><b class="metric" x-text="fmtDays(anSummary().workDays)"></b></div>
+                <div class="an-lrow"><span>Off</span><b class="metric" x-text="fmtDays(anSummary().offDays)"></b></div>
+                <div class="an-lrow"><span>Vacation · sick</span><b class="metric" x-text="fmtDays(anSummary().vacation) + ' · ' + fmtDays(anSummary().sick)"></b></div>
+                <div class="an-lrow"><span>Logged days</span><b class="metric" x-text="anSummary().logged"></b></div>
+              </div>
+            </template>
+          </div>
+          <button type="button" class="secondary outline compact an-more" aria-controls="an-more-rows" :aria-expanded="anMore ? 'true' : 'false'" @click="anMore = !anMore">More <span class="exp-caret" :class="anMore ? 'up' : ''" aria-hidden="true">▾</span></button>
         </div>
       </template>
-      <template x-if="anFlSummary()">
-        <div class="an-ledger-rows an-ledger-fl" data-testid="an-freelance">
-          <h3><span class="fl-bolt" aria-hidden="true">⚡</span> Freelance</h3>
-          <div class="an-lrow an-lrow--big"><span>Billed</span><b class="metric fl-money" x-text="fmtMoney(anFlSummary().eur)"></b></div>
-          <template x-if="payouts.length > 0">
-            <div class="an-lsplit">
-              <div class="an-lrow an-paid" x-show="anFlSummary().paid > 0" data-testid="an-fl-paid"><span>Paid out</span><b class="metric" x-text="fmtMoney(anFlSummary().paid)"></b></div>
-              <div class="an-lrow" x-show="anFlSummary().est > 0" data-testid="an-fl-est"><span>Estimated</span><b class="metric" x-text="fmtMoney(anFlSummary().est)"></b></div>
-            </div>
-          </template>
-          <div class="an-lrow"><span>Hours</span><b class="metric" x-text="fmtHours(anFlSummary().hours)"></b></div>
-          <div class="an-lrow"><span>Blocks</span><b class="metric" x-text="anFlSummary().blocks"></b></div>
-          <div class="an-lrow"><span>€ / h gross</span><b class="metric" x-text="anFlSummary().hours ? fmtMoney(anFlSummary().rate) : '—'"></b></div>
-          <div class="an-lrow" :title="'At ' + anFlSummary().year + '\'s projected tax picture'"><span>€ / h after tax</span><b class="metric" x-text="anFlSummary().netRate !== null ? '≈ ' + fmtMoney(anFlSummary().netRate) : '—'"></b></div>
+      <template x-if="anFreelanceSide() && anFlSummary()">
+        <div data-testid="an-freelance">
+          <div class="an-ledger-rows">
+            <div class="an-lrow an-lrow--big"><span>Billed</span><b class="metric fl-money" x-text="fmtMoney(anFlSummary().eur)"></b></div>
+            <div class="an-lrow"><span>Hours</span><b class="metric" x-text="fmtHours(anFlSummary().hours)"></b></div>
+            <div class="an-lrow"><span>€ / h gross</span><b class="metric" x-text="anFlSummary().hours ? fmtMoney(anFlSummary().rate) : '—'"></b></div>
+            <div class="an-lrow" :title="'At ' + anFlSummary().year + '\'s projected tax picture'"><span>€ / h after tax</span><b class="metric" x-text="anFlSummary().netRate !== null ? '≈ ' + fmtMoney(anFlSummary().netRate) : '—'"></b></div>
+            <template x-if="anMore">
+              <div class="an-more-rows" id="an-more-rows">
+                <template x-if="payouts.length > 0">
+                  <div class="an-lsplit">
+                    <div class="an-lrow an-paid" x-show="anFlSummary().paid > 0" data-testid="an-fl-paid"><span>Paid out</span><b class="metric" x-text="fmtMoney(anFlSummary().paid)"></b></div>
+                    <div class="an-lrow" x-show="anFlSummary().est > 0" data-testid="an-fl-est"><span>Estimated</span><b class="metric" x-text="fmtMoney(anFlSummary().est)"></b></div>
+                  </div>
+                </template>
+                <div class="an-lrow"><span>Blocks</span><b class="metric" x-text="anFlSummary().blocks"></b></div>
+              </div>
+            </template>
+          </div>
+          <button type="button" class="secondary outline compact an-more" aria-controls="an-more-rows" :aria-expanded="anMore ? 'true' : 'false'" @click="anMore = !anMore">More <span class="exp-caret" :class="anMore ? 'up' : ''" aria-hidden="true">▾</span></button>
         </div>
       </template>
     </aside>
   </div>
 
+  <!-- a table of years needs two of them -->
+  <template x-if="yearly.length >= 2">
+  <div>
   <div class="section-header an-head">
     <h2>Years</h2>
   </div>
-  <template x-if="yearly.length === 0">
-    <p class="muted">No years yet.</p>
-  </template>
-  <div class="table-wrap" x-show="yearly.length" tabindex="0" role="region" aria-label="Years">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Years">
     <table class="an-years">
       <thead>
         <tr>
@@ -251,17 +266,24 @@
       </tbody>
     </table>
   </div>
+  </div>
+  </template>
 
   <div class="section-header an-head" title="For the range shown">
     <h2>Records</h2>
   </div>
   <template x-if="anRecords().length">
-    <div class="an-records">
-      <template x-for="r in anRecords()" :key="r.label">
-        <div class="an-rec">
-          <span class="an-rec-label" x-text="r.label"></span>
-          <span><b class="metric" :class="r.cls || ''" x-text="r.value"></b><span class="an-rec-when metric" x-text="r.when"></span></span>
-        </div>
+    <div>
+      <div class="an-records">
+        <template x-for="r in anRecordsShown()" :key="r.label">
+          <div class="an-rec">
+            <span class="an-rec-label" x-text="r.label"></span>
+            <span><b class="metric" :class="r.cls || ''" x-text="r.value"></b><span class="an-rec-when metric" x-text="r.when"></span></span>
+          </div>
+        </template>
+      </div>
+      <template x-if="anRecords().length > 2">
+        <button type="button" class="secondary outline compact an-more an-more--records" :aria-expanded="anRecAll ? 'true' : 'false'" @click="anRecAll = !anRecAll">All records <span class="exp-caret" :class="anRecAll ? 'up' : ''" aria-hidden="true">▾</span></button>
       </template>
     </div>
   </template>

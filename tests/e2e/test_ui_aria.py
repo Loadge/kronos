@@ -51,8 +51,7 @@ HEADS = {
     "dashboard": """
 - /children: equal
 - heading "Dashboard" [level=2]
-- button "Open the year dial"
-- text: /\\w+, \\w+ \\d+/
+- button "Open the year dial": /Day \\d+ · \\d+ left/
 """,
     "plan": """
 - /children: equal
@@ -68,7 +67,7 @@ HEADS = {
     "days": """
 - /children: equal
 - heading "Weeks" [level=2]
-- searchbox "Filter entries by notes"
+- button "Search notes"
 - button "PDF"
 - radiogroup "Weeks of":
   - /children: equal
@@ -80,10 +79,7 @@ HEADS = {
     "analytics": """
 - /children: equal
 - heading "Year" [level=2]
-- button "CSV"
-- button "JSON"
-- button "Freelance CSV"
-- button "Payouts CSV"
+- button "Export"
 - radiogroup "Heatmap shows":
   - /children: equal
   - radio "Employee"

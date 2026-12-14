@@ -65,6 +65,10 @@ def _open_analytics(page, base_url: str) -> None:
 
 
 def _record_titles(page) -> list[str]:
+    # the Records show two lines; "All records" opens the rest
+    opener = page.get_by_role("button", name="All records")
+    if opener.count() and opener.get_attribute("aria-expanded") == "false":
+        opener.click()
     return page.locator("section[aria-label=Year] .an-rec-label").all_inner_texts()
 
 

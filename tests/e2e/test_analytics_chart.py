@@ -65,7 +65,7 @@ class TestZoom:
         _open(page, base_url)
         before = page.locator(".an-range").inner_text()
         assert f"Jan 1, {YEAR}" in before
-        assert page.locator(".an-reset").is_disabled()
+        assert page.locator(".an-reset").count() == 0  # nothing is zoomed: nothing to reset
 
         box = page.locator(".an-chart").bounding_box()
         page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + 50)
@@ -79,7 +79,7 @@ class TestZoom:
         )
         after = page.locator(".an-range").inner_text()
         assert f"Jan 1, {YEAR}" not in after
-        assert not page.locator(".an-reset").is_disabled()
+        assert page.locator(".an-reset").count() == 1
         # no preset is lit while zoomed by hand
         assert page.locator(".an-presets button.on").count() == 0
 
@@ -90,6 +90,7 @@ class TestZoom:
             timeout=3000,
         )
         assert page.locator(".an-presets button.on").inner_text() == "This year"
+        assert page.locator(".an-reset").count() == 0
 
     def test_wheel_zooms_at_the_cursor(self, page, base_url):
         _seed(base_url, [_work(f"{YEAR}-03-02", "19:00")])
@@ -128,11 +129,13 @@ class TestRangeDrivesThePage:
         page.wait_for_function(
             "() => document.querySelector('.an-lrow--big b').innerText === '+1.00h'", timeout=3000
         )
+        ledger.get_by_role("button", name="More").click()  # "Logged days" is behind More
         assert (
             "1 "
             in ledger.locator(".an-lrow", has_text="Logged days").locator("b").inner_text() + " "
         )
         # records follow the range: the −1h day is out of view now
+        page.get_by_role("button", name="All records").click()
         labels = page.locator(".an-rec-label").all_inner_texts()
         assert "Longest day" in labels
         assert "Most deficit month" not in labels

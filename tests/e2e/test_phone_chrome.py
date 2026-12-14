@@ -73,7 +73,6 @@ def phone(browser):
             reduced_motion="reduce" if reduced else "no-preference",
         )
         # the milestone toast belongs to a first visit; the log records every animation that starts
-        context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
         context.add_init_script(
             "window.__fx = []; document.addEventListener('animationstart', "
             "e => window.__fx.push(e.animationName), true)"
@@ -194,6 +193,7 @@ CLEAR = """() => {
   for (const el of document.querySelectorAll('main > section *')) {
     const cs = getComputedStyle(el), r = el.getBoundingClientRect();
     if (el.offsetParent === null || r.width === 0 || r.height === 0) continue;
+    if (el.closest('details:not([open]) > :not(summary)')) continue; // folded away
     if (['fixed', 'absolute'].includes(cs.position) || cs.visibility === 'hidden') continue;
     if (el.closest('.visually-hidden, .dr-tag, .hm-tip, svg')) continue;
     if (dock && el.closest('.log-col-rail')) continue; // the dock is what we measure against
@@ -357,19 +357,7 @@ def test_the_ink_finds_the_freelance_tab_when_it_appears(phone, base_url):
     _wait_ink(page, True)
 
 
-# ── the page fade ─────────────────────────────────────────────────────────────
-
-
-def test_a_page_fades_in_on_a_tab_change_and_not_on_load(phone, base_url):
-    page = phone(375, 800)
-    _open(page, base_url, "dashboard")
-    stays(page, 600, "the page fading in on load")
-    assert "page-in" not in page.evaluate("window.__fx")
-    _go(page, "Weeks", True)
-    page.wait_for_function("() => window.__fx.includes('page-in')", timeout=6000)
-    stays(page, 500, "a second fade of the same page")
-    assert page.evaluate("window.__fx.filter(n => n === 'page-in').length") == 1
-    assert page.evaluate("document.querySelector('main > section').getAnimations().length") == 0
+# ── reduced motion ────────────────────────────────────────────────────────────
 
 
 def test_reduced_motion_turns_the_new_motion_off(phone, base_url):
@@ -552,6 +540,12 @@ def test_log_at_1280_keeps_its_mini_months_and_plan_keeps_them_on_a_phone(phone,
 
 
 def test_the_legend_is_folded_on_a_phone_and_opens(phone, base_url):
+    # the legend names only the colours of the month shown: November needs a day for it to have one
+    r = httpx.post(
+        f"{base_url}/api/entries",
+        json={"date": "2026-11-02", "day_type": "work", "start_time": "09:00", "end_time": "17:30"},
+    )
+    assert r.status_code == 201, r.text
     page = phone(375, 800)
     _open(page, base_url, "log")
     legend = page.locator("details.log-legend")
@@ -567,6 +561,12 @@ def test_the_legend_is_folded_on_a_phone_and_opens(phone, base_url):
 
 @pytest.mark.parametrize("width", [1280, 641])
 def test_from_641px_the_legend_is_open_and_has_no_summary(phone, base_url, width):
+    # the legend names only the colours of the month shown: November needs a day for it to have one
+    r = httpx.post(
+        f"{base_url}/api/entries",
+        json={"date": "2026-11-02", "day_type": "work", "start_time": "09:00", "end_time": "17:30"},
+    )
+    assert r.status_code == 201, r.text
     page = phone(width, 900, touch=False)
     _open(page, base_url, "log")
     legend = page.locator("details.log-legend")

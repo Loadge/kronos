@@ -106,7 +106,14 @@
         <button type="button" data-yd="next" aria-label="Next year">›</button>
       </nav>
       <button type="button" class="btn-action" data-yd="go">Open in Days</button>
-      <button type="button" class="yd-btn" data-yd="sound">Sound off</button>
+      <!-- the speaker: named "Sound"; dial.js writes its state (aria-pressed, title, .on) -->
+      <button type="button" class="yd-btn yd-btn--ic" data-yd="sound" aria-label="Sound" aria-pressed="false" title="Sound off">
+        <svg class="yd-spk" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path class="yd-spk-body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>
+          <path class="yd-spk-wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.8 7.8 0 0 1 0 10.8"/>
+          <path class="yd-spk-mute" d="M16 9.5l5 5M21 9.5l-5 5"/>
+        </svg>
+      </button>
       <button type="button" class="yd-btn yd-btn--x" data-yd="close" aria-label="Close the year dial">✕</button>
     </div>
   </div>

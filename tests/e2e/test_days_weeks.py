@@ -118,7 +118,7 @@ class TestCollapsedWeekLine:
         assert page.locator(f"{line} .ws-sigma").inner_text() == "+3.00h"
         assert page.locator(f"{line} .week-sep-name").inner_text() == "W44"
         assert page.locator(f"{line} .week-sep-range").inner_text() == "Oct 26 – Nov 1"
-        assert page.locator(f"{line} .ws-days").inner_text() == "5 days"
+        assert page.locator(f"{line} .ws-days").count() == 0  # a full week does not count its days
 
         # each number sits in its header's column
         for cls, header in [
@@ -171,6 +171,7 @@ class TestSigma:
         _week(base_url, W43, ["18:00", "18:00", "18:00", "18:00", "19:00"])
         _week(base_url, W44, ["18:00", "18:00", "18:00", "18:00", "20:00"], notes="audit")
         _open(page, base_url)
+        page.get_by_role("button", name="Search notes").click()
         page.locator(".notes-search").fill("audit")
         page.wait_for_function(
             "(m) => !document.getElementById('eweek-' + m)", arg=W43, timeout=3000
@@ -261,6 +262,7 @@ class TestNotesSearch:
         page.locator(f"#eweek-{W43} .week-sep-btn").click()  # W43 open by hand, W44 closed
         assert _expanded(page, W43) == "true" and _expanded(page, W44) == "false"
 
+        page.get_by_role("button", name="Search notes").click()
         page.locator(".notes-search").fill("alpha")
         page.wait_for_function(
             "(m) => document.querySelector('#eweek-' + m + ' .week-sep-btn')"

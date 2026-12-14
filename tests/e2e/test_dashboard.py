@@ -62,7 +62,7 @@ class TestDashboardMetrics:
             "() => document.querySelector('.hero-num')?.innerText.includes('0.00h')", timeout=5000
         )
         chips = page.locator(".chip")
-        assert chips.count() == 3
+        assert chips.count() == 1
         for i in range(chips.count()):
             text = chips.nth(i).inner_text()
             assert "128" not in text, f"Unexpected value in chip: {text}"

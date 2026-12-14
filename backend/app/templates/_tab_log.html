@@ -1,4 +1,3 @@
-{% from "_pay_cell.html" import pay_cell %}
 <!-- ========================= DAYS (tab id "log", address #days) ========================= -->
 <template x-if="tab==='log'">
 <section aria-label="Days">
@@ -75,23 +74,18 @@
             </div>
           </template>
         </div>
+        <!-- the legend names only the colours of the month shown; a month with none has no legend -->
+        <template x-if="calLegend().length">
         <details class="log-legend" x-data
                  x-init="const wide = matchMedia('(min-width: 641px)'); const sync = () => { $el.open = wide.matches }; sync(); wide.addEventListener('change', sync)">
         <summary>Legend</summary>
-        <div class="heatmap-legend log-cal-legend">
-          <span class="legend-item"><span class="hm-swatch hm-surplus"></span> Surplus</span>
-          <span class="legend-item"><span class="hm-swatch hm-deficit"></span> Deficit</span>
-          <span class="legend-item"><span class="hm-swatch hm-neutral"></span> On target</span>
-          <span class="legend-item"><span class="hm-swatch hm-vacation"></span> Vacation</span>
-          <span class="legend-item"><span class="hm-swatch hm-sick"></span> Sick</span>
-          <span class="legend-item"><span class="hm-swatch hm-holiday"></span> Holiday</span>
-          <span class="legend-item"><span class="hm-swatch hm-flex"></span> Flex</span>
-          <span class="legend-item"><span class="hm-swatch hm-partial-swatch"></span> Partial</span>
-          <span class="legend-item"><span class="hm-swatch hm-ghost hm-ghost-vacation"></span> Planned</span>
-          <span class="legend-item"><span class="hm-swatch hm-empty"></span> No entry</span>
-          <template x-if="hasFreelance()"><span class="legend-item"><span class="hm-swatch hm-empty has-fl"></span> Freelance</span></template>
+        <div class="heatmap-legend log-cal-legend" data-testid="log-legend">
+          <template x-for="it in calLegend()" :key="it.label">
+            <span class="legend-item" :data-legend="it.label"><span class="hm-swatch" :class="it.cls"></span> <span x-text="it.label"></span></span>
+          </template>
         </div>
         </details>
+        </template>
       </div>
       <div class="bulk-trigger">
         <button type="button" class="head-btn" @click="openBulkModal()" @touchend.prevent="openBulkModal()">Log multiple days…</button>
@@ -138,10 +132,7 @@
 
           <!-- Day type -->
           <label class="log-form-group">
-            <span class="label-with-action">
-              Day type
-              <span class="day-pill day-pill-preview" :class="form.day_type" x-text="form.day_type"></span>
-            </span>
+            <span>Day type</span>
             <select x-model="form.day_type" @change="onDayTypeChange()">
               <option value="work">Work</option>
               <option value="vacation">Vacation</option>
@@ -257,7 +248,7 @@
               </div>
 
               <fieldset>
-                <legend>Breaks</legend>
+                <legend class="visually-hidden">Breaks</legend>
                 <template x-for="(b, i) in form.breaks" :key="i">
                   <div class="break-row">
                     <div class="break-input-line">
@@ -388,7 +379,7 @@
           </template>
         </div>
 
-        <!-- the week's payouts, read-only; the weeks still without one are typed below (Payouts waiting) -->
+        <!-- the week's payouts, read-only; the weeks still without one are counted by the chip below and paid in Weeks -->
         <template x-for="p in flDayPayouts()" :key="p.id">
           <div class="fl-payout" data-testid="fl-payout-line" :style="'--src:' + sourceColor(p.source_id)">
             <span class="fl-dot" aria-hidden="true"></span>
@@ -480,15 +471,11 @@
           </template>
 
           <div class="fl-editor-foot">
-            <span class="fl-preview metric" x-show="flFormPreview()">
-              ≈ <b x-text="flFormPreview() ? fmtMoney(flFormPreview().amount, flFormPreview().currency) : ''"></b>
-              <span class="muted" x-text="flFormPreview() ? 'at ' + fmtMoney(flFormPreview().rate, flFormPreview().currency) + '/h' : ''"></span>
-            </span>
             <span class="fl-editor-btns">
               <template x-if="flForm.id">
                 <button type="button" class="secondary outline compact" @click="flCancelEdit()">Cancel</button>
               </template>
-              <button type="submit" class="btn-action fl-submit" :class="flForm.id ? 'fl-submit--save' : 'btn-action--outline'" :disabled="!flFormValid() || flBusy" x-text="flForm.id ? 'Save block' : '+ Add block'"></button>
+              <button type="submit" class="btn-action fl-submit" :class="flForm.id ? 'fl-submit--save' : 'btn-action--outline'" :disabled="!flFormValid() || flBusy" x-text="flSubmitLabel()"></button>
             </span>
             <template x-if="flFloat">
               <span class="fl-float metric" :key="flFloat.key" x-text="flFloat.text" aria-hidden="true"></span>
@@ -496,42 +483,12 @@
           </div>
         </form>
 
-        <!-- Payouts waiting: the weeks that are over, have blocks and no payout. A chip per week (per source when the
-             week has several), then the payout cell and Confirm: the same cell and path as the Weeks page. -->
+        <!-- Payouts waiting: the rows of Weeks that are over, have blocks and no payout (payWaitList, the same read
+             that marks them in Weeks). One chip that opens Weeks on the Freelance side; a payout is confirmed there. -->
         <template x-if="payWaitList().length">
           <div class="fl-wait" data-testid="pay-wait">
-            <div class="fl-wait-head">
-              <span class="fl-lbl" id="fl-wait-lbl">Payouts waiting</span>
-              <div class="fl-wait-chips" role="radiogroup" aria-labelledby="fl-wait-lbl">
-                <template x-for="w in payWaitShown()" :key="w.key">
-                  <button type="button" role="radio" class="fl-wait-chip" data-testid="pay-wait-chip" :data-week="w.week" :data-source="w.source_id"
-                          :class="[payWaitSelected() && payWaitSelected().key === w.key ? 'on' : '', w.leaving ? 'is-leaving' : '']"
-                          :aria-checked="payWaitSelected() && payWaitSelected().key === w.key ? 'true' : 'false'"
-                          :title="w.title" @click="payWaitPick(w)" x-text="w.label"></button>
-                </template>
-                <template x-if="payWaitMore()">
-                  <a class="fl-wait-more" href="#weeks" data-testid="pay-wait-more" title="Open Weeks" @click.prevent="openAwaitingInDays()" x-text="'+' + payWaitMore()"></a>
-                </template>
-              </div>
-            </div>
-            <template x-for="sel in [payWaitSelected()].filter(Boolean)" :key="sel.key">
-              <form class="fl-wait-form" @submit.prevent="payWaitSave($el.querySelector('.fl-wait-save'))">
-                <template x-for="c in [payRow(sel.source_id, sel.week)]" :key="'row'">
-                  <div class="fl-wait-cell">
-                    {{ pay_cell() }}
-                    <div class="fl-wait-end">
-                      <button type="submit" class="fl-wait-save" data-testid="pay-wait-save" :disabled="payWait.busy || !c.canConfirm"
-                        :aria-label="'Confirm the payout of ' + c.label">Confirm</button>
-                      <template x-if="c.draft">
-                        <button type="button" class="pay-undo" data-testid="pay-discard" :aria-label="'Discard the changes to ' + c.label" title="Discard changes"
-                          @click="payDiscard(c.sid, c.week)">↺</button>
-                      </template>
-                      <span class="wk-status" :class="c.status ? 'is-' + c.status : ''" x-text="payStatus(c.sid, c.week)" aria-live="polite"></span>
-                    </div>
-                  </div>
-                </template>
-              </form>
-            </template>
+            <button type="button" class="fl-wait-chip metric" data-testid="pay-wait-chip" @click="payWaitOpen()"
+                    x-text="payWaitList().length + (payWaitList().length === 1 ? ' payout' : ' payouts') + ' waiting · open Weeks'"></button>
           </div>
         </template>
       </div>

@@ -92,8 +92,8 @@ small second hand of the year dial, which ticks because it is a clock, and only 
 
 Moments that deserve a reaction get a small one of brass: the big numbers roll like a mechanical counter
 (`.odo`), a saved day is stamped on the calendar, the save that completes a week seals it in the toast, a
-confirmed payout drops coins (one per €100, up to 40) from the seal in Weeks, or from the Confirm button in
-"Payouts waiting", toward the Selected card in Weeks and toward the bolt of the Freelance card in Days, and a bead on the header's hairline
+confirmed payout drops coins (one per €100, up to 40) from the seal in Weeks toward its Selected card (a payout is
+no longer confirmed from Days, so no coin flies there), and a bead on the header's hairline
 shows the hour of the day. Once the day has a start, the hairline is lit from the start to the bead, with a
 tick where the day reaches its target.
 

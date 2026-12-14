@@ -45,7 +45,6 @@ def make_page(browser, demo_url):
             color_scheme="dark",
             reduced_motion="reduce",
         )
-        context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
         if hint:  # the suite's contexts have seen the suggestion; this one has not
             context.add_init_script(
                 "localStorage.setItem('k-locale-hint-test', '1'); "
@@ -142,8 +141,8 @@ def test_the_dashboard_balance_follows_the_format_and_goes_back(make_page, put_c
     es = _text(page, BALANCE)
     assert es == "+119,25h", es
     # The long dates follow the format's order too: "Sat 7 Nov" here, "Sat, Nov 7" in en-US.
-    chip = page.locator("main .today-chip").first.inner_text()
-    assert re.match(r"^[A-Z][a-z]{2},? \d{1,2} [A-Z][a-z]{2}\b", chip), chip
+    week = page.locator("main .wk-head h3").first.inner_text()
+    assert re.search(r"· \d{1,2} [A-Z][a-z]{2} – \d{1,2}$", week), week
     put_config(number_format="en-US")
     page = make_page()
     _loaded(page)
@@ -262,6 +261,9 @@ def test_the_calculator_reads_55_000_by_the_chosen_format(make_page, put_config)
     ]:
         put_config(number_format=tag)
         page = make_page("freelance")
+        page.locator("[data-testid=calc-assumptions] summary").click(
+            timeout=8000
+        )  # the inputs sit behind the opener
         salary = page.locator("[data-testid=fl-calc] input[aria-label=Salary]")
         salary.wait_for(timeout=8000)
         salary.fill(typed)
@@ -311,7 +313,10 @@ def test_germany_hides_the_130_rail_and_shows_the_set_aside_line(make_page, put_
         body = page.locator("section[aria-label=Freelance]").inner_text()
         for word in ("RETA", "IRPF", "Gestoría", "Tarifa plana", "Renta"):
             assert word not in body, word
-        # the calculator: one extra input, no Spanish ones
+        # the calculator: one extra input, no Spanish ones (behind the opener of the assumptions)
+        page.locator("[data-testid=calc-assumptions] summary").click(
+            timeout=8000
+        )  # the inputs sit behind the opener
         assert page.locator("[data-testid=fl-calc] input[aria-label='Set aside']").is_visible()
         assert page.locator("[data-testid=fl-calc] input[aria-label=Gestoría]").count() == 0
         page.wait_for_function(
@@ -346,8 +351,14 @@ def test_germany_shows_one_tax_input_in_settings(make_page, put_config):
 def test_spain_keeps_its_rail_and_its_inputs(make_page):
     page = make_page("freelance")
     page.wait_for_selector("[data-testid=fl-quarters]", timeout=8000)
-    assert page.locator("[data-testid=fl-quarters] .fl-q").count() == 4
+    # a quarter with nothing is not a card: the cards and the quarters of the chip are the four
+    cards = page.locator("[data-testid=fl-quarters] .fl-q").count()
+    chip = page.locator("[data-testid=fl-quarters] .fl-q-none")
+    assert cards + (chip.inner_text().count("Q") if chip.count() else 0) == 4
     assert "Modelo 130" in page.locator("section[aria-label=Freelance]").inner_text()
+    page.locator("[data-testid=calc-assumptions] summary").click(
+        timeout=8000
+    )  # the inputs sit behind the opener
     assert page.locator("[data-testid=fl-calc] input[aria-label=Gestoría]").is_visible()
 
 
@@ -361,9 +372,11 @@ def test_the_holidays_card_starts_on_the_country(make_page, put_config):
     # Spain keeps asking: the button needs a country
     put_config(country="ES")
     page = make_page("settings")
-    page.wait_for_selector("#settings-holidays .settings-card-head button", timeout=5000)
+    page.wait_for_selector("#settings-holidays .settings-card-head button.btn-action", timeout=5000)
     assert (
-        page.locator("#settings-holidays .settings-card-head button").get_attribute("title")
+        page.locator("#settings-holidays .settings-card-head button.btn-action").get_attribute(
+            "title"
+        )
         == "Pick a country first"
     )
 
@@ -462,7 +475,7 @@ def test_the_country_card_and_the_simple_module_fit_at_both_widths(make_page, pu
           clipped: [...document.querySelectorAll('.fl-tile, .calc-field input')].filter(e => e.scrollWidth > e.clientWidth + 1).length,
           tiles: document.querySelectorAll('.fl-tiles--simple .fl-tile').length })"""
     )
-    assert got["sideways"] <= 0 and got["clipped"] == 0 and got["tiles"] == 6, got
+    assert got["sideways"] <= 0 and got["clipped"] == 0 and got["tiles"] == 4, got
 
 
 def test_the_country_picker_works_offline_from_the_static_list(make_page, put_config):

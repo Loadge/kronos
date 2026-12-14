@@ -738,6 +738,7 @@ class TestNotesSearch:
         expect(page.locator(".bz-count")).to_have_text("1 of 3 open")
         assert _count(page) == "1 of 3 open"
 
+        page.get_by_role("button", name="Search notes").click()
         page.locator(".notes-search").fill("alpha")
         page.wait_for_function(
             "(m) => document.querySelector(`.bz-tick[data-monday='${m}']`)"

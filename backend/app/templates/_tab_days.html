@@ -33,17 +33,25 @@
 {% endmacro %}
 <!-- ========================= DAYS ========================= -->
 <template x-if="tab==='days'">
-<section aria-label="All logged days" x-init="$nextTick(() => scrollToToday())">
+<section aria-label="All logged days" x-init="searchOn = false; $nextTick(() => scrollToToday())">
   <header class="page-head days-header">
     <div class="page-head-title"><h2>Weeks</h2></div>
     <div class="page-head-controls">
-      <div class="notes-search-wrap">
-        <input type="search" class="notes-search" placeholder="Search notes…"
-               x-model="notesQuery" aria-label="Filter entries by notes">
-        <template x-if="notesQuery.trim()">
-          <button type="button" class="notes-search-clear" @click="notesQuery = ''" aria-label="Clear search">✕</button>
-        </template>
-      </div>
+      <!-- search: an icon until it is pressed (or the / key); the field closes when it is left empty -->
+      <template x-if="!searchShown()">
+        <button type="button" class="head-btn search-btn" data-testid="search-open" aria-label="Search notes" title="Search notes" @click="searchOpenField()">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg>
+        </button>
+      </template>
+      <template x-if="searchShown()">
+        <div class="notes-search-wrap">
+          <input type="search" class="notes-search" placeholder="Search notes…" x-ref="notesSearch"
+                 x-model="notesQuery" aria-label="Filter entries by notes" @blur="searchLeave()">
+          <template x-if="notesQuery.trim()">
+            <button type="button" class="notes-search-clear" @click="notesQuery = ''; $refs.notesSearch.focus()" aria-label="Clear search">✕</button>
+          </template>
+        </div>
+      </template>
       <button type="button" class="head-btn pdf-btn" @click="openPdfModal()" :title="daysMode === 'freelance' ? 'Printable freelance timesheet' : 'Printable timesheet'" x-text="daysMode === 'freelance' ? '⚡ PDF' : 'PDF'"></button>
       <!-- 👔 Employee · ⚡ Freelance, the same pill as Analytics, just left of the year — only once an income source exists. -->
       {% with pill_label="Weeks of" %}{% include "_side_pill.html" %}{% endwith %}
@@ -162,18 +170,20 @@
       <template x-if="!daysFlRows().length">
         <p class="muted" x-text="daysSources.length ? 'No freelance blocks here.' : 'No source selected.'"></p>
       </template>
-      {#- The cells of one source's line: Hours, Estimate, Payout, Gap, € / h, and the end of the row (Confirm, or the
-          tag and Delete). A one-source week draws them on its own line (`one`), a week with several sources draws
-          them once per source. Both loop with `l`, so the cells exist in one place only. They are the grid items of
-          the line (`.wk-cells` is `display: contents`); the Gap is level with the first account line and the DIFF
-          chip with the last one. -#}
+      {#- The cells of one source's line: Hours, Estimate, Payout, Gap, € / h, and the end of the row ("Pay out" while
+          shut, Confirm, or the badge and Delete). A one-source week draws them on its own line (`one`), a week with
+          several sources draws them once per source. Both loop with `l`, so the cells exist in one place only. They are
+          the grid items of the line (`.wk-cells` is `display: contents`); the Gap is level with the first account line
+          and the DIFF chip with the last one. -#}
       {% macro wk_cells(one) %}
       <template x-for="c in [payRow(l.source.id, r.week)]" :key="'row'">
         <div class="wk-cells">
           <span class="wk-h metric" data-l="Hours" x-text="l.hours > 0 ? fmtHours(l.hours) : '0h'"></span>
           <span class="wk-est metric" data-l="Estimate"{% if one %} :title="fmtMoney(r.eur)"{% endif %} x-text="l.hours > 0 ? fmtMoney(l.estimate, l.currency, Number.isInteger(l.estimate) ? 0 : 2) : '—'"></span>
-          <span class="wk-pay" data-l="Payout" @click.stop>
-            {{ pay_cell() }}
+          <span class="wk-pay" data-l="Payout" @click.stop :data-pay-row="c.key" @focusout="payLeave(c.sid, c.week)" @keydown.escape="payEscape(c.sid, c.week, $event)" @pointerdown="payPress(c.key)">
+            <template x-if="!c.shut">
+              {{ pay_cell() }}
+            </template>
           </span>
           <template x-if="c.gap !== null">
             <span class="wk-gap metric" data-l="Gap"><b :class="c.gapCls" title="First account minus billed" x-text="c.gapText"></b></span>
@@ -190,10 +200,10 @@
           <template x-if="c.showEph">
             <span class="wk-eph metric" data-l="€ / h" x-text="c.ephText"></span>
           </template>
-          <template x-if="c.gap === null && !c.chip && !c.showEph && (c.noHours || (!c.p && !c.draft && r.awaiting))">
-            <span class="wk-gap wide quiet" x-text="c.noHours ? 'payout with no hours' : 'awaiting payout'"></span>
+          <template x-if="c.gap === null && !c.chip && !c.showEph && c.noHours">
+            <span class="wk-gap wide quiet">payout with no hours</span>
           </template>
-          {% if one %}{{ pay_tail("r.tag") }}{% else %}{{ pay_tail("'paid out'") }}{% endif %}
+          {{ pay_tail() }}
         </div>
       </template>
       {% endmacro %}
@@ -232,7 +242,8 @@
                         :class="[r.lines.length === 1 && r.lines[0].payout ? 'has-pay' : '', r.tag === 'paid out' ? 'is-paid' : '']"
                         :style="r.lines.length === 1 ? '--src:' + sourceColor(r.lines[0].source.id) : null"
                         :title="r.lines.length === 1 ? r.lines[0].source.name : null"
-                        :data-source="r.lines.length === 1 ? r.lines[0].source.name : null">
+                        :data-source="r.lines.length === 1 ? r.lines[0].source.name : null"
+                        :data-waiting="r.lines.length === 1 && r.lines[0].waiting ? 'true' : null">
                         <button type="button" class="wk-head" @click.stop="daysWeekToggle(r.week)" :aria-expanded="r.open ? 'true' : 'false'" :aria-label="r.id + ' ' + r.range">
                           <span class="chev" aria-hidden="true">▸</span>
                           <b class="metric wk-id" x-text="r.id"></b>
@@ -254,9 +265,9 @@
                         <template x-if="r.lines.length > 1">
                           <span class="wk-pay wk-sum metric fl-money" data-l="Payout" :class="r.tag === 'paid out' ? 'is-paid' : ''" x-text="fmtMoney(r.eur)"></span>
                         </template>
-                        <template x-if="r.lines.length > 1">
+                        <template x-if="r.lines.length > 1 && r.tag !== 'estimated'">
                           <span class="wk-tail">
-                            <span class="wk-tag" :class="r.tag === 'estimated' ? 'est' : 'paid'" x-text="r.tag"></span>
+                            <span class="wk-tag paid" x-text="r.tag"></span>
                           </span>
                         </template>
                       </div>
@@ -267,7 +278,7 @@
                   <tr class="wk-lines" :class="r.open && r.blocks.length ? 'has-blocks' : ''">
                     <td colspan="11">
                       <template x-for="l in r.lines" :key="l.key">
-                        <div class="wk-line" :class="l.payout ? 'has-pay' : ''" :style="'--src:' + sourceColor(l.source.id)" :data-source="l.source.name">
+                        <div class="wk-line" :class="l.payout ? 'has-pay' : ''" :style="'--src:' + sourceColor(l.source.id)" :data-source="l.source.name" :data-waiting="l.waiting ? 'true' : null">
                           <span class="wk-src"><span class="fl-dot" aria-hidden="true"></span><span x-text="l.source.name"></span></span>
                           {{ wk_cells(false) }}
                         </div>
@@ -400,7 +411,9 @@
                     <span class="week-sep-range" x-text="r.range"></span>
                     <template x-if="r.current"><span class="wk-now">this week</span></template>
                   </button>
-                  <span class="ws-days metric" x-text="r.count + (r.count === 1 ? ' day' : ' days')"></span>
+                  <template x-if="!r.full">
+                    <span class="ws-days metric" x-text="r.count + (r.count === 1 ? ' day' : ' days')"></span>
+                  </template>
                 </td>
                 <td class="num metric ws-net" data-testid="e-week-net" x-text="fmtPlain(r.net) + 'h'"></td>
                 <td class="num metric ws-target" data-testid="e-week-target" x-text="fmtPlain(r.target) + 'h'"></td>

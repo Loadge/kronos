@@ -64,12 +64,34 @@ it for the history of a decision, not by default). This file keeps only open and
 ## Open phases
 
 Suggested order (2026-12-09): 32, 37 to 59, 63, 65 to 72 and 74 are archived (57 superseded by 58, the
-live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for confirmation,
-and 73 comes next; 61 and 62 are ideas behind them; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 and 73 are on INT waiting for
+confirmation; 61 and 62 are ideas behind them; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
 
 ### Phase 73 — Less is more (planned 2026-12-07, after Phase 60)
+
+**Status (2026-12-14).** Built in one day, in five lanes by page, and brought together on one branch. It is on
+INT, waiting for confirmation. The 32 changes below entered as written.
+
+Decided while building, where the plan did not say:
+- Weeks has no search key of its own, so "/" opens the search.
+- The week in progress also shows "Pay out". It is not counted in the chip of Days.
+- Year, on the Freelance side, shows Billed, Hours, the gross per hour and the after-tax per hour. Paid out,
+  Estimated and Blocks are behind "More".
+- The year card of Freelance keeps six tiles (the mockup drew four): only "Gross" and "Keeps of each €" went.
+  The "planned" swatch left with the second legend.
+- A hint cut to one line lost its second sentence. Two losses are worth knowing: "Lowers the Renta, not the
+  quarterly 130" (Start-up reduction) and "the rest of the IRPF, in the Renta" (Modelo 130).
+- The sub-index of Settings keeps its colour. What made it hard to read was a 250ms fade, which is gone.
+- The sound button of the dial is always named "Sound", and its state is `aria-pressed`.
+
+Left for a decision: the hidden "kronos" egg still shows its Streaks panel; Freelance keeps its two CSV
+buttons while Year has the "Export" menu; "A dollar block" in Settings is a label with a "?" and no value.
+
+Not covered by a test: the "No rate reaches that net" state of the calculator, the shut payout row between
+769 and 1279px, and Safari on a phone (only Chromium runs here). The line "2025 to date" is tested and seen
+in the baseline of the Dashboard, not on real data.
 
 The lessons of "less is more" (jakub.kr) applied to every page except Tasks, which Phase 72 already rebuilt
 with them. Each page was shot at 1280 and 375px and read for what is said twice, what competes with the

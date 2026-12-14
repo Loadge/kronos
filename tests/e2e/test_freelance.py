@@ -151,7 +151,8 @@ class TestLogPanel:
         # two quarter hours up from 1h, a note, Add: the row, the total and the chip appear
         page.locator(".fl-step[aria-label='Quarter hour more']").click()
         page.locator(".fl-step[aria-label='Quarter hour more']").click()
-        assert "€90.00" in page.locator(".fl-preview").inner_text()  # 1.5 x 60
+        # the amount is in the button: 1.5 x 60
+        assert page.locator(".fl-submit").inner_text().strip() == "+ Add block · €90.00"
         page.locator(".fl-editor input[aria-label='Block note']").fill("evening fix")
         page.locator(".fl-submit").click()
         page.wait_for_selector(".save-ribbon.ribbon-show:has-text('Block added')", timeout=5000)
@@ -289,13 +290,15 @@ class TestFreelanceTab:
             "() => document.querySelector('[data-testid=fl-gross]').innerText === '€160.00'",
             timeout=5000,
         )
-        cap = page.locator(".fl-hero .hero-cap").inner_text()
-        assert "2h" in cap and "€80.00/h" in cap
-        quarters = page.locator("[data-testid='fl-quarters'] .fl-q")
-        assert quarters.count() == 4
+        assert page.locator(".fl-hero .hero-cap").count() == 0  # no line of hours and rates
+        # the block is in the running quarter; the other three have nothing and are one chip
+        # (the 130's deadlines, the fourth in January, are held by test_less_freelance)
+        assert page.locator("[data-testid='fl-quarters'] .fl-q").count() == 1
         assert page.locator(".fl-q--current").count() == 1
         assert "running" in page.locator(".fl-q--current").inner_text().lower()
-        assert "Jan 30" in quarters.nth(3).inner_text()  # the fourth 130 falls in January
+        running = (TODAY.month - 1) // 3 + 1
+        others = " · ".join(f"Q{i}" for i in range(1, 5) if i != running)
+        assert page.locator(".fl-q-none").inner_text().strip() == f"{others} nothing"
         proj = page.locator("[data-testid='fl-projection']")
         assert proj.get_attribute("title") == "Set h / week to project"
         assert "Nothing planned" not in proj.inner_text()  # the hint moved into the title
@@ -317,6 +320,9 @@ class TestFreelanceTab:
         page.reload()
         page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
         calc = page.locator("[data-testid='fl-calc']")
+        calc.locator(
+            "[data-testid='calc-assumptions'] summary"
+        ).click()  # the assumptions are folded
         calc.locator(".seg-toggle[aria-label='Currency'] button", has_text="USD").click()
         calc.locator("input[aria-label='Exchange rate']").fill("1.1172")
         calc.locator(".seg-toggle[aria-label='Billable days'] button", has_text="220").click()
@@ -330,13 +336,14 @@ class TestFreelanceTab:
             timeout=5000,
         )
         assert calc.locator("input[aria-label='Daily rate']").input_value() == "200"
+        calc.locator("[data-testid='calc-breakdown'] summary").click()  # the breakdown is folded
         out = calc.locator(".calc-out").inner_text()
         assert "€13.410,64" in out  # the IRPF
         assert "4 × €1.584,07" in out  # the 130, four times (6336.29 / 4)
         assert "€7.074,36" in out  # the Renta
         assert "€1.562,23" in out  # the pluriactividad refund
         assert "€19.938,23" in out and "€19,938.23" not in out  # one style inside the calculator
-        assert "check with an adviser" in out
+        assert "check with an adviser" not in out  # said once, at the foot of the page
         assert calc.locator(".calc-seg--net").count() == 1
         # net drives the rate back: the full-time anchor (8 h, no salary) from its net
         calc.locator("input[aria-label='Hours per day']").fill("8")
@@ -376,12 +383,14 @@ class TestAnalytics:
         page.goto(f"{base_url}/#year")
         page.wait_for_selector(".an-chart", timeout=5000)
         page.locator(".an-presets button", has_text="This year").click()
+        # the Range card shows the freelance figures on the freelance side only
+        assert page.locator("[data-testid='an-freelance']").count() == 0
+        # the heatmap switch
+        page.locator(".page-head .hm-switch button", has_text="Freelance").click()
         ledger = page.locator("[data-testid='an-freelance']")
         ledger.wait_for(timeout=5000)
         text = ledger.inner_text()
         assert "€240.00" in text and "4h" in text and "€60.00" in text
-        # the heatmap switch
-        page.locator(".page-head .hm-switch button", has_text="Freelance").click()
         sel = f".hm-cell[data-date='{d.isoformat()}']"
         cell = page.locator(sel)
         page.wait_for_function(
@@ -407,9 +416,11 @@ class TestAnalytics:
             "() => document.querySelectorAll('.an-bar-fl').length === 1", timeout=3000
         )
         assert "€240" in page.locator(".an-bar-lbl").text_content()
-        # the freelance export is a pill in the head, not a block at the bottom
+        # the freelance export is an item of the Export menu in the head, not a block at the bottom
         head = page.locator(".page-head .page-head-controls")
-        assert head.get_by_role("button", name="Freelance CSV", exact=True).count() == 1
+        head.get_by_role("button", name="Export").click()
+        head.get_by_role("menu").wait_for(state="visible", timeout=3000)
+        assert head.get_by_role("menuitem", name="Freelance CSV", exact=True).count() == 1
 
     def test_heatmap_tooltip_escapes_the_source_name(self, page, base_url):
         d = datetime.date(YEAR, 3, 6)
@@ -594,6 +605,7 @@ class TestDaysFreelance:
             "() => document.querySelectorAll('.days-table--fl .day-row').length === 2", timeout=3000
         )
         # the note search applies to blocks too
+        page.get_by_role("button", name="Search notes").click()
         page.locator(".notes-search").fill("api")
         page.wait_for_function(
             "() => document.querySelectorAll('.days-table--fl .day-row').length === 1", timeout=3000
@@ -724,7 +736,7 @@ class TestHeadsAndShortcuts:
         page.locator(".page-head .head-btn", has_text="Freelance options").click()
         page.wait_for_url("**/#settings", timeout=3000)
         page.wait_for_selector("#settings-taxes", timeout=3000)
-        assert "Freelance" in page.locator(".settings-head h2").inner_text()
+        assert "Freelance" in page.locator(".settings-group.open .settings-group-btn").inner_text()
         page.locator("#tax-salary").fill("55000")
         page.locator(".settings-head .head-btn", has_text="calculator").click()
         page.wait_for_url("**/#freelance", timeout=3000)
@@ -735,7 +747,8 @@ class TestHeadsAndShortcuts:
             timeout=5000,
         )
         page.wait_for_function(
-            "() => Math.abs(document.getElementById('fl-calc').getBoundingClientRect().top) < 80",
+            "() => { const r = document.getElementById('fl-calc').getBoundingClientRect();"
+            " return r.top > -80 && r.top < innerHeight - 100; }",
             timeout=3000,
         )
         with httpx.Client(base_url=base_url) as c:
@@ -867,7 +880,7 @@ class TestHeadsAndShortcuts:
         page.wait_for_load_state("networkidle")
         assert len(asked) == 1, asked
         # and it is the Freelance group, on the card the link is about
-        assert "Freelance" in page.locator(".settings-head h2").inner_text()
+        assert "Freelance" in page.locator(".settings-group.open .settings-group-btn").inner_text()
         active = page.evaluate("Alpine.$data(document.querySelector('main')).settingsActive")
         assert active == section
 

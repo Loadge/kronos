@@ -52,7 +52,6 @@ def test_screen_matches_its_baseline(browser, demo_url, assert_snapshot, tab, si
         reduced_motion="reduce",  # no half-finished transition in a picture
     )
     # the milestone toast belongs to a first visit
-    context.add_init_script("localStorage.setItem('k-milestone-seen', '100000')")
     page = context.new_page()
     page.clock.set_fixed_time(DEMO_NOW)
     try:

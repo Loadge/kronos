@@ -1,8 +1,8 @@
 {#- The payout cell of one source and one week: one line per account of the chain (the account's mark, the amount, an
-    X that clears it, the account), and under them, when the last account is not in euros, the euro value. The Weeks row
-    and the "Payouts waiting" form of the page where days are logged both draw it from here, from the same app.js
-    functions (payRow and what it calls), so they cannot drift apart. The macros expect `c` in scope, the row as
-    payRow answers it: `<template x-for="c in [payRow(sid, week)]">`. A payout is saved by Confirm, never by typing. -#}
+    X that clears it, the account), and under them, when the last account is not in euros, the euro value. The rows of
+    Weeks draw it from here, from the app.js functions payRow and what it calls. The macros expect `c` in scope, the row
+    as payRow answers it: `<template x-for="c in [payRow(sid, week)]">`. A payout is saved by Confirm, never by typing.
+    A row with no payout and no draft is shut (`c.shut`): the cell is not drawn and the tail has one "Pay out" button. -#}
 {% macro pay_cell() %}
 <div class="payc" :class="c.wide ? 'wide-mark' : ''" :data-row="c.key" data-testid="pay-cell" x-effect="payAsk(c)">
   <template x-for="l in c.lines" :key="l.i">
@@ -48,14 +48,19 @@
 </div>
 {% endmacro %}
 
-{#- The end of a row. On the first line: Confirm while the row is not saved or has a draft (an outline, `calm`, while
-    nobody touched it; solid, with the small coin, once something changed, and then the arrow that discards the
-    changes); a saved row without a draft has its badge there, and a small Delete under it. `tag` is an Alpine
-    expression for the badge's text: the week's tag for the one source of a week, 'paid out' for a source line. -#}
-{% macro pay_tail(tag) %}
-<span class="wk-tail" @click.stop>
+{#- The end of a row. On the first line: "Pay out" while the row is shut; Confirm while it is open and not saved or has
+    a draft (an outline, `calm`, while nobody touched it; solid, with the small coin, once something changed, and then
+    the arrow that discards the changes); a saved row without a draft has its "paid out" badge there, and a small
+    Delete under it. The tail and the cell (`data-pay-row`) shut an opened row again when the focus leaves both
+    without a draft, or on Escape. -#}
+{% macro pay_tail() %}
+<span class="wk-tail" @click.stop :data-pay-row="c.key" @focusout="payLeave(c.sid, c.week)" @keydown.escape="payEscape(c.sid, c.week, $event)" @pointerdown="payPress(c.key)">
   <span class="tail-top">
-    <template x-if="c.confirm">
+    <template x-if="c.shut">
+      <button type="button" class="pay-confirm calm pay-open" data-testid="pay-open" :data-row="c.key" :aria-label="'Pay out ' + c.label"
+        @click="payOpenRow(c.sid, c.week)">Pay out</button>
+    </template>
+    <template x-if="c.confirm && !c.shut">
       <button type="button" class="pay-confirm" :class="c.draft ? '' : 'calm'" data-testid="pay-confirm" :disabled="!c.canConfirm" :aria-label="'Confirm the payout of ' + c.label"
         @click="payConfirm(c.sid, c.week, $event.currentTarget)"><i aria-hidden="true"></i>Confirm</button>
     </template>
@@ -64,7 +69,7 @@
         @click="payDiscard(c.sid, c.week)">↺</button>
     </template>
     <template x-if="!c.confirm">
-      <span class="wk-tag" :class="{{ tag }} === 'estimated' ? 'est' : 'paid'" x-text="{{ tag }}"></span>
+      <span class="wk-tag paid">paid out</span>
     </template>
   </span>
   <template x-if="c.canDelete">

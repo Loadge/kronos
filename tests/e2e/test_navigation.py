@@ -23,9 +23,9 @@ class TestTabSwitching:
         active = page.locator("nav button.active, nav [role='tab'][aria-selected='true']").first
         assert "dashboard" in active.inner_text().lower() or active.count() > 0
 
-        # The hero (cumulative balance) and the three chips must be visible
+        # The hero (cumulative balance) and the month chip must be visible
         page.wait_for_selector(".hero-num", timeout=5000)
-        assert page.locator(".chip").count() == 3
+        assert page.locator(".chip").count() == 1
 
     def test_can_navigate_to_log_tab(self, page, base_url):
         page.goto(base_url)
@@ -162,8 +162,8 @@ class TestEscapeGoesHome:
     def test_escape_leaves_a_field_first(self, page, base_url):
         page.goto(f"{base_url}/#weeks")
         page.wait_for_load_state("networkidle")
-        search = page.locator(".notes-search")
-        search.click()
+        page.get_by_role("button", name="Search notes").click()  # the field opens with the focus
+        expect(page.locator(".notes-search")).to_be_focused()
         page.keyboard.press("Escape")
         stays(page, 300, "the first Escape leaving the page")
         assert page.url.endswith("#weeks")  # first Escape only leaves the field

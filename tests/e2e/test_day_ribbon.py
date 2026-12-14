@@ -93,7 +93,11 @@ def _min(hhmm: str) -> int:
 
 
 def _lane(page, lane: str = "emp") -> dict:
-    page.locator(f".dr-lane--{lane}").scroll_into_view_if_needed()
+    # to the middle of the window: a lane at its bottom edge is "in view" but under the phone's dock
+    page.locator(f".dr-lane--{lane}").evaluate(
+        "e => { const r = e.getBoundingClientRect();"
+        " if (r.top < 80 || r.bottom > innerHeight - 140) e.scrollIntoView({ block: 'center' }); }"
+    )
     return page.locator(f".dr-lane--{lane}").bounding_box()
 
 

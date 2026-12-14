@@ -473,7 +473,13 @@
     sync(s);
 
     const soundBtn = el(s, 'sound');
-    const label = () => { soundBtn.textContent = s.sound ? 'Sound on' : 'Sound off'; soundBtn.classList.toggle('on', s.sound); };
+    const label = () => {
+      const name = s.sound ? 'Sound on' : 'Sound off';
+      soundBtn.setAttribute('aria-label', 'Sound');   // the name stays; aria-pressed carries the state
+      soundBtn.setAttribute('title', name);
+      soundBtn.setAttribute('aria-pressed', s.sound ? 'true' : 'false');
+      soundBtn.classList.toggle('on', s.sound);
+    };
     label();
     soundBtn.addEventListener('click', () => {
       s.sound = !s.sound;

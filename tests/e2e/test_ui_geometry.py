@@ -15,6 +15,7 @@ import pytest
 
 from .conftest import HASH_OF, settled, steady
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
+    OPEN_PAY_ROWS,
     _wipe,
     chain_url,
 )
@@ -38,7 +39,7 @@ TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "
 # Controls whose text must sit in the middle of the box and on a single line.
 CENTRED = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tabs a, .bz-btn, .q-chip, "
-    ".net-banner-retry, .nf-back, .fl-wait-chip, .fl-wait-save, .fx-chip, .dial-tile-key, .tp-btn, .tp-ltr, .tp-chip"
+    ".net-banner-retry, .nf-back, .fl-wait-chip, .pay-open, .fx-chip, .tp-btn, .tp-ltr, .tp-chip"
 )
 # A tab is an icon over a label on a phone: it is the label that has to stay on one line
 ONE_LINE = (
@@ -46,8 +47,8 @@ ONE_LINE = (
     ".settings-group-btn, .year-step-v, .wk-tag, .wk-now, .wk-range, "
     ".week-sep-name, .week-sep-range, .ws-days, .ws-net, .ws-target, .ws-delta, .ws-sigma, "
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
-    ".fl-wait-save, "
-    ".fx-chip, .dial-tile-day, .dial-tile-sub, .dial-tile-go, .calc-p .fl-lbl, .q-tip li, "
+    ".pay-open, .wk-src, "
+    ".fx-chip, .dial-tile-day, .calc-p .fl-lbl, .q-tip li, "
     ".tp-btn, .tp-ltr, .tp-chip, .tp-title, .tp-figure, .tp-pays, .tp-tick"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
@@ -278,13 +279,13 @@ def test_labels_survive_larger_text(page, base_url, tab):
 
 
 @pytest.mark.parametrize("width,height", VIEWPORTS)
-def test_the_waiting_row_and_the_help_fit(page, base_url, width, height):
-    """Payouts waiting (chips, amount, account, Save) and the day bar's help: one line of text each,
-    centred, nothing clipped, nothing past the edge."""
+def test_the_waiting_chip_the_help_and_the_shut_rows_fit(page, base_url, width, height):
+    """The "payouts waiting" chip and the day bar's help in Days, then the rows it opens in Weeks, shut
+    behind their "Pay out": one line of text each, centred, nothing clipped, nothing past the edge."""
     with httpx.Client(base_url=base_url) as c:
         src = c.get("/api/freelance/sources").json()[0]["id"]
         monday = date.today() - timedelta(days=date.today().weekday() + 14)
-        for i in range(8):  # more than six weeks: the "+N" link is measured too
+        for i in range(8):  # eight weeks waiting
             day = monday - timedelta(days=7 * i)
             r = c.post(
                 "/api/freelance/blocks",
@@ -297,7 +298,14 @@ def test_the_waiting_row_and_the_help_fit(page, base_url, width, height):
     page.locator(".log-form-card .q-chip").click()
     page.wait_for_selector(".q-tip", state="visible")
     settled(page)
-    assert page.locator("[data-testid=pay-wait-more]").inner_text().startswith("+")
+    chip = page.get_by_test_id("pay-wait-chip").inner_text()
+    waiting = int(chip.split()[0])
+    assert waiting >= 8 and chip == f"{waiting} payouts waiting · open Weeks", chip
+    assert not (found := _problems(page)), "\n".join(map(str, found))
+    page.get_by_test_id("pay-wait-chip").click()
+    page.wait_for_selector("[data-testid=pay-open]", timeout=5000)
+    settled(page)
+    assert page.locator("[data-waiting] [data-testid=pay-open]").count() == waiting
     assert not (found := _problems(page)), "\n".join(map(str, found))
 
 
@@ -1005,6 +1013,7 @@ def _open_cells(page, url, width, height, open_week=False):
     page.goto(f"{url}/#weeks")
     page.wait_for_selector("main .page-head", timeout=5000)
     page.evaluate("Alpine.$data(document.querySelector('main')).daysYear = 'all'")
+    page.evaluate(OPEN_PAY_ROWS)  # every row open, as if its "Pay out" had been pressed
     page.get_by_role("radio", name="Freelance").click()
     page.wait_for_selector(".days-table--fl .wk-main .payc", timeout=5000)
     page.wait_for_load_state("networkidle")

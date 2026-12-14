@@ -115,7 +115,7 @@ const _bz = { paintTo: null, pending: false, start: '', crossed: false, last: 0,
 // The payout cell's scratch space, out of Alpine's state: the preview each row wants (`want`: row key -> the signature
 // of the state it was last asked about), its timer and the one in flight, the four-at-a-time queue, and the field being
 // typed in (`editing`), which a redraw leaves alone.
-const _pay = { want: {}, timers: {}, live: {}, retried: {}, inflight: 0, queue: [], editing: '', sourcesOk: false, payoutsOk: false, marksOf: null, marks: {} };
+const _pay = { want: {}, timers: {}, live: {}, retried: {}, inflight: 0, queue: [], editing: '', sourcesOk: false, payoutsOk: false, marksOf: null, marks: {}, press: '', opening: '' };
 
 // What was typed in a payout row and not confirmed is kept in the browser. What is read back is not trusted: only
 // drafts of the right shape come in here; the ones of a source or account that is gone are dropped once those are
@@ -269,10 +269,6 @@ function app() {
     // ---------- dashboard -----------------------------------------------
     dashboard: null,
 
-    // ---------- streaks & milestones -------------------------------------
-    streakStats: null,
-    MILESTONES: [30, 100, 365],
-
     // ---------- dashboard trajectory ------------------------------------
     series: null,                  // /api/analytics/cumulative-series for this year
     traj: { svg: '', aria: '' },   // the chart as markup (see buildTrajectory)
@@ -299,6 +295,7 @@ function app() {
     planMonth: new Date().getMonth(),      // the working month shown large
     planType: 'vacation',                  // what a click / drag drafts
     planNote: '',                          // note attached to new drafts
+    planNoteOpen: false,                   // the "+ Add note" opener has been pressed
     planMode: localStorage.getItem('k-plan-mode') || 'on_target',  // 'on_target' | 'at_pace'
     planDrag: { anchor: null, current: null, dragging: false, startX: 0, startY: 0 },
     planBusy: false,
@@ -323,6 +320,7 @@ function app() {
     sortDir: 'desc',
     daysYear: String(new Date().getFullYear()),
     notesQuery: '',
+    searchOn: false,           // the notes search of Weeks is open (its icon was pressed); it also stays open while it holds text
     daysFlashWeek: '',         // Monday of the week flashed after a jump from the Log calendar
     nowDisplay: '',
 
@@ -348,6 +346,9 @@ function app() {
     planLine: null,
     planHover: null,
     planTip: { show: false, x: 0, y: 0, title: '', value: '', valueCls: '', note: '' },
+    anMore: false,    // the Range panel shows all its figures (the rest is behind "More")
+    anRecAll: false,  // the Records show every line (two, then "All records")
+    anExp: false,     // the Export menu is open
     anStuck: false,   // Year at a glance is pinned and has shrunk to its toolbar
     _anPinObserver: null,
 
@@ -400,7 +401,7 @@ function app() {
     daysWeekOpenQ: {},    // the same while the notes search has text (unset = open, so a hit is never hidden); emptied when the search clears
     daysWave: {},         // week key -> ms of delay, for the wave after the bezel's + or -: its ticks light and its rows fade in; emptied after
     payDrafts: payStoredDrafts(),   // `${source}|${week}` -> { lines: [{ acc, typed }], eur }: what was changed in a row and is not confirmed yet
-    payWait: { sel: '', leaving: [], busy: false },  // the "Payouts waiting" row: the chip picked, the chips on their way out
+    payOpen: {},          // the payout rows of Weeks opened by "Pay out" (payKey -> true); a row with no payout and no draft is shut otherwise
     // the Log tab's block editor: `id` set while editing an existing block
     flForm: { id: null, source_id: null, by: 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null },
     flBusy: false,
@@ -456,7 +457,7 @@ function app() {
     newVersion: '',
 
     // ---------- W1 animated metrics (tick-up) ---------------------------
-    animWeek: 0, animMonth: 0,
+    animMonth: 0,
 
     // ---------- W5 save ribbon ------------------------------------------
     toast: { msg: '', kind: 'neutral', show: false, action: null, seal: null },
@@ -505,9 +506,9 @@ function app() {
       const dialOnLoad = hash === 'dial';
 
       // The brass line under (or, on a phone, over) the active tab: placed at once when the page
-      // opens, on a resize and when the Freelance tab appears; slid when the tab changes. The new
-      // page fades in on a change only, never on load (the watcher is set after the first tab).
-      this.$watch('tab', () => this.$nextTick(() => { this._tabsInk(true); this._pageFx(); }));
+      // opens, on a resize and when the Freelance tab appears; slid when the tab changes. The page
+      // itself does not fade: a tab switch is the most repeated action of the app.
+      this.$watch('tab', () => this.$nextTick(() => this._tabsInk(true)));
       this.$watch('sources.length', (n, was) => { if (n !== was) this.$nextTick(() => this._tabsInk(false)); });
       window.addEventListener('resize', () => this._tabsInk(false));
       this.$nextTick(() => this._tabsInk(false));
@@ -587,6 +588,7 @@ function app() {
           case 'f': case 'F': e.preventDefault(); this.go('freelance'); break;
           case 's': case 'S': e.preventDefault(); this.go('settings');  break;
           case '.': e.preventDefault(); this.openPalette(); break;
+          case '/': if (this.tab === 'days') { e.preventDefault(); this.searchOpenField(); } break;  // Weeks: the notes search
           case 'k': case 'K':
             e.preventDefault();
             if (!this.bulkModal.open && !this.pdfModal.open) this.openDial();
@@ -698,11 +700,6 @@ function app() {
       ink.style.transition = '';
       ink.dataset.placed = '1';
     },
-    // The page that just opened fades in over 160 ms, once.
-    _pageFx() {
-      this._bzFx(document.querySelector('main > section'), 'page-in', 200);
-    },
-
     // Roving-tabindex arrow navigation for the tab list (E3)
     focusTab(dir, el) {
       const tabs = [...el.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
@@ -1058,35 +1055,34 @@ function app() {
       this.planTip.show = false;
     },
 
-    // ── the two drawings on the Plan cards: only the figures already on each card ──
-    // Vacation: one pip per budget day (per used or drafted day without a budget), lit when used
-    planVacationPips() {
+    // ── the drawing on the Drafted card: only the figures already on it ──
+    // The sentence behind the Balance card's "?": the same figures, for the assumption chosen
+    planBalanceHelp() {
       const p = this.projection;
-      if (!p) return [];
-      const used = p.vacation_used_days, drafted = p.vacation_drafted_days;
-      const budget = p.vacation_budget_days > 0 ? p.vacation_budget_days : 0;
-      const total = Math.min(60, Math.max(Math.ceil(budget), Math.ceil(used + drafted)));
-      const out = [];
-      for (let i = 0; i < total; i++) {
-        const usedShare = Math.min(1, Math.max(0, used - i));
-        const draftShare = Math.min(1, Math.max(0, used + drafted - i));
-        let cls = '';
-        if (usedShare >= 1) cls = 'on';
-        else if (usedShare > 0) cls = 'on half';
-        else if (draftShare >= 1) cls = 'draft';
-        else if (draftShare > 0) cls = 'draft half';
-        if (budget && i >= budget) cls += ' over';
-        out.push({ k: i, cls });
-      }
-      return out;
+      if (!p) return '';
+      const flex = p.drafted_flex_hours > 0 ? ` − ${this.fmtHours(p.drafted_flex_hours)} flex drafted` : '';
+      if (this.planMode === 'on_target')
+        return `${this.formatSurplus(p.balance_today)} today${flex}, ${this.fmtDays(p.open_days_left)} open days land on target`;
+      return `${this.formatSurplus(p.balance_today)} today, ${this.formatSurplus(p.pace_per_day)} per work day × ${this.fmtDays(p.open_days_left)} open days${flex}`;
     },
-    // Drafted: one pip per drafted day after today, in the colour of its type
-    planDraftPips() {
+    // The drafted days after today, oldest first: the pips and the kinds line draw from them
+    _planDrafted() {
       const p = this.projection;
       if (!p) return [];
       return this.plans
         .filter(d => !d.exists && d.date > p.today && d.date.startsWith(String(this.planYear)))
-        .sort((a, b) => a.date.localeCompare(b.date))
+        .sort((a, b) => a.date.localeCompare(b.date));
+    },
+    // "3 vacation · 1 flex": the drafted days by kind, a half day counting half
+    planDraftKinds() {
+      const sums = {};
+      for (const d of this._planDrafted()) sums[d.day_type] = (sums[d.day_type] || 0) + d.fraction;
+      const parts = ['vacation', 'holiday', 'flex'].filter(k => sums[k]).map(k => `${this.fmtDays(sums[k])} ${k}`);
+      return parts.length ? parts.join(' · ') : 'No drafts yet';
+    },
+    // Drafted: one pip per drafted day after today, in the colour of its type
+    planDraftPips() {
+      return this._planDrafted()
         .map(d => ({ k: d.date, cls: d.day_type + (d.fraction < 1 ? ' half' : ''), title: `${d.date} · ${d.day_type}` }));
     },
 
@@ -1232,6 +1228,21 @@ function app() {
         this.showToast(`${n} day${n !== 1 ? 's' : ''} deleted`, 'neutral');
       } catch (e) { this.error = e.message; }
       finally { this.planBusy = false; }
+    },
+    // The note for new drafts: a button opens one field in place; left empty, it folds away again
+    planNoteShown() { return this.planNoteOpen || this.planNote.length > 0; },
+    openPlanNote() {
+      this.planNoteOpen = true;
+      this.$nextTick(() => this.$refs.planNoteField?.focus());
+    },
+    closePlanNoteIfEmpty(ev) {
+      if (this.planNote.length) return;
+      // leaving for a button: fold up after the press is over, or the button moves from under the pointer
+      if (ev && ev.relatedTarget && ev.relatedTarget.closest?.('button, summary')) {
+        window.addEventListener('pointerup', () => this.closePlanNoteIfEmpty(), { once: true });
+        return;
+      }
+      this.planNoteOpen = false;
     },
     // Inline note editing on a ledger block (applies to every day of the block).
     startNoteEdit(block) {
@@ -1777,14 +1788,13 @@ function app() {
       this.loading.dashboard = true;
       try {
         const year = new Date().getFullYear();
-        // Five requests in flight at once: the entries + drafts (the week strip and
-        // quick-log read them) and the streaks are independent of the dashboard numbers.
+        // Requests in flight at once: the entries + drafts (the week strip and quick-log
+        // read them) are independent of the dashboard numbers.
         const [dashboard, series, yoy] = await Promise.all([
           this.api('GET', '/api/dashboard'),
           this.api('GET', `/api/analytics/cumulative-series?year=${year}`),
           this.api('GET', '/api/analytics/yoy').catch(() => null),
           this.loadDays(),
-          this.loadStreaks(),
           this.loadSources(),
         ]);
         // The freelance card (only with a source): the year's summary carries the share to
@@ -1800,23 +1810,6 @@ function app() {
       finally { this.loading.dashboard = false; }
     },
 
-    // streaks & milestones
-    async loadStreaks() {
-      try {
-        this.streakStats = await this.api('GET', '/api/streaks');
-        this.checkMilestone(this.streakStats.total_logged_days);
-      } catch (e) { /* non-critical widget — don't surface dashboard errors */ }
-    },
-
-    checkMilestone(totalLoggedDays) {
-      const lastSeen = Number(localStorage.getItem('k-milestone-seen') || 0);
-      const hit = this.MILESTONES.find(m => lastSeen < m && totalLoggedDays >= m);
-      if (hit) {
-        this.showToast(`🎉 Milestone: ${hit} days logged!`, 'neutral');
-        localStorage.setItem('k-milestone-seen', String(hit));
-      }
-    },
-
     // ---------- hero captions --------------------------------------------
     // "Jan 2025": where the cumulative starts, as a caption rather than a sentence.
     sinceLabel() {
@@ -1824,19 +1817,17 @@ function app() {
       if (!d) return '';
       return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
     },
-    // "Tue 27 Oct · 08:42" — today and the live clock, in one chip.
-    todayChip() {
-      const d = this.dashboard ? new Date(this.dashboard.today + 'T12:00:00') : new Date();
-      const label = d.toLocaleDateString(this.dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
-      return this.nowDisplay ? `${label} · ${this.nowDisplay}` : label;
-    },
     // "12.5 work days, 2 off" — the counts the old cards printed, now a tooltip.
     daysTitle(period) {
       return `${this.fmtDays(period.work_days)} work days, ${this.fmtDays(period.non_work_days)} off`;
     },
-    yoyDelta() {
-      if (!this.yoy) return 0;
-      return Math.round((this.yoy.this_year.surplus_hours - this.yoy.last_year.surplus_hours) * 100) / 100;
+    // "2025 to date: ±0.00h": last year's balance at this date, one line under the total. No line when
+    // last year holds nothing (no hours, no target, no work day) or the request failed.
+    yoyLine() {
+      const last = this.yoy?.last_year;
+      if (!last || !(last.work_days || last.net_hours || last.target_hours)) return '';
+      const year = Number(String(this.dashboard?.today || this.todayIso()).slice(0, 4)) - 1;
+      return `${year} to date: ${this.formatSurplus(last.surplus_hours)}`;
     },
     // A bullet bar centred on zero: the fill grows right for a surplus, left for a deficit.
     bulletStyle(hours, range) {
@@ -1991,31 +1982,27 @@ function app() {
       return notches;
     },
 
-    // W1 — animate the two small metric values from 0 → real (ease-out cubic, 600ms). The big
+    // W1 — animate the month's figure from 0 → real (ease-out cubic, 600ms). The big
     // balance is an odometer (odoSet) and rolls by itself.
     tickUpDashboard() {
       if (!this.dashboard) return;
-      const targets = {
-        week:       Math.abs(this.dashboard.week.surplus_hours),
-        month:      Math.abs(this.dashboard.month.surplus_hours),
-      };
+      const month = Math.abs(this.dashboard.month.surplus_hours);
       // Unchanged numbers (a background refresh) or a dashboard that isn't showing: no show.
-      const settled = this.animWeek === targets.week && this.animMonth === targets.month;
+      const settled = this.animMonth === month;
       if (settled || this.tab !== 'dashboard' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        this.animWeek = targets.week; this.animMonth = targets.month;
+        this.animMonth = month;
         return;
       }
-      this.animWeek = 0; this.animMonth = 0;
+      this.animMonth = 0;
       const start = performance.now();
       const token = (this._tickToken = (this._tickToken || 0) + 1);
       const tick = (now) => {
         if (token !== this._tickToken) return;  // a newer animation took over
         const t = Math.min(1, (now - start) / 600);
         const e = 1 - Math.pow(1 - t, 3); // ease-out cubic
-        this.animWeek       = targets.week       * e;
-        this.animMonth      = targets.month      * e;
+        this.animMonth = month * e;
         if (t < 1) requestAnimationFrame(tick);
-        else { this.animWeek = targets.week; this.animMonth = targets.month; }
+        else this.animMonth = month;
       };
       requestAnimationFrame(tick);
     },
@@ -2147,6 +2134,20 @@ function app() {
       return rows;
     },
 
+    // The legend of the Days calendar: only the colours of the month shown, in a fixed order. An empty day is the
+    // calendar's ground and needs no entry, so a month with nothing logged or drafted has no legend.
+    calLegend() {
+      const KINDS = [
+        ['hm-surplus', 'hm-surplus', 'Surplus'], ['hm-deficit', 'hm-deficit', 'Deficit'], ['hm-neutral', 'hm-neutral', 'On target'],
+        ['hm-vacation', 'hm-vacation', 'Vacation'], ['hm-sick', 'hm-sick', 'Sick'], ['hm-holiday', 'hm-holiday', 'Holiday'],
+        ['hm-flex', 'hm-flex', 'Flex'], ['hm-partial', 'hm-partial-swatch', 'Partial'], ['hm-ghost', 'hm-ghost hm-ghost-vacation', 'Planned'],
+      ];
+      const days = this.calDays().filter(c => !c.padded);
+      const has = new Set(days.flatMap(c => c.cls.split(' ')));
+      const out = KINDS.filter(([k]) => has.has(k)).map(([, cls, label]) => ({ cls, label }));
+      if (days.some(c => c.fl)) out.push({ cls: 'hm-empty has-fl', label: 'Freelance' });
+      return out;
+    },
     // From a week button of the Log calendar to that week in Days: Employee when the week has an
     // entry (its separator, in view and flashed), else Freelance (its row, opened).
     async calOpenWeek(monday) {
@@ -3017,15 +3018,14 @@ function app() {
       return { id: this.weekId(monday), delta: this._r2(week.reduce((t, x) => t + (x.surplus_hours || 0), 0)) };
     },
 
-    // A payout saved in Days > Freelance: coins arc from its field to the Selected card, one per 100 of
+    // A payout confirmed in Weeks: coins arc from its seal (or its button) to the Selected card, one per 100 of
     // the payout (rounded, at least 1, at most 40). The last one lands by 1.6s whatever their number, the arcs
     // vary a little so a big payout reads as a shower, and the card's amount bumps once when the last one
     // lands (with a brass glint when the payout is above the estimate). They are fixed elements clamped to the
     // viewport, gone when they land.
     payCoins(input, amount, above) {
       if (this._reduced() || !input) return;
-      // on the weekly page the coins land on the Selected card; on the page where days are logged, on the bolt of the Freelance card
-      const target = document.querySelector('[data-testid="days-fl-total"] b') || document.querySelector('[data-testid="freelance-panel"] .fl-bolt');
+      const target = document.querySelector('[data-testid="days-fl-total"] b');
       if (!target) return;
       const vw = document.documentElement.clientWidth, vh = window.innerHeight;
       const clamp = (v, hi) => Math.max(10, Math.min(hi - 10, v));
@@ -3058,18 +3058,12 @@ function app() {
       }, end);
     },
 
-    // The ring of the logo and of the Dashboard tile, and the tile's words ("Day 313 of 365", "52 days left").
-    // The last day of the year says "0 days left" on purpose: it is true, and it is the same sentence every other day.
+    // The ring of the logo and of the Dashboard tile, and the tile's words ("Day 313 · 52 left").
+    // The last day of the year says "0 left" on purpose: it is true, and it is the same sentence every other day.
     yearRing() { return yearRingSvg(this.todayIso()); },
     dialTile() {
       const { total, doy } = yearDayOf(this.todayIso());
-      const left = total - doy;
-      const c = this.dashboard?.cumulative;
-      return {
-        doy, total, left: `${left} day${left === 1 ? '' : 's'} left`,
-        balance: c && this.entries.length ? this.heroHours(c.surplus_hours) : '',
-        cls: c ? this.surplusClass(c.surplus_hours) : '',
-      };
+      return { doy, total, left: total - doy };
     },
 
     // Where the bead sits on the hairline under the header: 06:00 at the left edge, 24:00 at the right.
@@ -3367,13 +3361,17 @@ function app() {
         const m = (totals[ym] ||= { count: 0, net: 0, target: 0, surplus: 0 });
         m.count++; m.net += e.net_hours; m.target += e.target_hours; m.surplus += e.surplus_hours;
         const monday = (mondayOf[e.date] = this._mondayIso(new Date(e.date + 'T12:00:00')));
-        const w = (weeks[monday] ||= { count: 0, net: 0, target: 0, surplus: 0, last: '', cum: 0 });
+        const w = (weeks[monday] ||= { count: 0, net: 0, target: 0, surplus: 0, last: '', cum: 0, dows: new Set() });
         w.count++; w.net += e.net_hours; w.target += e.target_hours; w.surplus += e.surplus_hours;
+        w.dows.add((new Date(e.date + 'T12:00:00').getDay() + 6) % 7);   // Mon=0 ... Sun=6, as the work week of Settings
         // the running Σ at the last day of the week inside the filter, whichever way the rows are sorted
         if (e.date > w.last) { w.last = e.date; w.cum = e._cumulative; }
       }
       const rows = [];
       const thisMonday = this._mondayIso(new Date());
+      // a week says its day count only when its days are not exactly the work week of Settings
+      const workWeek = new Set(this.dashboard?.work_week_days ?? this.settingsForm.work_week_days ?? [0, 1, 2, 3, 4]);
+      const full = w => w.dows.size === workWeek.size && [...w.dows].every(d => workWeek.has(d));
       let current = null, currentWeek = null, currentOpen = true;
       for (const e of entries) {
         const ym = e.date.slice(0, 7);
@@ -3398,7 +3396,7 @@ function app() {
             kind: 'wk', key: 'wk-' + monday, week: monday,
             id: this.weekId(monday), range: this._weekRange(monday),
             open: currentOpen, current: monday === thisMonday, cumulative: w.cum,
-            count: w.count,
+            count: w.count, full: full(w),
             net: Math.round(w.net * 100) / 100,
             target: Math.round(w.target * 100) / 100,
             surplus: Math.round(w.surplus * 100) / 100,
@@ -3408,6 +3406,13 @@ function app() {
       }
       return rows;
     },
+    // The notes search of Weeks is an icon until pressed (or /); the field closes when it is left empty.
+    searchShown() { return this.searchOn || !!this.notesQuery.trim(); },
+    searchOpenField() {
+      this.searchOn = true;
+      this.$nextTick(() => { const el = document.querySelector('.notes-search'); if (el) el.focus(); });
+    },
+    searchLeave() { if (!this.notesQuery.trim()) { this.notesQuery = ''; this.searchOn = false; } },
     // The Mondays of the weeks Days > Employee lists (the filters applied).
     _empWeekKeys() {
       return [...new Set(this.sortedEntries().map(e => this._mondayIso(new Date(e.date + 'T12:00:00'))))];
@@ -3702,7 +3707,8 @@ function app() {
         if (p.blocks === 0 && (!range.from || (p.week_end >= range.from && p.week_end <= range.to))) slot(p.week_start);
       }
       for (const p of this.payouts) if (on.has(p.source_id) && byWeek[p.week_start]) byWeek[p.week_start].payouts.push(p);
-      const thisMonday = this._mondayIso(new Date()), today = this._dateIso(new Date());
+      const thisMonday = this._mondayIso(new Date());
+      const waiting = new Set(this.payWaitList().map(x => x.key));   // the read the "payouts waiting" chip of Days counts
       return Object.values(byWeek).sort((a, b) => (a.key < b.key ? 1 : -1)).map(w => {
         const sunday = this._addDaysIso(w.key, 6);
         const lines = [];
@@ -3714,7 +3720,7 @@ function app() {
           const estimate = p ? p.estimate_amount : this._r2(mine.reduce((t, b) => t + b.amount, 0));
           // The gap, the DIFF chip and € / h of a line come from its payout cell (payRow), not from here.
           lines.push({ key: s.id, source: s, currency: s.currency, hours: this._r2(minutes / 60), estimate, payout: p,
-            noHours: !!p && p.blocks === 0 });
+            noHours: !!p && p.blocks === 0, waiting: waiting.has(this.payKey(s.id, w.key)) });
         }
         const paid = lines.filter(l => l.payout).length;
         const money = this.flLines(w.blocks, { sources: on, from: w.key, to: sunday });
@@ -3725,7 +3731,6 @@ function app() {
           current: w.key === thisMonday, blocks: w.blocks, lines,
           hours: this.blockHours(w.blocks), eur: this.lineEur(money), missing: this.lineMissing(money),
           tag: paid === lines.length ? 'paid out' : paid ? 'part paid out' : 'estimated',
-          awaiting: sunday < today && lines.some(l => !l.payout),
           splits: months.length > 1 ? `splits ${mname(new Date(months[0] + '-01T12:00:00'))}/${mname(new Date(months[months.length - 1] + '-01T12:00:00'))}` : '',
           open: this.daysWeekIsOpen(w.key),
         };
@@ -3829,7 +3834,49 @@ function app() {
       _pay.editing = '';
       this._payDrop(key);
       if (this.worthOpen === key) this.worthOpen = null;
-      this.$nextTick(() => { const el = document.querySelector(`.payc[data-row="${key}"] .payin:not(:disabled)`); if (el) el.focus(); });
+      // a row with no payout stays open with the focus in it, and shuts when it is left
+      if (!this.payoutOf(sourceId, weekStart)) { this.payOpen[key] = true; _pay.opening = key; }
+      this.$nextTick(() => {
+        const el = document.querySelector(`.payc[data-row="${key}"] .payin:not(:disabled)`);
+        if (el) el.focus();
+        if (_pay.opening === key) _pay.opening = '';
+      });
+    },
+    // "Pay out" opens a shut row: its fields and Confirm, with the focus in the first field.
+    payOpenRow(sourceId, weekStart) {
+      const key = this.payKey(sourceId, weekStart);
+      this.payOpen[key] = true;
+      _pay.opening = key;   // the button goes as the row opens: that loss of focus is not leaving the row
+      this.$nextTick(() => {
+        const el = document.querySelector(`.payc[data-row="${key}"] :is(.payin:not(:disabled), .payacct, .payadd)`);
+        if (el) el.focus();
+        if (_pay.opening === key) _pay.opening = '';
+      });
+    },
+    // An opened row with nothing typed shuts again when the focus leaves its cell and its tail (both `data-pay-row`).
+    // A press inside the row is not leaving it, even where nothing takes the focus.
+    payLeave(sourceId, weekStart) {
+      const key = this.payKey(sourceId, weekStart);
+      if (!this.payOpen[key]) return;
+      setTimeout(() => {
+        if (_pay.press === key || _pay.opening === key || !this.payOpen[key]) return;
+        if (document.activeElement?.closest?.(`[data-pay-row="${key}"]`)) return;
+        if (key in this.payDrafts || this.payoutOf(sourceId, weekStart)) return;
+        delete this.payOpen[key];
+      }, 0);
+    },
+    payPress(key) {
+      _pay.press = key;
+      window.addEventListener('pointerup', () => setTimeout(() => { if (_pay.press === key) _pay.press = ''; }, 0), { once: true });
+    },
+    // Escape in an opened row with nothing typed shuts it and gives the focus back to its "Pay out".
+    payEscape(sourceId, weekStart, ev) {
+      const key = this.payKey(sourceId, weekStart);
+      if (!this.payOpen[key] || key in this.payDrafts || this.payoutOf(sourceId, weekStart)) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      delete this.payOpen[key];
+      this.$nextTick(() => document.querySelector(`[data-testid="pay-open"][data-row="${key}"]`)?.focus());
     },
     payType(sourceId, weekStart, i, text) {
       _pay.editing = this.payKey(sourceId, weekStart) + ':' + i;
@@ -3892,8 +3939,7 @@ function app() {
       }
       return _pay.marks[sourceId + '|' + weekStart] || [];
     },
-    // Everything the cell of a row draws, from the row's state and the answer the server gave for it. The Weeks row
-    // and the "Payouts waiting" form read the same thing, so they cannot drift apart.
+    // Everything the cell of a row of Weeks draws, from the row's state and the answer the server gave for it.
     payRow(sourceId, weekStart) {
       const src = this.sourceById(sourceId) || {};
       const key = this.payKey(sourceId, weekStart);
@@ -3954,6 +4000,8 @@ function app() {
         ? { id: key, fx_cost_eur: ans.fx_cost_eur, billed_eur: ans.billed_eur } : null;
       const showEph = usable && (!asks || draft || touched) && (!asks || complete) && ans.minutes > 0;
       const status = this.settingsStatus['pay-' + key] || '';
+      // shut: no payout, no draft and not opened by "Pay out". Shutting hides the cell; it never clears a draft.
+      const shut = !p && !draft && !this.payOpen[key];
       const fx = { show: lastNonEur, open: false, text: '', conv: '', key, typed: eurTyped && !eurBad, value: eurValue, bad: eurBad };
       if (lastNonEur) {
         const known = usable && complete && ans.amount_eur !== null && ans.amount_eur !== undefined;
@@ -3962,10 +4010,10 @@ function app() {
         fx.conv = known ? '= ' + this.fmtMoney(ans.amount_eur) : '';
       }
       return {
-        key, sid: sourceId, week: weekStart, label, p, draft, n, lines: shown, fx, chip, chipAt: n === 1 ? 1 : n - 1,
-        wide: shown.some(l => l.mark.length > 1),
-        gap, gapText: gap !== null ? this.payGapLabel(gap, ans.gap_currency) : '', gapCls: gap !== null && gap < 0 ? 'deficit' : 'surplus',
-        showEph, ephText: showEph ? (ans.amount_eur !== null && ans.amount_eur !== undefined ? this.fmtMoney(this._r2(ans.amount_eur / (ans.minutes / 60))) : 'no rate') : '',
+        key, sid: sourceId, week: weekStart, label, p, draft, n, lines: shown, fx, chip: shut ? null : chip, chipAt: n === 1 ? 1 : n - 1,
+        wide: shown.some(l => l.mark.length > 1), shut,
+        gap: shut ? null : gap, gapText: gap !== null ? this.payGapLabel(gap, ans.gap_currency) : '', gapCls: gap !== null && gap < 0 ? 'deficit' : 'surplus',
+        showEph: showEph && !shut, ephText: showEph ? (ans.amount_eur !== null && ans.amount_eur !== undefined ? this.fmtMoney(this._r2(ans.amount_eur / (ans.minutes / 60))) : 'no rate') : '',
         noHours: !!p && !draft && p.blocks === 0,
         confirm: asks, canConfirm: asks && complete && fresh && status !== 'busy', canDelete: !!p && !draft,
         status, need: asks && ready, fresh, sig, body,
@@ -4039,7 +4087,7 @@ function app() {
       };
       if (c.fx.show && c.fx.typed) body.eur_amount = c.fx.value;
       const rect = btn ? btn.getBoundingClientRect() : null;   // the button is gone when the coins fly
-      const tail = btn && btn.closest ? btn.closest('.wk-tail') : null;   // only a row of Weeks has one: "Payouts waiting" gets no seal
+      const tail = btn && btn.closest ? btn.closest('.wk-tail') : null;
       const emptyChain = !((this.sourceById(sourceId) || {}).chain || []).length;
       this._setStatus(st, 'busy');
       return this._queued('payout', async () => {
@@ -4049,11 +4097,12 @@ function app() {
           await this.reloadFlData();   // the draft goes once the saved payout is here: the fields never go blank in between
           this._payDrop(c.key);
           delete this.payPrev[c.key];
+          delete this.payOpen[c.key];   // paid now: a Delete later leaves it shut
           if (this.worthOpen === c.key) this.worthOpen = null;
           this._setStatus(st, 'saved');
           const mine = this.payoutOf(sourceId, weekStart);
-          // one coin per 100 euros that landed; the glint says the payout beat the week's estimate. In Weeks the seal
-          // drops them where it lands; anywhere else (or when there is no seal) they fly from the button. The seal starts
+          // one coin per 100 euros that landed; the glint says the payout beat the week's estimate. The seal drops them
+          // where it lands; when there is no seal (reduced motion aside) they fly from the button. The seal starts
           // here, before the sources are read again, so the badge never shows for a moment ahead of it.
           if (mine && rect) {
             const swapped = mine.currency !== mine.billed_currency;
@@ -4115,6 +4164,7 @@ function app() {
       const p = this.payoutOf(sourceId, weekStart), key = this.payKey(sourceId, weekStart);
       if (!p || key in this.payDrafts) return;
       const st = 'pay-' + key, src = this.sourceById(sourceId);
+      const focused = !!document.activeElement?.closest?.('.wk-tail');   // Delete pressed from the keyboard keeps the focus in the row
       this._setStatus(st, 'busy');
       return this._queued('payout', async () => {
         try {
@@ -4123,6 +4173,8 @@ function app() {
           await this.reloadFlData();
           this._setStatus(st, 'saved');
           this.showToast(`Payout deleted — ${this.weekId(weekStart)} ${src ? src.name : ''}`.trim(), 'neutral', { label: 'Undo', run: () => this.payUndelete(p) });
+          // the row is shut again: its "Pay out" takes the focus Delete had
+          if (focused) this.$nextTick(() => document.querySelector(`[data-testid="pay-open"][data-row="${key}"]`)?.focus());
         } catch (e) { this.error = e.message; this._setStatus(st, 'error'); }
       });
     },
@@ -4196,10 +4248,9 @@ function app() {
     payGapLabel(gap, currency) {
       return (gap < 0 ? '-' : '+') + this.fmtMoney(Math.abs(gap), currency, Number.isInteger(gap) ? 0 : 2);
     },
-    // ---------- Payouts waiting (the Freelance card of the page where days are logged) -----------------
-    // One entry per week that is over, has blocks of a source and no payout of it, newest first (the same weeks
-    // as the "awaiting a payout" count of the Freelance tab). A week with blocks of several sources has a chip
-    // per source and names the source on it.
+    // ---------- Payouts waiting (the chip of the Freelance card of Days) -----------------
+    // One entry per source and week that is over, has blocks of the source and no payout of it, newest first. Weeks marks
+    // these rows from the same list (daysWeeks), so the chip's count and the rows cannot disagree.
     payWaitList() {
       const today = this.todayIso();
       const seen = new Map();
@@ -4212,46 +4263,20 @@ function app() {
         w.minutes += (b.counted_minutes ?? b.minutes); w.amount += b.amount || 0; w.blocks.push(b);
       }
       const order = this.sources.map(s => s.id);
-      const crowd = {};
-      for (const w of seen.values()) crowd[w.week] = (crowd[w.week] || 0) + 1;
       return [...seen.values()]
-        .filter(w => this.sourceById(w.source_id) && (!this.payoutOf(w.source_id, w.week) || this.payWait.leaving.includes(w.key)))
-        .sort((a, b) => (a.week < b.week ? 1 : a.week > b.week ? -1 : order.indexOf(a.source_id) - order.indexOf(b.source_id)))
-        .map(w => {
-          const src = this.sourceById(w.source_id);
-          return { ...w, currency: src.currency, src, hours: this._r2(w.minutes / 60), estimate: this._r2(w.amount),
-            label: this.weekId(w.week) + (crowd[w.week] > 1 ? ' ' + src.name : ''),
-            title: `${this.fmtHours(w.minutes / 60)} \u00b7 ${this.fmtMoney(this._r2(w.amount), src.currency)} billed`,
-            leaving: this.payWait.leaving.includes(w.key) };
-        });
+        .filter(w => this.sourceById(w.source_id) && !this.payoutOf(w.source_id, w.week))
+        .sort((a, b) => (a.week < b.week ? 1 : a.week > b.week ? -1 : order.indexOf(a.source_id) - order.indexOf(b.source_id)));
     },
-    payWaitShown() { return this.payWaitList().slice(0, 6); },
-    payWaitMore() { return Math.max(0, this.payWaitList().length - 6); },
-    // The week picked: the one chosen, else the newest.
-    payWaitSelected() {
-      const list = this.payWaitList().filter(w => !w.leaving);
-      return list.find(w => w.key === this.payWait.sel) || list[0] || null;
-    },
-    payWaitPick(w) { this.payWait.sel = w.key; },
-    // Confirming goes through the Weeks page's own path (payConfirm: same legs, same checks, same errors). On success
-    // the coins fly from the button, the chip leaves and the next week is picked.
-    async payWaitSave(btn) {
-      const w = this.payWaitSelected();
-      if (!w || this.payWait.busy) return;
-      this.payWait.busy = true;
-      try {
-        const live = this.payWaitList().filter(x => !x.leaving);
-        const at = live.findIndex(x => x.key === w.key);
-        await this.payConfirm(w.source_id, w.week, btn);
-        if (!this.payoutOf(w.source_id, w.week)) return;  // not ready or refused: the status beside the button says so
-        const next = live[at + 1] || live[at - 1] || null;
-        this.payWait.sel = next ? next.key : '';
-        if (!this._reduced()) {
-          this.payWait.leaving = [...this.payWait.leaving, w.key];
-          await new Promise(r => setTimeout(r, 280));
-          this.payWait.leaving = this.payWait.leaving.filter(k => k !== w.key);
-        }
-      } finally { this.payWait.busy = false; }
+    // The chip opens Weeks on the Freelance side with every waiting row in view: their sources ticked, and the year
+    // of their blocks (every year when they span several).
+    async payWaitOpen() {
+      const list = this.payWaitList();
+      this._daysSourcesReady();
+      for (const id of new Set(list.map(w => w.source_id))) if (!this.daysSources.includes(id)) this.daysSources = [...this.daysSources, id];
+      const years = new Set(list.flatMap(w => w.blocks.map(b => b.date.slice(0, 4))));
+      if (this.daysYear !== 'all') this.daysYear = years.size === 1 ? [...years][0] : 'all';
+      this.daysMode = 'freelance';
+      await this.go('days');
     },
 
     // The payouts of the week of the day open in Log (its ⚡ card shows them read-only).
@@ -4498,6 +4523,51 @@ function app() {
         add('Latest end', late.end_time, late.date);
       }
       return rows;
+    },
+    // The Records as shown: two lines (the longest day and the longest streak, or the first two that
+    // exist) until "All records" is pressed.
+    anRecordsShown() {
+      const rows = this.anRecords();
+      if (this.anRecAll || rows.length <= 2) return rows;
+      const first = ['Longest day', 'Longest positive streak'].map(l => rows.find(r => r.label === l)).filter(Boolean);
+      return [...first, ...rows.filter(r => !first.includes(r))].slice(0, 2);
+    },
+    // The panel beside the chart shows the side the pill chose; with no income source it is Employee.
+    anFreelanceSide() { return this.hasFreelance() && this.daysMode === 'freelance'; },
+
+    // The Export menu (a WAI-ARIA menu button). Closed by Escape, Tab, a click outside or a choice.
+    _anExpItems() { return [...(this.$refs.anExpMenu?.querySelectorAll('[role=menuitem]') || [])]; },
+    anExpOpen(at) {
+      this.anExp = true;
+      this.$nextTick(() => { const it = this._anExpItems(); (at === 'last' ? it[it.length - 1] : it[0])?.focus(); });
+    },
+    anExpToggle(byKeyboard) {
+      if (this.anExp) this.anExpClose(false); else if (byKeyboard) this.anExpOpen('first'); else this.anExp = true;
+    },
+    anExpClose(focusButton) {
+      this.anExp = false;
+      if (focusButton) this.$nextTick(() => this.$refs.anExpBtn?.focus());
+    },
+    anExpBtnKey(ev) {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); this.anExpOpen('first'); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); this.anExpOpen('last'); }
+      else if (ev.key === 'Escape' && this.anExp) { ev.preventDefault(); ev.stopPropagation(); this.anExpClose(true); }
+    },
+    anExpKey(ev) {
+      const it = this._anExpItems(), i = it.indexOf(document.activeElement);
+      const go = n => { ev.preventDefault(); it[(n + it.length) % it.length]?.focus(); };
+      if (ev.key === 'ArrowDown') go(i + 1);
+      else if (ev.key === 'ArrowUp') go(i - 1);
+      else if (ev.key === 'Home') go(0);
+      else if (ev.key === 'End') go(it.length - 1);
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.anExpClose(true); }
+      else if (ev.key === ' ') { ev.preventDefault(); document.activeElement?.click(); }
+    },
+    // Tab (or a click) that takes the focus out of the open menu closes it, without stealing the focus back.
+    anExpFocusOut(ev) {
+      const to = ev.relatedTarget;
+      if (to && (this.$refs.anExpMenu?.contains(to) || this.$refs.anExpBtn === to)) return;
+      if (to) this.anExp = false;
     },
 
     // =====================================================================
@@ -4830,22 +4900,26 @@ function app() {
       if (cell && cell.dataset.date) { this.hmTip.show = false; this.openDayInLog(cell.dataset.date); }
     },
 
-    // ISO-8601 week number for a given date.
-    isoWeekNumber(y, mo, dom) {
-      const d = new Date(Date.UTC(y, mo, dom));
-      const day = (d.getUTCDay() + 6) % 7;
-      d.setUTCDate(d.getUTCDate() - day + 3);
-      const firstThu = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
-      const firstDay = (firstThu.getUTCDay() + 6) % 7;
-      firstThu.setUTCDate(firstThu.getUTCDate() - firstDay + 3);
-      return 1 + Math.round((d - firstThu) / (7 * 86400000));
+    // The legend of the year shown: only the colours that are on its grid, in a fixed order. An empty
+    // day is not a colour, so it never has an item.
+    hmLegend() {
+      const hm = this.heatmapCells();
+      if (!hm) return [];
+      const seen = new Set();
+      for (const c of hm.cells) if (c.type === 'day') for (const k of c.cls.split(' ')) seen.add(k);
+      const items = this.hmMode === 'freelance' && this.hasFreelance()
+        ? [['hm-fl-1', 'hm-fl hm-fl-1', 'under 1h'], ['hm-fl-2', 'hm-fl hm-fl-2', '1–2h'],
+           ['hm-fl-3', 'hm-fl hm-fl-3', '2–4h'], ['hm-fl-4', 'hm-fl hm-fl-4', '4h and more']]
+        : [['hm-surplus', 'hm-surplus', 'Surplus'], ['hm-deficit', 'hm-deficit', 'Deficit'],
+           ['hm-neutral', 'hm-neutral', 'On target'], ['hm-vacation', 'hm-vacation', 'Vacation'],
+           ['hm-sick', 'hm-sick', 'Sick'], ['hm-holiday', 'hm-holiday', 'Holiday'], ['hm-flex', 'hm-flex', 'Flex'],
+           ['hm-partial', 'hm-partial-swatch', 'Partial'], ['hm-ghost', 'hm-ghost hm-ghost-vacation', 'Planned']];
+      return items.filter(([k]) => seen.has(k)).map(([, cls, label]) => ({ cls, label }));
     },
 
     // Year-at-a-glance heatmap cells for the selected year.
     // Returns { cells, colTemplate } where day cells have { key, type:'day', date, row, col, cls, title, weekend },
-    // month label cells have { key, type:'label', label, row:8, col }, and week number cells have
-    // { key, type:'week', label, row:9, col } — a week split across a month boundary gets the same
-    // ISO week number on both sides.
+    // and month label cells have { key, type:'label', label, row:8, col }.
     heatmapCells() {
       if (!this.entries.length && !this.blocks.length) return null;
       const year = parseInt(
@@ -4900,15 +4974,6 @@ function app() {
       // Month label cells at the first column of each month
       for (let mo = 0; mo < 12; mo++) {
         cells.push({ key: `label-${mo}`, type: 'label', label: MONTH_NAMES[mo], row: 8, col: monthStartCol[mo], cls: '', style: '', title: '', weekend: false });
-      }
-
-      // Week number cells, one per non-gap column, below the month labels
-      for (let mo = 0; mo < 12; mo++) {
-        for (let w = 0; w < weeksInMonth[mo]; w++) {
-          const day = rawDays.find(d => d.month === mo && d.week === w);
-          const col = monthStartCol[mo] + w;
-          cells.push({ key: `week-${col}`, type: 'week', label: this.isoWeekNumber(year, mo, day.dom), row: 9, col, cls: '', style: '', title: '', weekend: false });
-        }
       }
 
       // Day cells — the employee's day, or (the switch) the freelance hours of the day
@@ -5158,7 +5223,6 @@ function app() {
       box.style.setProperty('--tick-h', link.offsetHeight + 'px');
     },
     settingsSections(group = this.settingsGroup) { return this.SETTINGS_SECTIONS.filter(s => s.group === group); },
-    settingsGroupLabel() { return this.SETTINGS_GROUPS.find(g => g.id === this.settingsGroup)?.label || ''; },
     // What the Freelance group shows that the config does not carry: the sources, the year's
     // tax inputs and the ECB rate (asked for here because this view shows it).
     loadSettingsGroupData() {
@@ -5778,6 +5842,12 @@ function app() {
       const amount = Math.round(rate * this.flFormHours() * 100) / 100;
       return { amount, currency, rate };
     },
+    // The button says what the block will bill: "+ Add block · $95.00" (the source's currency, the number format of Settings).
+    flSubmitLabel() {
+      const verb = this.flForm.id ? 'Save block' : '+ Add block';
+      const p = this.flFormHours() > 0 ? this.flFormPreview() : null;
+      return p && Number.isFinite(p.amount) ? `${verb} · ${this.fmtMoney(p.amount, p.currency)}` : verb;
+    },
     flFormValid() {
       return !!this.flForm.source_id && this.flFormHours() > 0 && this.flFormHours() <= 24 && !!this.form.date;
     },
@@ -6368,8 +6438,8 @@ function app() {
     taxOrigin() {
       const t = this.taxForm;
       if (!t) return '';
-      if (t.is_default) return `${this.taxYear} has no values of its own yet — these are the defaults. Change one and they become ${this.taxYear}'s.`;
-      if (t.inherited_from) return `${this.taxYear} has no values of its own — using ${t.inherited_from}'s. Change one and it gets its own.`;
+      if (t.is_default) return `${this.taxYear} has no values of its own yet: these are the defaults.`;
+      if (t.inherited_from) return `${this.taxYear} has no values of its own: using ${t.inherited_from}’s.`;
       return `${this.taxYear}'s own values.`;
     },
     saveTaxYear(opts = {}) { return this._queued('taxes', () => this._saveTaxYear(opts)); },
@@ -6520,7 +6590,27 @@ function app() {
     // Spain's tax module is the one with brackets, the RETA and the quarterly 130; every other country
     // has the Simple one (a share of every payment set aside).
     isSpain() { return (this.settingsForm.country || 'ES') === 'ES'; },
-    fl130Total() { return this.flSummary ? Math.round(this.flSummary.quarters.reduce((s, q) => s + q.payment, 0) * 100) / 100 : 0; },
+    // The 130's rail: a card for each quarter with something in it, and one chip ("Q1 · Q2 nothing") where the
+    // first quarter with nothing falls. Nothing is no hours, no income and nothing to pay.
+    flRail() {
+      const qs = this.flSummary?.quarters || [];
+      const nothing = q => !q.hours && !q.gross_eur && !q.payment;
+      const label = qs.filter(nothing).map(q => q.label).join(' · ') + ' nothing';
+      const out = [];
+      let chip = false;
+      for (const q of qs) {
+        if (!nothing(q)) out.push({ key: 'q' + q.quarter, none: false, q });
+        else if (!chip) { chip = true; out.push({ key: 'none', none: true, label }); }
+      }
+      return out;
+    },
+    // The foot of the page: the rules the figures follow and the one "check with an adviser".
+    flFoot() {
+      const f = this.flSummary?.projection?.figures;
+      if (!f) return '';
+      const rules = this.isSpain() ? `${f.fiscal_year} rules, ${f.region}` : 'a share of every payment set aside, no brackets';
+      return `${rules} · estimate: check with an adviser`;
+    },
     // The projection's two inputs live in the config; editing them here saves them.
     async flSaveProjection() {
       const body = { freelance_hours_per_week: Number(this.settingsForm.freelance_hours_per_week) || 0, freelance_days_off: Number(this.settingsForm.freelance_days_off) || 0 };
@@ -6602,6 +6692,12 @@ function app() {
         }
       }
       this.calcRun(this.calc.mode, true);
+    },
+    // What the folded assumptions say, from the live values and in the number format of Settings.
+    calcAssumeLabel() {
+      const c = this.calc;
+      const days = Number(c.billable_days) || 0;
+      return `Assumptions · ${c.currency} · ${this.fmtPlain(days)} day${days === 1 ? '' : 's'} · ${this.fmtPlain(Number(c.hours_per_day) || 0)} h`;
     },
     calcFxTyped() { this.calc.fx_source = 'typed by hand'; this.calcRun(this.calc.mode); },
     // The money fields show the same grouping as the results until one gets focus, and then the number

@@ -139,6 +139,7 @@ class TestDrafting:
         mon, tue, wed = _next_week_days()
         _open_plan(page, base_url, mon)
         page.locator(".plan-type.flex").click()
+        page.get_by_role("button", name="+ Add note").click()
         page.locator(".plan-note").fill("conference")
         # the brush (type, note) sits beside the calendar now, so filling it no longer scrolls the
         # days into view: the mouse needs them on screen

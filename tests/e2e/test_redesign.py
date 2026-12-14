@@ -131,8 +131,7 @@ class TestDashboard:
             "() => document.querySelector('.hero-num')?.innerText === '+1.00h'", timeout=5000
         )
         assert "since" in page.locator(".hero-label").inner_text()
-        assert today.strftime("%a") in page.locator(".today-chip").inner_text()
-        assert page.locator(".chip").count() == 3
+        assert page.locator(".chip").count() == 1  # This month; the week lives in the strip
         assert page.locator(".traj-line").count() == 1
         assert "by Dec 31" in (page.locator(".traj-wrap").get_attribute("aria-label") or "")
         # the strip: Monday's bar carries the surplus colour, the day opens in Log
@@ -343,6 +342,7 @@ class TestDaysTable:
         )
         page.goto(f"{base_url}/#weeks")
         page.wait_for_selector(".days-table .week-sep", timeout=5000)
+        page.get_by_role("button", name="Search notes").click()
         page.locator(".notes-search").fill("madrid")
         page.wait_for_function(
             "() => document.querySelectorAll('.days-table .day-row').length === 1", timeout=3000

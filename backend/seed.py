@@ -547,7 +547,7 @@ def _add_sample_payouts(
     """A few payouts over the sample weeks, each saved as a chain of legs through its source's
     chain: the dollar client pays one week above its estimate and one exactly, the euro one pays
     a week below. The first leg is the estimate plus the difference, typed; the next ones are
-    worked out from the leg before. The latest finished week stays unpaid, so "awaiting payout"
+    worked out from the leg before. The latest finished week stays unpaid, so "payouts waiting"
     has something to show. Invented amounts. A source whose chain is not the sample one (someone
     changed it) gets no payouts."""
     usd, eur = sources[0], sources[1]

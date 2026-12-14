@@ -117,6 +117,7 @@ def test_a_vacation_day_has_no_dashes_on_line_2(page, base_url, days):
 def test_the_note_search_still_highlights_on_a_phone(page, base_url, days):
     worked, _ = days
     _open_days(page, base_url, PHONE)
+    page.get_by_role("button", name="Search notes").click()
     page.fill("input.notes-search", "dentist")
     marked = page.locator(f"#day-row-{worked} td.day-sub mark")
     expect(marked).to_have_count(1)
@@ -183,6 +184,13 @@ def test_the_range_card_follows_the_chart_on_a_phone(page, base_url, days):
 
 
 def test_the_years_table_fits_a_phone(page, base_url, days):
+    # the table is drawn from two years of data on
+    with httpx.Client(base_url=base_url) as c:
+        r = c.post(
+            "/api/entries",
+            json={"date": f"{int(days[0][:4]) - 1}-06-01", "day_type": "vacation"},
+        )
+        assert r.status_code == 201, r.text
     page.set_viewport_size(PHONE)
     page.goto(f"{base_url}/#year")
     page.wait_for_selector(".an-years", timeout=5000)

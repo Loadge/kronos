@@ -227,10 +227,20 @@ def _save(base: str, w: dict, legs: list[dict], week=W45, **extra) -> dict:
     )
 
 
+# A payout row with no payout and no draft is shut behind "Pay out" (tests/e2e/test_less_weeks_days.py proves that).
+# The tests of the cell itself want every row open, as if "Pay out" had been pressed on each and never left: the
+# page's map of opened rows answers yes for every row.
+OPEN_PAY_ROWS = (
+    "() => { Alpine.$data(document.querySelector('main')).payOpen ="
+    " new Proxy({}, { get: (t, k) => typeof k === 'string' && k.includes('|') }); }"
+)
+
+
 def _open_weeks(page, base: str) -> None:
     page.goto(f"{base}/#weeks")
     page.wait_for_selector(".page-head .hm-switch")
     _app(page, "d.daysYear = 'all';")
+    page.evaluate(OPEN_PAY_ROWS)
     page.locator(".page-head .hm-switch button").nth(1).click()
     page.wait_for_selector("[data-testid='days-freelance']")
 
@@ -830,56 +840,6 @@ def test_delete_removes_the_payout_and_undo_brings_it_back_with_its_legs(page, c
     expect(page.get_by_test_id("days-fl-total")).to_contain_text("€894.76")  # and the payout again
 
 
-# ── (n) Payouts waiting ───────────────────────────────────────────────────────
-
-
-def test_payouts_waiting_is_the_same_cell_and_its_button_confirms(page, chain_url):
-    w = _world(chain_url, days=("2026-11-03", "2026-10-27"))
-    # W45 from its Weeks row
-    _open_weeks(page, chain_url)
-    _amounts(_row(page)).nth(0).fill("999")
-    expect(_amounts(_row(page)).nth(1)).to_have_value("894.76")
-    _confirm(_row(page)).click()
-    _wait_for(chain_url, lambda p: len(p) == 1, "the row saves")
-    # W44 from the form of the page where days are logged
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    chips = page.get_by_test_id("pay-wait-chip")
-    expect(chips).to_have_text(["W44"])
-    form = page.locator(".fl-wait-form")
-    amounts = form.get_by_test_id("pay-amount")
-    expect(amounts).to_have_count(2)
-    expect(amounts.nth(0)).to_have_value("2029.5")
-    expect(amounts.nth(1)).to_have_value("1816.6")  # at W44's 1.1172
-    amounts.nth(0).fill("999")
-    expect(amounts.nth(1)).to_have_value("894.2")  # 999 / 1.1172
-    button = page.get_by_test_id("pay-wait-save")
-    expect(button).to_have_text("Confirm")
-    expect(button).to_be_enabled()
-    assert len(page.wire.saves) == 1  # the Weeks row's POST: typing here saved nothing
-    assert len(_payouts(chain_url)) == 1
-    button.click()
-    both = _wait_for(chain_url, lambda p: len(p) == 2, "the form saves")
-    row, wait = (next(p for p in both if p["week_start"] == wk) for wk in (W45, W44))
-    assert _legs(row) == [("Stripe", 999.0, True), ("Deutsche Bank", 894.76, False)]
-    assert _legs(wait) == [("Stripe", 999.0, True), ("Deutsche Bank", 894.2, False)]
-    assert row["source_id"] == wait["source_id"] == w["src"]
-    expect(page.locator("[data-testid=pay-wait]")).to_have_count(0)  # the week left the list
-
-
-def test_the_waiting_form_has_no_save_without_a_ready_row(page, chain_url):
-    _world(chain_url, chain=())
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    button = page.get_by_test_id("pay-wait-save")
-    expect(button).to_be_disabled()
-    page.locator(".fl-wait-form select.payacct").select_option(label="Deutsche Bank")
-    expect(button).to_be_enabled()
-    button.click()
-    _wait_for(chain_url, lambda p: len(p) == 1, "saved")
-    expect(page.locator("[data-testid=pay-wait]")).to_have_count(0)
-
-
 # ── (o) the old shape never goes out ──────────────────────────────────────────
 
 
@@ -1117,33 +1077,6 @@ def test_zero_is_not_an_amount(page, chain_url):
     first.fill("0")
     expect(first).to_have_class(re.compile(r"\bbad\b"))
     expect(_confirm(row)).to_be_disabled()
-
-
-def test_the_waiting_form_stays_on_its_week_when_the_save_fails(page, chain_url):
-    _world(chain_url, days=("2026-11-03", "2026-10-27"))
-    page.route(
-        "**/api/freelance/payouts",
-        lambda route: (
-            route.fulfill(status=500, json={"detail": "boom"})
-            if route.request.method == "POST"
-            else route.continue_()
-        ),
-    )
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    form = page.locator(".fl-wait-form")
-    amounts = form.get_by_test_id("pay-amount")
-    amounts.nth(0).fill("999")
-    expect(amounts.nth(1)).to_have_value("894.76")
-    button = page.get_by_test_id("pay-wait-save")
-    expect(button).to_be_enabled()
-    button.click()
-    expect(form.locator(".wk-status")).to_have_text("not saved")
-    chip = page.locator("[data-testid=pay-wait-chip][data-week='2026-11-02']")
-    expect(chip).to_have_attribute("aria-checked", "true")  # the same week is still picked
-    expect(amounts.nth(0)).to_have_value("999")  # and its draft is still in the fields
-    expect(button).to_be_enabled()
-    assert _payouts(chain_url) == []
 
 
 def test_a_preview_that_always_fails_is_asked_twice_and_no_more(page, chain_url):
@@ -1411,7 +1344,7 @@ def test_each_source_line_of_a_week_has_its_own_badge_and_the_week_tag_follows(p
     tag = page.locator(f"tr.wk-row#wk-{W45} .wk-main .wk-tag")
     expect(acme.get_by_test_id("pay-confirm")).to_have_count(1)
     expect(other.get_by_test_id("pay-confirm")).to_have_count(1)
-    expect(tag).to_have_text("estimated")
+    expect(tag).to_have_count(0)  # a week with nothing paid carries no badge
     expect(acme.get_by_test_id("pay-confirm")).to_be_enabled()
     acme.get_by_test_id("pay-confirm").click()
     expect(acme.locator(".wk-tag")).to_have_text("paid out")
@@ -1427,33 +1360,6 @@ def test_each_source_line_of_a_week_has_its_own_badge_and_the_week_tag_follows(p
     expect(acme.locator(".wk-tag")).to_have_count(0)
     expect(tag).to_have_text("part paid out")
     assert side and w
-
-
-def test_a_draft_typed_in_payouts_waiting_is_the_one_of_the_weeks_row(page, chain_url):
-    w = _world(chain_url, days=("2026-11-03", "2026-10-27"))
-    key = f"{w['src']}|{W45}"
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    form = page.locator(".fl-wait-form")
-    amounts = form.get_by_test_id("pay-amount")
-    amounts.nth(0).fill("999")
-    expect(amounts.nth(1)).to_have_value("894.76")
-    expect(form.get_by_test_id("pay-discard")).to_have_count(1)
-    _open_weeks(page, chain_url)  # the same figures in the Weeks row
-    row = _row(page)
-    expect(_amounts(row).nth(0)).to_have_value("999")
-    expect(_amounts(row).nth(1)).to_have_value("894.76")
-    page.reload()  # and it survives a reload there
-    _open_weeks(page, chain_url)
-    expect(_amounts(_row(page)).nth(0)).to_have_value("999")
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    amounts = page.locator(".fl-wait-form").get_by_test_id("pay-amount")
-    expect(amounts.nth(0)).to_have_value("999")
-    page.locator(".fl-wait-form").get_by_test_id("pay-discard").click()
-    expect(amounts.nth(0)).to_have_value("2029.5")
-    _stored_without(page, key)
-    assert page.wire.saves == []
 
 
 def test_with_reduced_motion_the_arrow_and_confirm_have_no_animation_or_transition(page, chain_url):
@@ -1745,25 +1651,6 @@ def test_with_reduced_motion_no_seal_is_made_and_the_badge_is_there_when_saved(p
     got = page.evaluate("window.__seal")
     assert got["seals"] == [] and got["coins"] == []
     assert page.locator(".seal").count() == 0 and page.locator(".coin-fly").count() == 0
-
-
-def test_payouts_waiting_has_no_seal_and_its_coins_fly_from_its_button(page, chain_url):
-    _world(chain_url)
-    page.goto(f"{chain_url}/#days")
-    page.wait_for_selector("[data-testid=pay-wait]")
-    amounts = page.locator(".fl-wait-form").get_by_test_id("pay-amount")
-    amounts.nth(0).fill("999")
-    expect(amounts.nth(1)).to_have_value("894.76")
-    button = page.get_by_test_id("pay-wait-save")
-    expect(button).to_be_enabled()
-    _watch_seals(page)
-    button.click()
-    page.wait_for_function("() => window.__seal.coins.length >= 9")
-    _wait_for(chain_url, lambda p: len(p) == 1, "saved")
-    expect(page.locator("[data-testid=pay-wait]")).to_have_count(0)  # the week left the list
-    got = page.evaluate("window.__seal")
-    assert got["seals"] == [] and _bursts(got["coins"]) == [9], got
-    assert page.locator(".seal").count() == 0
 
 
 def _spy_toasts(page) -> None:
