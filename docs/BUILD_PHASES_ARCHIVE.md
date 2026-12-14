@@ -1294,6 +1294,44 @@ The two rules carry the date they start on, like the daily target. When the clie
 
 **Commits.** `5eade17`
 
+## Phase 73 — Less is more
+
+**Why.** After Phase 72 rebuilt Tasks with the lessons of "less is more" (jakub.kr), every other page was shot at 1280 and 375px and read for what is said twice, what competes with the main figure and what could wait behind one control. Nothing new was added: each of the 32 changes removes, merges or hides something. Validated by Miguel on INT on 2026-12-14, with PROD still his to press.
+
+**Decisions (Miguel, interactive mockup of 2026-12-07).** 32 changes chosen, 5 left as they are.
+- Dashboard. The "This week" card, the streak line, the "Milestone" toast and "· 8h a day" are gone. "vs last year" is one line under the total. The head keeps only the dial chip ("Day 341 · 24 left"). The Freelance band hides "Paid out" while it is empty.
+- Tab switch. The fade of the page is gone, because a tab switch is the most repeated action of the app. The brass line still slides.
+- Weeks. A payout row is shut until "Pay out" is pressed. The ESTIMATED badge and "awaiting payout" are gone: only a paid row carries a badge. A week says its day count only when it is not a full week. Search is an icon.
+- Days. "Payouts waiting" is one chip that opens Weeks, so a payout is no longer confirmed from Days. The amount is in the button ("+ Add block · $95.00"). A legend shows only the colours present.
+- Freelance. The calculator shows three results and folds its assumptions and its breakdown. In Modelo 130, quarters with nothing fold into one chip. "check with an adviser" is said once, at the foot.
+- Year. Four figures of the chosen side and the rest behind "More". One "Export" menu in place of four buttons. Records fold to two, and "Reset zoom" shows only while zoomed. The week numbers are gone.
+- Plan. Two cards (Balance and Drafted) and a "+ Add note" opener.
+- Settings. A hint under a setting is a "?", except a warning. The Fun zone has one line per action.
+- Year dial. Sound is a speaker icon.
+- Left as they are: the sources filter and the Selected card of Weeks, "Save as template" and "Log multiple days…" in Days, the two hint lines of Plan, "Seed with sample data" in Settings, and the middle sub-dial of the year dial.
+
+**Decided while building.** The plan did not say these.
+- Weeks had no search key of its own, so "/" opens the search.
+- The week in progress also shows "Pay out". It is not counted in the chip of Days.
+- Year, on the Freelance side, shows Billed, Hours, the gross per hour and the after-tax per hour. Paid out, Estimated and Blocks are behind "More".
+- The year card of Freelance keeps six tiles (the mockup drew four): only "Gross" and "Keeps of each €" went.
+- A hint cut to one line lost its second sentence. Two losses are worth knowing: "Lowers the Renta, not the quarterly 130" (Start-up reduction) and "the rest of the IRPF, in the Renta" (Modelo 130).
+- The sub-index of Settings keeps its colour. What made it hard to read was a 250ms fade, which is gone.
+- The sound button of the dial is always named "Sound", and its state is `aria-pressed`.
+- Tried and withdrawn: lining up the labels of the two Plan cards, which sit 10px apart. The fix made a card taller than its content, which the geometry audit forbids.
+
+**How it was built.** In one day, in five lanes by page (Dashboard and dial, the payout row, Freelance, Year, Plan and Settings), each in its own worktree with its own port, and brought together on one branch. The tests that broke were the ones that crossed two lanes, and they only showed when the whole suite ran on the merged branch.
+
+**Known limits.**
+- Open for a decision: the hidden "kronos" egg still shows its Streaks panel; Freelance keeps its two CSV buttons while Year has the "Export" menu; "A dollar block" in Settings is a label with a "?" and no value.
+- Seen and left: the RETA label of Freelance takes two lines, and "This month" stands alone at half width on the Dashboard.
+- Not covered by a test: the "No rate reaches that net" state of the calculator, the shut payout row between 769 and 1279px, and Safari on a phone (only Chromium runs here).
+- The line "2025 to date" is tested and seen in the baseline of the Dashboard, not on real data.
+- Two tests of Year failed once in CI because another test had moved the settings on a shared worker. They now reset the settings first. The failure was not reproduced on Windows.
+- The version label was not bumped: it still reads 74.
+
+**Commits.** `7121a36`. A fault the first test run found on `master` went in before it, on its own: `e6ab956` (a section picked from the Settings index keeps the mark).
+
 ## Archiving a phase
 When Miguel confirms a phase is live: replace its block in `BUILD_PHASES.md` with one row in the
 "Done" table there, and add a summary here in the same docs commit (what was decided, what shipped,
