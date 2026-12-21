@@ -17,7 +17,7 @@ import re
 import httpx
 import pytest
 
-from .conftest import DEMO_NOW, HASH_OF, settled
+from .conftest import DEMO_NOW, HASH_OF, PLAN_NOW, settled
 
 pytestmark = pytest.mark.e2e
 
@@ -258,9 +258,12 @@ CARDS = """
 
 
 @pytest.fixture
-def planned(page, base_url):
-    """A Plan page with drafts of three types (one a half day) and a vacation budget."""
-    today = datetime.date.today()
+def planned(page, plan_url):
+    """A Plan page with drafts of three types (one a half day) and a vacation budget, on a
+    server and a browser that both think it is PLAN_NOW, so every draft is in this year."""
+    base_url = plan_url
+    page.clock.set_fixed_time(PLAN_NOW)
+    today = datetime.date.fromisoformat(PLAN_NOW[:10])
     monday = today + datetime.timedelta(days=7 - today.weekday())
     day = lambda n: (monday + datetime.timedelta(days=n)).isoformat()  # noqa: E731
     with httpx.Client(base_url=base_url) as c:

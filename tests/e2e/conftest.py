@@ -174,6 +174,8 @@ def stays(page, ms: float, why: str) -> None:
 
 BACKEND_DIR = Path(__file__).parent.parent.parent / "backend"
 DEMO_NOW = "2026-11-04T10:12:00+01:00"  # the day docs/demo/seed_demo.py was made for
+# A mid-year Wednesday: drafts a week or two ahead still fall in this year.
+PLAN_NOW = "2026-06-10T10:00:00+02:00"
 
 
 # httpx gives a server 5 seconds; a runner with eight workers has taken longer than that to answer a
@@ -344,6 +346,43 @@ def demo_url():
         run = {"cwd": str(repo_root), "env": env, "check": True, "capture_output": True}
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], **run)
         subprocess.run([sys.executable, "docs/demo/seed_demo.py"], **run)
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1"]
+            + ["--port", str(port), "--no-access-log"],
+            cwd=str(BACKEND_DIR),
+            env=env,
+        )
+        try:
+            _wait_for_server(port)
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def plan_url():
+    """An empty Kronos with "now" frozen on the server at PLAN_NOW, for the tests whose dates
+    must stay inside one year whatever the calendar says (the browser's clock is frozen by the
+    test). With the real clock, drafts a week ahead fall in January from late December."""
+    port = _find_free_port()
+    with tempfile.TemporaryDirectory() as data_dir:
+        env = {
+            **os.environ,
+            "KRONOS_DATA_DIR": data_dir,
+            "KRONOS_NOW": PLAN_NOW,
+            "KRONOS_FX_URL": "",
+            "PYTHONPATH": str(BACKEND_DIR),
+            "TZ": "Europe/Madrid",
+        }
+        env.pop("DATABASE_URL", None)
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=str(BACKEND_DIR.parent),
+            env=env,
+            check=True,
+            capture_output=True,
+        )
         proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1"]
             + ["--port", str(port), "--no-access-log"],
