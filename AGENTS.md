@@ -40,6 +40,29 @@ After big code changes, refresh the graph with `graft build` (deterministic,
 no API key, $0).
 <!-- graft:end -->
 
+## Commands and configuration
+
+```bash
+make install       # pip install -r requirements-dev.txt
+make migrate       # alembic upgrade head
+make seed          # populate DB with ~3 months of sample entries (idempotent)
+make run           # uvicorn dev server (--reload)
+make test          # pytest
+make lint          # ruff check + format --check
+make format        # ruff format + fix
+make e2e           # Playwright suite; excluded from `make test`
+make smoke         # read-only GET checks against a running instance
+make check         # lint + test + e2e
+```
+
+Python 3.12+. `pyproject.toml` configures ruff (line-length 100, target py312, double quotes, `extend-exclude` for the
+alembic versions, `ignore B008` for FastAPI's `Depends`) and pytest (`testpaths = "tests"`, `pythonpath = ["backend"]`).
+Env vars: `APP_PORT`, `TZ`, `KRONOS_DATA_DIR`, `DATABASE_URL`. The data is SQLite, and the app exposes
+`GET /api/backup` and `POST /api/restore` (Settings tab).
+
+After a phase lands, CI runs the e2e suite (it gates INT) and `smoke` after the deploy; for anything visual, look at
+INT yourself with `bin/kctl.py shot` before giving Miguel the URL.
+
 ## UI work
 
 Read `UI_GUIDE.md` before touching a template or `styles.css`, and `DESIGN.md` for the look. The guide fixes
@@ -64,8 +87,8 @@ this section is the same in every GitLab repo; only "This repo" at the end diffe
 2. **Default branch** (`master`; `main` in the portfolio): after the tests, **INT deploys by itself** at
    `https://<app>-int.<domain>`, the same build as PROD with its own port and data volume, never real data.
 3. **PROD is a manual job, pressed by Miguel.** An agent never presses it and never deploys PROD from a shell
-   for a repo that has a pipeline. A local `deploy.sh` is for debugging INT or for an emergency, and only
-   after asking.
+   for a repo that has a pipeline. A local `deploy.sh` is for debugging INT: run it without asking, never
+   against PROD.
 
 Rules:
 
@@ -87,10 +110,11 @@ Rules:
 The text of this section is the same in every repo; it lives in `ayuntamiento/canon/practicas.md`.
 
 - Reproduce a reported failure through the exact path the user triggers, fix it, and reproduce it again before saying it is fixed.
-- A bug Miguel finds gets a test that fails without the fix. New tests must be able to fail: plant a one-line bug and see them go red.
+- A bug Miguel finds gets a test that fails without the fix. New tests must be able to fail: add a one-line bug to the repo's `tests/plant.py`, run it and see them go red; the plant stays in its list.
 - End-to-end tests wait for a state, never for a fixed time.
 - Back up PROD before a change that touches stored data; afterwards read only, and compare with the backup.
 - A schema change is a numbered migration.
 - A UI rule that moves changes the project's guide in the same commit. A screen that moves updates its baseline in the same commit, after opening the picture.
 - One primary button look, and one formatter per kind of number.
 - Interface text is actions first, one short line each, or one conclusion.
+- A published product's README is for a visitor: what it does, in headlines and bullets, and a demo gif; the detail goes in `docs/`.
