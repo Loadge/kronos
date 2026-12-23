@@ -280,6 +280,9 @@ function app() {
     notesOpen: false,
     drActive: null,            // the ribbon handle being dragged: { kind, i, off }
     editingDate: null,
+    _formMark: '',             // the form as it was loaded for its day: anything else is unsaved work
+    _openedOn: '',             // the "today" of the last fresh form
+    _draftShown: false,        // the form holds a draft of its day
 
     // ---------- log calendar --------------------------------------------
     calYear: new Date().getFullYear(),
@@ -564,7 +567,10 @@ function app() {
           if (this.pdfModal.open)                     { this.pdfModal.open = false; return; }
           if (inInput)                                { e.target.blur(); return; }
           if (this.tab === 'log' && this.flForm.id)   { this.flCancelEdit(); return; }
-          if (this.tab === 'log' && this.editingDate) { this.openNewEntry({ keepMonth: true }); return; }
+          // today's entry is open by default: Escape only has something to leave on another day or on unsaved changes
+          if (this.tab === 'log' && this.editingDate && (this.editingDate !== this.todayIso() || !this.formUntouched())) {
+            this.openNewEntry({ keepMonth: true }); return;
+          }
           if (this.tab !== 'dashboard')               { this.go('dashboard'); return; }
           return;
         }
@@ -610,7 +616,9 @@ function app() {
       // the connection returns and every 10 minutes while visible. It only shows a pill:
       // the page never reloads by itself (the user may be typing).
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') this.checkForUpdate();
+        if (document.visibilityState !== 'visible') return;
+        this.checkForUpdate();
+        this._followToday();
       });
       window.addEventListener('online', () => this.checkForUpdate());
       setInterval(() => { if (document.visibilityState === 'visible') this.checkForUpdate(); }, 10 * 60 * 1000);
@@ -661,6 +669,7 @@ function app() {
     // =====================================================================
     async go(t) {
       if (this.tab === 'settings' && t !== 'settings') this.settingsFlush();
+      const toDays = t === 'log' && this.tab !== 'log';
       this.tab = t;
       // Mirror tab to URL hash without re-triggering hashchange
       const cur = location.hash.replace('#', '');
@@ -670,6 +679,7 @@ function app() {
       }
       this.error = null;
       this.notesQuery = '';
+      if (toDays && this._mayMoveDay()) this.openNewEntry();  // arriving at Days is arriving at today
       if (t === 'dashboard') await this.loadDashboard();
       else if (t === 'plan') await this.loadPlan();
       else if (t === 'log') this.loadDays(); // fire-and-forget: entries needed by calendar
@@ -2012,7 +2022,8 @@ function app() {
     // =====================================================================
     // `keepMonth`: the calendar stays where it was (a click on the day being edited, Escape), so
     // leaving an October day does not jump the calendar back to this month.
-    openNewEntry({ keepMonth = false } = {}) {
+    // `load`: false when the caller is about to put another day in the form.
+    openNewEntry({ keepMonth = false, load = true } = {}) {
       this.editingDate = null;
       this.notesOpen = false;
       const now = new Date();
@@ -2026,6 +2037,68 @@ function app() {
         breaks: [],
         leave_hours: null,
       };
+      this._openedOn = this.form.date;
+      this._draftShown = false;
+      this._markForm();
+      if (load && this.tab === 'log') this._loadDay().catch(e => { this.error = e.message; });
+    },
+
+    _markForm() { this._formMark = JSON.stringify(this.form); },
+    formUntouched() { return JSON.stringify(this.form) === this._formMark; },
+
+    // The page may change the day in the form only when neither card holds unsaved work: the
+    // freelance block is saved on the form's date too.
+    _mayMoveDay() {
+      const f = this.flForm;
+      return this.formUntouched() && !f.id && !f.notes && Number(f.hours) === 1
+        && f.start_time === '18:00' && f.end_time === '19:00';
+    },
+
+    // Fill a new form with what its day already has: the saved entry, or else the draft. Days
+    // works on today unless another day was asked for. The calendar stays put.
+    async _loadDay() {
+      const date = this.form.date;
+      const entry = await this._readEntry(date);
+      if (this.form.date !== date) return;  // another day took the form while this one was read
+      if (entry) this._openOver(entry);
+      else if (!this.editingDate && this.formUntouched()) this._fillDraft(date);
+    },
+    // The saved entry under whatever was typed while it was on its way: Save then updates it.
+    _openOver(entry) {
+      const mine = this.form, mark = JSON.parse(this._formMark);
+      const typed = Object.keys(mine).filter(k => JSON.stringify(mine[k]) !== JSON.stringify(mark[k]));
+      this._fillForm(entry);
+      // breaks added to the blank form join the saved ones, they do not replace them
+      for (const k of typed) this.form[k] = k === 'breaks' ? [...this.form.breaks, ...mine.breaks] : mine[k];
+    },
+    // The data changed under an open day (Undo): read it again, unless something is unsaved.
+    _rereadDay() {
+      if (!this.formUntouched()) return;
+      const date = this.form.date;
+      this.openNewEntry({ keepMonth: true, load: false });
+      this.form.date = date;
+      this._markForm();
+      this._loadDay().catch(e => { this.error = e.message; });
+    },
+
+    // The app left open (or asleep on the phone) past midnight moves on to the new day.
+    _followToday() {
+      if (this.tab !== 'log' || this._openedOn === this.todayIso()) return;
+      if (this.form.date === this._openedOn && this._mayMoveDay()) this.openNewEntry();
+    },
+
+    _fillTodayDraft() {
+      if (!this.editingDate && this.form.date === this.todayIso() && this.formUntouched()) this._fillDraft(this.form.date);
+    },
+    _fillDraft(dateStr) {
+      const draft = this.draftMap()[dateStr];
+      if (!draft) return;
+      const untouched = this.formUntouched();  // times typed before the draft came stay unsaved work
+      this.form.day_type = draft.day_type;
+      this.form.notes = draft.notes || '';
+      this.form.leave_hours = draft.leave_hours;
+      this._draftShown = true;
+      if (untouched) this._markForm();
     },
 
     // Day type changed in the form: a non-work type starts as a whole day (slider at the
@@ -2062,17 +2135,21 @@ function app() {
     // If yes → populate the form and switch to edit mode (Save will PUT).
     // If no  → do nothing (form stays in new-entry mode).
     async probeDate(dateStr) {
-      if (!dateStr) return;
+      const entry = await this._readEntry(dateStr);
+      if (entry) this.editEntry(entry);
+    },
+    // The saved entry of *dateStr*; null when there is none or a newer read took over.
+    async _readEntry(dateStr) {
+      if (!dateStr) return null;
       const seq = (this._probeSeq = (this._probeSeq || 0) + 1);
       const res = await fetch(`/api/entries/${dateStr}`, {
         headers: { Accept: 'application/json' },
       });
-      if (seq !== this._probeSeq) return;  // the answer of an older click: a newer one took over
-      if (res.status === 404) return;
-      if (!res.ok) { this.error = `${res.status} ${res.statusText}`; return; }
+      if (seq !== this._probeSeq) return null;  // the answer of an older click: a newer one took over
+      if (res.status === 404) return null;
+      if (!res.ok) { this.error = `${res.status} ${res.statusText}`; return null; }
       const entry = await res.json();
-      if (seq !== this._probeSeq) return;
-      this.editEntry(entry);
+      return seq === this._probeSeq ? entry : null;
     },
 
     // ── Log calendar ──────────────────────────────────────────────────────────
@@ -2196,21 +2273,22 @@ function app() {
     calSetYear(y) { this.calYear = y; },
 
     async calSelectDay(dateStr) {
-      if (this.editingDate === dateStr) { this.openNewEntry({ keepMonth: true }); return; }
-      // Another day while editing: leave the edit (unsaved changes are discarded) and
+      if (this.form.date === dateStr && (this.editingDate || this._draftShown)) {
+        // a second click leaves an edit, back to today; today and a draft have nothing to leave
+        if (this.editingDate && dateStr !== this.todayIso()) this.openNewEntry({ keepMonth: true });
+        return;
+      }
+      // Another day while editing (or showing a draft): leave it (unsaved changes are discarded) and
       // start from a fresh form on that day.
-      if (this.editingDate) this.openNewEntry({ keepMonth: true });
+      if (this.editingDate || this._draftShown) this.openNewEntry({ keepMonth: true, load: false });
+      const untouched = this.formUntouched();
       this.form.date = dateStr;
+      if (untouched) this._markForm();
       this.notesOpen = false;
       await this.probeDate(dateStr);
       if (this.form.date !== dateStr) return;  // a newer click took over while we waited
       // A drafted day with no entry yet: start the form from the draft.
-      const draft = this.draftMap()[dateStr];
-      if (!this.editingDate && draft) {
-        this.form.day_type = draft.day_type;
-        this.form.notes = draft.notes || '';
-        this.form.leave_hours = draft.leave_hours;
-      }
+      if (!this.editingDate) this._fillDraft(dateStr);
     },
 
     // ── Week strip (dashboard) ──────────────────────────────────────────────────
@@ -2297,12 +2375,13 @@ function app() {
     // Open a day in the Log tab — edit mode if it already has an entry, else new.
     async weekSelectDay(iso) { await this.openDayInLog(iso); },
     async openDayInLog(iso) {
-      this.openNewEntry();
+      await this.go('log');
+      this.openNewEntry({ load: false });
       this.form.date = iso;
+      this._markForm();
       const d = new Date(iso + 'T00:00:00');
       this.calYear = d.getFullYear();
       this.calMonth = d.getMonth();
-      await this.go('log');
       await this.probeDate(iso);
     },
 
@@ -2856,12 +2935,11 @@ function app() {
       try { navigator.vibrate?.(crossed ? 20 : 8); } catch { /* not allowed here */ }
     },
 
-    editEntry(e) {
+    _fillForm(e) {
+      this._probeSeq = (this._probeSeq || 0) + 1;  // a read still on its way is for the form before
       this.editingDate = e.date;
       this.notesOpen = false;
-      const d = new Date(e.date + 'T00:00:00');
-      this.calYear = d.getFullYear();
-      this.calMonth = d.getMonth();
+      this._draftShown = false;
       this.form = {
         date: e.date,
         day_type: e.day_type,
@@ -2871,6 +2949,14 @@ function app() {
         breaks: (e.breaks || []).map(b => ({ break_minutes: b.break_minutes, start_time: b.start_time || '', end_time: b.end_time || '' })),
         leave_hours: e.day_type === 'work' ? null : e.leave_hours,
       };
+      this._markForm();
+    },
+
+    editEntry(e) {
+      this._fillForm(e);
+      const d = new Date(e.date + 'T00:00:00');
+      this.calYear = d.getFullYear();
+      this.calMonth = d.getMonth();
       this.tab = 'log';
       if (location.hash.replace('#', '') !== HASH_BY_TAB.log) location.hash = HASH_BY_TAB.log;  // as go() does
       this.error = null;
@@ -3276,6 +3362,7 @@ function app() {
         ]);
         this.entries = entries;
         this.plans = plans;
+        if (this.tab === 'log') this._fillTodayDraft();
         this.blocks = blocks;
         this.payouts = payouts;
         if (payoutsRead) _pay.payoutsOk = true;
@@ -5579,6 +5666,10 @@ function app() {
       await Promise.all([this.loadSettings(), this.loadSources(), this.loadTemplates()]);
       if (this.tab === 'settings') {
         if (this.settingsGroup === 'general') this.historyLoad(true);
+      } else if (this.tab === 'log') {
+        this.error = null;
+        await this.loadDays();  // first: the day is read again from the drafts as they are now
+        this._rereadDay();
       } else {
         await this.go(this.tab);
       }

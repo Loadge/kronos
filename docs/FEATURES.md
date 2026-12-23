@@ -103,7 +103,8 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
 - **Plan tab** — a year strip of twelve mini months picks the working month; click or drag to
   draft, one ledger for drafts and the time off already logged ahead (commit, remove, delete,
   or open a day in the Days tab from there; logged and past days on its calendar open in Days too)
-- **Days** tab — the same year strip picks the month, a calendar picks the day; the **Employee**
+- **Days** tab — opens on today, ready to edit (its entry, or its draft); the same year strip
+  picks the month, a calendar picks another day; the **Employee**
   card (type, times, breaks, notes), under it the day as a ribbon you can drag (the day, its
   breaks and its blocks) and, with an income source, the **⚡ Freelance** card.
   **Weeks** tab for the full searchable history — a dense table, a row opens its day, a

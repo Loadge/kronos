@@ -166,14 +166,16 @@ class TestNotesAreOptional:
         expect(_notes(page)).to_have_value("")
 
     def test_leaving_a_day_with_notes_or_picking_another_one_collapses_it(self, page, base_url):
-        _post_entry(base_url, TODAY.isoformat(), "keep me")
-        _post_entry(base_url, YESTERDAY.isoformat())
+        # today stays free: leaving a day goes back to it, and it has nothing to show
+        before = YESTERDAY - datetime.timedelta(days=1)
+        _post_entry(base_url, YESTERDAY.isoformat(), "keep me")
+        _post_entry(base_url, before.isoformat())
         _open_log(page, base_url)
-        _open_day(page, TODAY.isoformat())
+        _open_day(page, YESTERDAY.isoformat())
         assert _notes(page).is_visible() and _notes(page).input_value() == "keep me"
 
         # a click on the day being edited starts a new entry: closed again, nothing carried over
-        page.locator(f".log-cal-day[aria-label='{TODAY.isoformat()}']").click()
+        page.locator(f".log-cal-day[aria-label='{YESTERDAY.isoformat()}']").click()
         page.wait_for_function(
             "() => !Alpine.$data(document.querySelector('main')).editingDate", timeout=3000
         )
@@ -184,12 +186,12 @@ class TestNotesAreOptional:
         # a note being typed on a new entry, then another day picked in the calendar
         _add_note_button(page).click()
         _notes(page).fill("scratch")
-        if YESTERDAY.month != TODAY.month:
+        if before.month != YESTERDAY.month:
             page.locator("button.log-cal-nav[aria-label='Previous month']").click()
-        page.locator(f"button.log-cal-day[aria-label='{YESTERDAY.isoformat()}']").click()
+        page.locator(f"button.log-cal-day[aria-label='{before.isoformat()}']").click()
         page.wait_for_function(
             "(iso) => Alpine.$data(document.querySelector('main')).editingDate === iso",
-            arg=YESTERDAY.isoformat(),
+            arg=before.isoformat(),
         )
         expect(_add_note_button(page)).to_be_visible()
         expect(_notes(page)).to_be_hidden()
