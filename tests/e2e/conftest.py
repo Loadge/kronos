@@ -198,7 +198,7 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
-def _wait_for_server(port: int, timeout: float = 15.0) -> None:
+def _wait_for_server(port: int, timeout: float = 60.0) -> None:  # a loaded machine starts slowly
     """Block until the server is accepting connections or raise TimeoutError."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
