@@ -632,12 +632,12 @@ class TestTheChip:
         # on load: nothing is animating and no delay is set
         assert _state(page, "daysWave") == {}
         assert page.locator("tbody.row-in").count() == 0
-        # the press and the reading in one turn: all of this is gone in about a second, and a
-        # slow runner can take that long between two calls
+        # all of this is gone in about a second, by timers: it is read once the page has drawn,
+        # before any timer can run
         seen = page.evaluate(
             """async () => {
               document.querySelector("[data-testid='wk-expand-all']").click();
-              await new Promise(done => Alpine.nextTick(done));
+              await new Promise(done => queueMicrotask(done));  // Alpine draws in a microtask
               return {
                 wave: { ...Alpine.$data(document.querySelector('main')).daysWave },
                 rows: document.querySelectorAll('tbody.row-in').length,

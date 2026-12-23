@@ -822,6 +822,7 @@ def test_the_settings_tick_slides_to_the_link_you_pick(make_page):
           const box = document.querySelector('.settings-group.open .settings-group-sections');
           const a = box.querySelector('a.active');
           return a.textContent.trim() === 'Leave'
+            && box.getAnimations({ subtree: true }).length === 0  // it overshoots and comes back
             && Math.abs(new DOMMatrix(getComputedStyle(box, '::after').transform).m42 - a.offsetTop) <= 1;
         }""",
         timeout=5000,

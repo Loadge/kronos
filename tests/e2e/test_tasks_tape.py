@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -1227,56 +1228,84 @@ def test_an_end_is_dragged_from_well_inside_the_block_and_from_just_outside_it(p
     assert scroll.evaluate("e => e.scrollLeft") == at  # the tape itself never moved
 
 
-def _throw(page, scroll, dx: int) -> float:
-    """Drag the empty tape by `dx` pixels in one quick stroke and let go; the scroll at that moment."""
+def _throw(page, scroll, dx: int, hold_ms: int = 0) -> float:
+    """Drag the empty tape by `dx` pixels in one quick stroke and let go; the scroll at that moment.
+
+    The stroke's events carry their own times, 8 ms apart: on a busy machine the real gaps between
+    two calls are long enough to make it a hand that stopped before letting go, which throws nothing.
+    The scroll is read inside the release, before the glide can move it. `hold_ms` is how long the
+    pointer rests before letting go."""
     box = scroll.bounding_box()
     x, y = box["x"] + 500, box["y"] + 60
+    scroll.evaluate(
+        "e => window.addEventListener('pointerup', () => { window.__released = e.scrollLeft; },"
+        " { capture: true, once: true })"
+    )
+    cdp = page.context.new_cdp_session(page)
+    t0 = time.time()  # never earlier: a stamp from before the page was loaded reads as 0
+
+    def mouse(kind: str, at_x: float, ms: int, held: int) -> None:
+        event = {"type": kind, "x": at_x, "y": y, "timestamp": t0 + ms / 1000}
+        event |= {"button": "left", "buttons": held, "clickCount": 1}
+        cdp.send("Input.dispatchMouseEvent", event)
+
     page.mouse.move(x, y)
-    page.mouse.down()
+    mouse("mousePressed", x, 0, 1)
     for i in range(1, 9):
-        page.mouse.move(x + dx * i / 8, y)
-    page.mouse.up()
-    return scroll.evaluate("e => e.scrollLeft")
+        mouse("mouseMoved", x + dx * i / 8, 8 * i, 1)
+    mouse("mouseReleased", x + dx, 72 + hold_ms, 0)
+    cdp.detach()
+    page.mouse.move(x + dx, y)  # the next press is where this stroke ended
+    return page.evaluate("window.__released")
+
+
+# The page's animation frames wait to be run by hand, 16 ms apart: a glide moves only when the
+# test says so, however busy the machine is.
+HOLD_FRAMES = """() => {
+  const waiting = new Map();
+  let id = 0, t = 0;
+  window.requestAnimationFrame = f => { waiting.set(++id, f); return id; };
+  window.cancelAnimationFrame = i => { waiting.delete(i); };
+  window.__frames = n => {
+    for (let k = 0; k < n; k++) {
+      t = Math.max(t, performance.now()) + 16;
+      const due = [...waiting.values()];
+      waiting.clear();
+      due.forEach(f => f(t));
+    }
+  };
+}"""
 
 
 def test_a_thrown_tape_goes_on_by_itself_and_stops_at_a_touch(page, tape_url):
     make_tasks(tape_url, ("task A",))
     open_tape(page, tape_url)
     scroll = page.get_by_test_id("tp-scroll")
+
+    def at() -> float:
+        return scroll.evaluate("e => e.scrollLeft")
+
+    page.evaluate(HOLD_FRAMES)
+
+    def frames(n: int) -> None:
+        page.evaluate("n => window.__frames(n)", n)
+
     released = _throw(page, scroll, -240)
-    wait_until(
-        page,
-        lambda: scroll.evaluate("e => e.scrollLeft") > released + 60,
-        lambda: (
-            f"the tape went on after it was let go: {scroll.evaluate('e => e.scrollLeft') - released}"
-        ),
-    )
+    frames(18)
+    assert at() > released + 60, "the tape went on after it was let go"
     # and the other way, stopped by pressing on it
     released = _throw(page, scroll, 240)
-    wait_until(
-        page, lambda: scroll.evaluate("e => e.scrollLeft") < released - 20, "it goes on to the left"
-    )
+    frames(18)
+    assert at() < released - 20, "it goes on to the left"
     page.mouse.down()
-    held = scroll.evaluate("e => e.scrollLeft")
-    page.wait_for_function(
-        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
-    )
-    assert scroll.evaluate("e => e.scrollLeft") == held
+    held = at()
+    frames(30)
+    assert at() == held, "a press stops it"
     page.mouse.up()
     # dragged and then held still before letting go: it stays where it is put
-    box = scroll.bounding_box()
-    page.mouse.move(box["x"] + 500, box["y"] + 60)
-    page.mouse.down()
-    page.mouse.move(box["x"] + 400, box["y"] + 60, steps=4)
-    page.wait_for_function(
-        "t0 => performance.now() - t0 > 200", arg=page.evaluate("performance.now()")
-    )
-    page.mouse.up()
-    put = scroll.evaluate("e => e.scrollLeft")
-    page.wait_for_function(
-        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"
-    )
-    assert scroll.evaluate("e => e.scrollLeft") == put
+    released = _throw(page, scroll, -100, hold_ms=200)
+    frames(30)
+    assert at() == released, "held still, it is not thrown"
 
 
 def test_under_reduced_motion_a_thrown_tape_stays_where_it_is_let_go(page, tape_url):

@@ -30,6 +30,20 @@ try {
 } catch (e) {}
 """
 
+# Every turn the logo is given, with its keyframes: noted as its class changes, before any frame.
+TURNS = """
+window.__turns = [];
+new MutationObserver(changes => {
+  // one reading per batch: the class is taken off and put back in the same one
+  const logo = changes.map(c => c.target).find(t => t.matches('.brand-logo.logo-quarter'));
+  if (!logo) return;
+  for (const a of logo.getAnimations()) {
+    const frames = a.effect.getKeyframes().map(k => k.transform);
+    window.__turns.push({ name: a.animationName, frames });
+  }
+}).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+"""
+
 HINT = ".dial-hint"
 FROZEN = 1_796_000_000_000  # any moment: the callout only counts from it
 SHOWN = (
@@ -111,8 +125,16 @@ def test_reduced_motion_does_not_wind_the_logo(page, base_url):
 
 
 def test_the_callout_shows_once_when_the_key_is_absent(page, base_url):
+    # a clock that stands still, so a slow load cannot use up the 1.2 s before the first look
+    page.clock.install(time=FROZEN)
+    page.clock.pause_at(FROZEN + 1000)
+    # the logo's turn lasts 1.1 s of real time: it is noted as it starts, not looked for later
+    page.add_init_script(TURNS)
     _fresh(page, base_url)
-    assert not _shown(page)  # not at once: ~1.2 s after the load
+    page.wait_for_function("() => Alpine.$data(document.querySelector('main')).nowDisplay !== ''")
+    page.clock.run_for(1100)
+    assert not _shown(page)  # not at once: 1.2 s after the load
+    page.clock.run_for(200)
     page.wait_for_selector(HINT, state="visible", timeout=6000)
     box = page.locator(HINT)
     assert box.get_attribute("role") == "status"
@@ -120,15 +142,10 @@ def test_the_callout_shows_once_when_the_key_is_absent(page, base_url):
     assert page.get_by_role("button", name="Dismiss").is_visible()
     assert page.evaluate("document.activeElement === document.body")  # focus is not taken
     # the logo turns a quarter once, as the callout appears
-    names = page.evaluate(
-        "document.querySelector('.brand-logo').getAnimations().map(a => a.animationName)"
-    )
-    assert names == ["logo-quarter"], names
-    quarter = page.evaluate(
-        "document.querySelector('.brand-logo').getAnimations()[0]"
-        ".effect.getKeyframes().map(k => k.transform)"
-    )
-    assert "rotate(-90deg)" in quarter, quarter
+    page.wait_for_function("() => window.__turns.length > 0")
+    turns = page.evaluate("window.__turns")
+    assert [t["name"] for t in turns] == ["logo-quarter"], turns
+    assert "rotate(-90deg)" in turns[0]["frames"], turns
     # under the logo
     logo = page.locator(".brand-btn").bounding_box()
     cbox = box.bounding_box()
