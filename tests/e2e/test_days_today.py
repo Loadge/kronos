@@ -373,6 +373,70 @@ class TestNothingIsLostOrMisfiled:
         _wait_editing(page, TODAY)
         assert page.evaluate(f"() => {DATA}.form.breaks.length") == 2
 
+    @pytest.mark.parametrize("breaks", [[30], []], ids=["with-a-break", "without-breaks"])
+    def test_a_template_picked_early_is_the_working_day(self, page, base_url, breaks):
+        # its hours are those of the blank form: it must still win over what is saved
+        with httpx.Client(base_url=base_url) as c:
+            body = {"date": TODAY.isoformat(), "day_type": "work", "start_time": "07:45"}
+            body |= {"end_time": "12:30", "breaks": [{"break_minutes": 45}], "notes": "kept"}
+            assert c.post("/api/entries", json=body).status_code == 201
+            template = {"name": "Early pick", "start_time": "09:00", "end_time": "17:00"}
+            template |= {"breaks": [{"break_minutes": m} for m in breaks]}
+            made = c.post("/api/templates", json=template).json()
+        try:
+            _open(page, base_url, "#dashboard")
+            held = []
+            page.route(f"**/api/entries/{TODAY}", lambda route: held.append(route))
+            with page.expect_request(f"**/api/entries/{TODAY}"):
+                page.evaluate(f"() => {DATA}.go('log')")
+            page.get_by_role("button", name="Templates").click()
+            page.locator(".template-pill", has_text="Early pick").click()
+            with page.expect_response(f"**/api/entries/{TODAY}"):
+                held[0].continue_()
+            _wait_editing(page, TODAY)
+            form = _form(page)
+            assert (form["start"], form["end"], form["notes"]) == ("09:00", "17:00", "kept")
+            assert page.evaluate(f"() => {DATA}.form.breaks.map(b => b.break_minutes)") == breaks
+            assert not page.evaluate(f"() => {DATA}.formUntouched()")
+        finally:
+            with httpx.Client(base_url=base_url) as c:
+                c.delete(f"/api/templates/{made['id']}")
+
+    def test_a_template_picked_early_wins_over_todays_draft(self, page, base_url):
+        _draft(base_url, TODAY, "planned away")
+        with httpx.Client(base_url=base_url) as c:
+            template = {"name": "Early pick", "start_time": "09:00", "end_time": "17:00"}
+            made = c.post("/api/templates", json={**template, "breaks": []}).json()
+        try:
+            held = []  # the drafts and today's entry, both held back
+            page.route("**/api/plans", lambda route: held.append(route))
+            page.route(f"**/api/entries/{TODAY}", lambda route: held.append(route))
+            page.goto(f"{base_url}/#days")
+            page.get_by_role("button", name="Templates").click()
+            page.locator(".template-pill", has_text="Early pick").click()
+            for route in held:
+                route.continue_()
+            page.wait_for_function(f"() => {DATA}.plans.length === 1 && !{DATA}.loading.days")
+            assert (_form(page)["type"], _form(page)["notes"]) == ("work", "")
+        finally:
+            with httpx.Client(base_url=base_url) as c:
+                c.delete(f"/api/templates/{made['id']}")
+
+    def test_a_template_does_not_hide_the_draft_of_the_day_picked_next(self, page, base_url):
+        _draft(base_url, OTHER, "planned away")
+        with httpx.Client(base_url=base_url) as c:
+            template = {"name": "Early pick", "start_time": "09:00", "end_time": "17:00"}
+            made = c.post("/api/templates", json={**template, "breaks": []}).json()
+        try:
+            _open(page, base_url)
+            page.get_by_role("button", name="Templates").click()
+            page.locator(".template-pill", has_text="Early pick").click()
+            _cell(page, OTHER).click()
+            page.wait_for_function(f"() => {DATA}.form.notes === 'planned away'", timeout=5000)
+        finally:
+            with httpx.Client(base_url=base_url) as c:
+                c.delete(f"/api/templates/{made['id']}")
+
     def test_a_slow_click_does_not_undo_the_row_opened_since(self, page, base_url):
         _post(base_url, TODAY)
         _post(base_url, OTHER, "10:00", "18:00")
@@ -497,3 +561,74 @@ class TestAHalfEditedBlockStaysOnItsDay:
         _end(page).fill("19:00")
         _button(page).click()
         page.wait_for_function(f"() => {DATA}.form.date === '{TODAY}'", timeout=5000)
+
+    def _past_midnight(self, page, base_url, *, editing: bool):
+        """Today's form with a block in hand, two minutes before midnight and then three after."""
+        late = datetime.combine(TODAY, datetime.min.time()).replace(hour=23, minute=58)
+        page.clock.install(time=late)
+        _post(base_url, TODAY)
+        _block_on(base_url, TODAY if editing else TODAY - timedelta(days=40))
+        _open(page, base_url)
+        _wait_editing(page, TODAY)
+        if editing:
+            page.get_by_role("button", name="Edit block Local").click()
+        page.locator(".fl-editor input[aria-label='Block note']").fill("half typed")
+        page.clock.set_system_time(late + timedelta(minutes=5))
+        page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+        assert _form(page)["date"] == TODAY.isoformat()  # the block keeps it
+
+    def _moves_on(self, page):
+        tomorrow = (TODAY + timedelta(days=1)).isoformat()
+        page.wait_for_function(f"() => {DATA}.form.date === '{tomorrow}'", timeout=5000)
+
+    @pytest.mark.parametrize("day_first", [False, True], ids=["block-only", "day-then-block"])
+    def test_past_midnight_saving_the_block_moves_on(self, page, base_url, day_first):
+        self._past_midnight(page, base_url, editing=False)
+        if day_first:
+            _end(page).fill("19:00")
+            _button(page).click()
+            page.wait_for_function(f"() => !{DATA}.saving && {DATA}.formUntouched()", timeout=5000)
+            assert _form(page)["date"] == TODAY.isoformat()
+        self._save_block(page)
+        self._moves_on(page)
+        assert (TODAY.isoformat(), 1.0) in _blocks(base_url)
+
+    def test_past_midnight_cancelling_the_block_moves_on(self, page, base_url):
+        self._past_midnight(page, base_url, editing=True)
+        page.get_by_role("button", name="Cancel").click()
+        self._moves_on(page)
+
+    def test_past_midnight_removing_the_block_moves_on(self, page, base_url):
+        self._past_midnight(page, base_url, editing=True)
+        page.get_by_role("button", name="Remove block Local").click()
+        self._moves_on(page)
+
+    def test_past_midnight_a_day_picked_by_hand_stays(self, page, base_url):
+        self._past_midnight(page, base_url, editing=False)
+        _cell(page, OTHER).click()
+        page.wait_for_function(f"() => {DATA}.form.date === '{OTHER}'", timeout=5000)
+        _cell(page, TODAY).click()  # yesterday by now, and asked for
+        _wait_editing(page, TODAY)
+        self._save_block(page)
+        page.wait_for_function(f"() => !{DATA}.flForm.notes && !{DATA}.flBusy", timeout=5000)
+        assert _form(page)["date"] == TODAY.isoformat()
+
+    @pytest.mark.parametrize("how", ["calendar", "from-elsewhere"])
+    def test_past_midnight_a_free_day_picked_by_hand_stays(self, page, base_url, how):
+        # the old today has no entry: only the pick itself says it was asked for
+        late = datetime.combine(TODAY, datetime.min.time()).replace(hour=23, minute=58)
+        page.clock.install(time=late)
+        _block_on(base_url, TODAY - timedelta(days=40))
+        _open(page, base_url)
+        page.locator(".fl-editor input[aria-label='Block note']").fill("half typed")
+        page.clock.set_system_time(late + timedelta(minutes=5))
+        if how == "calendar":
+            _cell(page, OTHER).click()
+            page.wait_for_function(f"() => {DATA}.form.date === '{OTHER}'", timeout=5000)
+            _cell(page, TODAY).click()
+        else:
+            page.evaluate(f"() => {DATA}.openDayInLog('{TODAY}')")
+        page.wait_for_function(f"() => {DATA}.form.date === '{TODAY}'", timeout=5000)
+        self._save_block(page)
+        page.wait_for_function(f"() => !{DATA}.flForm.notes && !{DATA}.flBusy", timeout=5000)
+        assert _form(page)["date"] == TODAY.isoformat()

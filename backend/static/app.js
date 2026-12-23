@@ -283,6 +283,7 @@ function app() {
     _formMark: '',             // the form as it was loaded for its day: anything else is unsaved work
     _openedOn: '',             // the "today" of the last fresh form
     _draftShown: false,        // the form holds a draft of its day
+    _templated: false,         // a template was picked into this form
 
     // ---------- log calendar --------------------------------------------
     calYear: new Date().getFullYear(),
@@ -767,6 +768,7 @@ function app() {
       this.templates = this.templates.filter(t => t.id !== id);
     },
     applyTemplate(t) {
+      this._templated = true;
       this.form.day_type = 'work';
       this.form.start_time = t.start_time;
       this.form.end_time = t.end_time;
@@ -2029,9 +2031,11 @@ function app() {
       this.notesOpen = false;
       const now = new Date();
       if (!keepMonth) { this.calYear = now.getFullYear(); this.calMonth = now.getMonth(); }
+      this._templated = false;
+      const held = this._flPending() ? this.form.date : '';
       this.form = {
         // back to today, unless a freelance block is being written: it is saved on the form's day
-        date: (this._flPending() && this.form.date) || this.todayIso(),
+        date: held || this.todayIso(),
         day_type: 'work',
         start_time: this.settingsForm.default_start_time || '09:00',
         end_time: this.settingsForm.default_end_time || '17:00',
@@ -2039,7 +2043,8 @@ function app() {
         breaks: [],
         leave_hours: null,
       };
-      this._openedOn = this.todayIso();
+      // a form held on what was today goes on being today's: it moves on once the block is done
+      if (!held || held === this.todayIso()) this._openedOn = this.todayIso();
       this._draftShown = false;
       this._markForm();
       if (load && this.tab === 'log') this._loadDay().catch(e => { this.error = e.message; });
@@ -2068,10 +2073,13 @@ function app() {
     // The saved entry under whatever was typed while it was on its way: Save then updates it.
     _openOver(entry) {
       const mine = this.form, mark = JSON.parse(this._formMark);
-      const typed = Object.keys(mine).filter(k => JSON.stringify(mine[k]) !== JSON.stringify(mark[k]));
+      // a template fills the whole working day, even where it reads like the blank form
+      const picked = this._templated ? ['day_type', 'start_time', 'end_time', 'breaks'] : [];
+      const typed = Object.keys(mine).filter(k => picked.includes(k) || JSON.stringify(mine[k]) !== JSON.stringify(mark[k]));
       this._fillForm(entry);
-      // breaks added to the blank form join the saved ones, they do not replace them
-      for (const k of typed) this.form[k] = k === 'breaks' ? [...this.form.breaks, ...mine.breaks] : mine[k];
+      // breaks added to the blank form join the saved ones; a template's take their place
+      for (const k of typed) this.form[k] = k === 'breaks' && !this._templated ? [...this.form.breaks, ...mine.breaks] : mine[k];
+      if (this.form.day_type === 'work') this.form.leave_hours = null;
     },
     // The data changed under an open day (Undo): read it again, unless something is unsaved.
     _rereadDay() {
@@ -2094,7 +2102,7 @@ function app() {
     },
     _fillDraft(dateStr) {
       const draft = this.draftMap()[dateStr];
-      if (!draft) return;
+      if (!draft || this._templated) return;  // a template picked first is what was asked for
       const untouched = this.formUntouched();  // times typed before the draft came stay unsaved work
       this.form.day_type = draft.day_type;
       this.form.notes = draft.notes || '';
@@ -2285,6 +2293,8 @@ function app() {
       if (this.editingDate || this._draftShown) this.openNewEntry({ keepMonth: true, load: false });
       const untouched = this.formUntouched();
       this.form.date = dateStr;
+      this._openedOn = this.todayIso();
+      this._templated = false;  // picked for another day than this one
       if (untouched) this._markForm();
       this.notesOpen = false;
       await this.probeDate(dateStr);
@@ -2380,6 +2390,7 @@ function app() {
       await this.go('log');
       this.openNewEntry({ load: false });
       this.form.date = iso;
+      this._openedOn = this.todayIso();
       this._markForm();
       const d = new Date(iso + 'T00:00:00');
       this.calYear = d.getFullYear();
@@ -2955,6 +2966,7 @@ function app() {
     },
 
     editEntry(e) {
+      this._openedOn = this.todayIso();
       this._fillForm(e);
       const d = new Date(e.date + 'T00:00:00');
       this.calYear = d.getFullYear();
@@ -5904,7 +5916,7 @@ function app() {
       const keepBy = this.flForm.by;
       this.flForm = { id: null, source_id: this.defaultSource()?.id ?? null, by: keepBy || 'hours', hours: 1, start_time: '18:00', end_time: '19:00', notes: '', rate: null, fx_rate: null };
     },
-    flCancelEdit() { this.flReset(); },
+    flCancelEdit() { this.flReset(); this._followToday(); },
     // From the header chip straight to the panel, the hours field ready.
     flJump() {
       const panel = document.querySelector('.fl-card');
@@ -5968,6 +5980,7 @@ function app() {
         this.flFloatMoney(saved);
         this.showToast(`${f.id ? 'Block saved' : 'Block added'} — ${this.flDayLabel()} is ${this.flTotalLabel(this.flDayTotal())} freelance`, 'neutral');
         if (saved.currency === 'USD' && saved.fx_rate === null) this.error = 'No exchange rate was available for that day — the block counts its hours but not its money until you set one (✎).';
+        this._followToday();  // after the messages: they speak of the day it was saved on
       } catch (e) { this.error = e.message; }
       finally { this.flBusy = false; }
     },
@@ -5984,7 +5997,7 @@ function app() {
         await this.api('DELETE', `/api/freelance/blocks/${b.id}`);
         this.blocks = this.blocks.filter(x => x.id !== b.id);
         await this.reloadFlData();
-        if (this.flForm.id === b.id) this.flReset();
+        if (this.flForm.id === b.id) { this.flReset(); this._followToday(); }
         this.showToast(`Removed ${this.fmtHours(b.hours)} of ${b.source_name}`, 'neutral', {
           label: 'Undo',
           run: async () => {
