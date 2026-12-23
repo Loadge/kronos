@@ -388,3 +388,112 @@ class TestNothingIsLostOrMisfiled:
             held[0].continue_()
         settled(page, ".log-form-card")
         assert _form(page)["editing"] == TODAY.isoformat()
+
+
+def _block_on(base_url, day) -> int:
+    with httpx.Client(base_url=base_url) as c:
+        src = {"name": "Local", "hourly_rate": 60, "currency": "EUR"}
+        r = c.post("/api/freelance/sources", json=src)
+        assert r.status_code == 201, r.text
+        body = {"date": day.isoformat(), "source_id": r.json()["id"], "hours": 2}
+        r = c.post("/api/freelance/blocks", json=body)
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+
+def _blocks(base_url):
+    with httpx.Client(base_url=base_url) as c:
+        return [(b["date"], b["hours"]) for b in c.get("/api/freelance/blocks").json()]
+
+
+class TestAHalfEditedBlockStaysOnItsDay:
+    """The freelance card saves on the day of the form: the form must not leave that day by itself
+    while a block is being written."""
+
+    @pytest.fixture(autouse=True)
+    def _no_sources(self, base_url):
+        def wipe():
+            with httpx.Client(base_url=base_url) as c:
+                c.delete("/api/data")
+                for src in c.get("/api/freelance/sources").json():
+                    c.delete(f"/api/freelance/sources/{src['id']}")
+
+        wipe()
+        yield
+        wipe()
+
+    def _editing_block_of_the_other_day(self, page, base_url):
+        _post(base_url, OTHER, "10:00", "18:00")
+        _block_on(base_url, OTHER)
+        _open(page, base_url)
+        _cell(page, OTHER).click()
+        _wait_editing(page, OTHER)
+        page.get_by_role("button", name="Edit block Local").click()
+        page.locator(".fl-editor input[aria-label='Block note']").fill("half typed")
+
+    def _save_block(self, page):
+        with page.expect_response(lambda r: "/api/freelance/blocks" in r.url and r.ok):
+            page.locator(".fl-submit").click()
+
+    def test_after_saving_the_day(self, page, base_url):
+        self._editing_block_of_the_other_day(page, base_url)
+        _end(page).fill("19:00")
+        _button(page).click()
+        page.wait_for_function(f"() => !{DATA}.saving && {DATA}.formUntouched()", timeout=5000)
+        _wait_editing(page, OTHER)
+        self._save_block(page)
+        assert _blocks(base_url) == [(OTHER.isoformat(), 2.0)]
+        # the app waking up later the same day is no reason to move either
+        page.wait_for_function(f"() => !{DATA}.flForm.id", timeout=5000)
+        page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+        assert _form(page)["date"] == OTHER.isoformat()
+
+    def test_after_escape_on_the_day(self, page, base_url):
+        self._editing_block_of_the_other_day(page, base_url)
+        page.evaluate(f"() => {DATA}.openNewEntry({{ keepMonth: true }})")
+        _wait_editing(page, OTHER)
+        self._save_block(page)
+        assert _blocks(base_url) == [(OTHER.isoformat(), 2.0)]
+
+    def test_the_escape_key_still_leaves_days(self, page, base_url):
+        _block_on(base_url, TODAY - timedelta(days=40))  # a source for the card
+        _post(base_url, OTHER, "10:00", "18:00")
+        _open(page, base_url)
+        _cell(page, OTHER).click()
+        _wait_editing(page, OTHER)
+        note = page.locator(".fl-editor input[aria-label='Block note']")
+        note.fill("new one")
+        note.blur()
+        page.keyboard.press("Escape")
+        page.wait_for_function("location.hash === '#dashboard'", timeout=5000)
+        page.keyboard.press("d")  # and the block is still waiting on its day
+        assert _form(page)["date"] == OTHER.isoformat()
+
+    def test_after_deleting_the_day(self, page, base_url):
+        self._editing_block_of_the_other_day(page, base_url)
+        page.once("dialog", lambda d: d.accept())
+        page.locator(".log-delete button").click()
+        page.wait_for_function(f"() => {DATA}.editingDate === null", timeout=5000)
+        self._save_block(page)
+        assert _blocks(base_url) == [(OTHER.isoformat(), 2.0)]
+
+    def test_a_new_block_half_written(self, page, base_url):
+        _block_on(base_url, TODAY - timedelta(days=40))  # a source for the card
+        _post(base_url, OTHER, "10:00", "18:00")
+        _open(page, base_url)
+        _cell(page, OTHER).click()
+        _wait_editing(page, OTHER)
+        page.locator(".fl-editor input[aria-label='Block note']").fill("new one")
+        _end(page).fill("19:00")
+        _button(page).click()
+        page.wait_for_function(f"() => !{DATA}.saving && {DATA}.formUntouched()", timeout=5000)
+        self._save_block(page)
+        assert (OTHER.isoformat(), 1.0) in _blocks(base_url)
+
+    def test_once_the_block_is_saved_days_goes_back_to_today(self, page, base_url):
+        self._editing_block_of_the_other_day(page, base_url)
+        self._save_block(page)
+        page.wait_for_function(f"() => !{DATA}.flForm.id", timeout=5000)
+        _end(page).fill("19:00")
+        _button(page).click()
+        page.wait_for_function(f"() => {DATA}.form.date === '{TODAY}'", timeout=5000)

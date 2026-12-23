@@ -568,7 +568,8 @@ function app() {
           if (inInput)                                { e.target.blur(); return; }
           if (this.tab === 'log' && this.flForm.id)   { this.flCancelEdit(); return; }
           // today's entry is open by default: Escape only has something to leave on another day or on unsaved changes
-          if (this.tab === 'log' && this.editingDate && (this.editingDate !== this.todayIso() || !this.formUntouched())) {
+          if (this.tab === 'log' && this.editingDate
+              && (!this.formUntouched() || (this.editingDate !== this.todayIso() && !this._flPending()))) {
             this.openNewEntry({ keepMonth: true }); return;
           }
           if (this.tab !== 'dashboard')               { this.go('dashboard'); return; }
@@ -2029,7 +2030,8 @@ function app() {
       const now = new Date();
       if (!keepMonth) { this.calYear = now.getFullYear(); this.calMonth = now.getMonth(); }
       this.form = {
-        date: this.todayIso(),
+        // back to today, unless a freelance block is being written: it is saved on the form's day
+        date: (this._flPending() && this.form.date) || this.todayIso(),
         day_type: 'work',
         start_time: this.settingsForm.default_start_time || '09:00',
         end_time: this.settingsForm.default_end_time || '17:00',
@@ -2037,7 +2039,7 @@ function app() {
         breaks: [],
         leave_hours: null,
       };
-      this._openedOn = this.form.date;
+      this._openedOn = this.todayIso();
       this._draftShown = false;
       this._markForm();
       if (load && this.tab === 'log') this._loadDay().catch(e => { this.error = e.message; });
@@ -2046,13 +2048,13 @@ function app() {
     _markForm() { this._formMark = JSON.stringify(this.form); },
     formUntouched() { return JSON.stringify(this.form) === this._formMark; },
 
-    // The page may change the day in the form only when neither card holds unsaved work: the
-    // freelance block is saved on the form's date too.
-    _mayMoveDay() {
+    // A freelance block being edited, or a new one with something written in it.
+    _flPending() {
       const f = this.flForm;
-      return this.formUntouched() && !f.id && !f.notes && Number(f.hours) === 1
-        && f.start_time === '18:00' && f.end_time === '19:00';
+      return !!f.id || !!f.notes || Number(f.hours) !== 1 || f.start_time !== '18:00' || f.end_time !== '19:00';
     },
+    // The page may change the day in the form by itself only when neither card holds unsaved work.
+    _mayMoveDay() { return this.formUntouched() && !this._flPending(); },
 
     // Fill a new form with what its day already has: the saved entry, or else the draft. Days
     // works on today unless another day was asked for. The calendar stays put.
