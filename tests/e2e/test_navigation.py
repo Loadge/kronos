@@ -181,3 +181,31 @@ class TestEscapeGoesHome:
         assert page.url.endswith("#weeks")
         page.keyboard.press("Escape")
         page.wait_for_url("**/#dashboard", timeout=3000)
+
+
+def test_a_page_that_is_left_does_not_stay_in_memory(page, base_url):
+    """Alpine 3.14.1 kept every page ever opened, whole: about 4 MB a visit, until the tab died."""
+    page.goto(f"{base_url}/#dashboard")
+    page.wait_for_load_state("networkidle")
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Performance.enable")
+    pages = ("plan", "days", "weeks", "year", "settings", "dashboard")
+
+    def nodes_after(rounds: int) -> int:
+        for _ in range(rounds):
+            for name in pages:
+                page.evaluate("h => { location.hash = h; }", name)
+                page.wait_for_function(
+                    "h => Alpine.$data(document.querySelector('main')).tab"
+                    " === ({ days: 'log', weeks: 'days', year: 'analytics' }[h] || h)",
+                    arg=name,
+                    timeout=5000,
+                )
+                settled(page)
+        cdp.send("HeapProfiler.collectGarbage")
+        metrics = cdp.send("Performance.getMetrics")["metrics"]
+        return next(int(m["value"]) for m in metrics if m["name"] == "Nodes")
+
+    once = nodes_after(1)
+    later = nodes_after(4)
+    assert later < once * 1.5, f"{once} nodes after a round of pages, {later} after four more"

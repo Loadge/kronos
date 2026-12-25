@@ -6878,3 +6878,16 @@ function app() {
     },
   };
 }
+
+// ---------- A page that is left is given back ----------------------------------------------
+// Alpine 3.14.1 removes what an inner x-for or x-if drew without releasing its effects when the page around it
+// goes, so every visit left the whole old page in memory. Its templates release it here before that (the cleanup
+// registered first runs first). Later versions of Alpine do this themselves: take it out with the next upgrade.
+document.addEventListener('alpine:init', () => {
+  Alpine.interceptInit(el => {
+    if (el.tagName !== 'TEMPLATE' || !(el.hasAttribute('x-for') || el.hasAttribute('x-if'))) return;
+    Alpine.onAttributeRemoved(el, 'drawn', () => {
+      for (const drawn of [...Object.values(el._x_lookup || {}), el._x_currentIfEl]) if (drawn) Alpine.destroyTree(drawn);
+    });
+  });
+});
