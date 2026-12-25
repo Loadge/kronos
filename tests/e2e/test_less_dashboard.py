@@ -244,41 +244,51 @@ def _band(page, base_url):
     return band
 
 
-def test_paid_out_is_hidden_this_week_and_shown_this_month(page, base_url):
+def _paid(band, key: str) -> tuple[str, float]:
+    """The figure of a period and how far its medallion is filled."""
+    cell = band.get_by_test_id(f"fl-dash-{key}")
+    fill = cell.locator(".medal").evaluate("e => e.style.getPropertyValue('--fill')")
+    return cell.locator(".fl-dash-num").inner_text(), float(fill)
+
+
+def test_a_payout_of_another_week_fills_this_month_and_not_this_week(page, base_url):
     src = _source(base_url)
     _block(base_url, src, "2026-11-18")
     _block(base_url, src, "2026-11-10")
     _payout(base_url, src, "2026-11-09", 150)  # a week before: this month has it, this week not
     band = _band(page, base_url)
-    page.get_by_test_id("fl-dash-paid-month").wait_for(timeout=5000)
-    assert page.get_by_test_id("fl-dash-paid-week").count() == 0
-    assert page.get_by_test_id("fl-dash-gap-week").count() == 0
-    assert page.get_by_test_id("fl-dash-paid-month").inner_text() == "€150.00"
-    week = band.get_by_test_id("fl-dash-pair-week").text_content()
-    assert "Estimated" in week and "Paid out" not in week and "—" not in week
-    assert "Paid out" in band.get_by_test_id("fl-dash-pair-month").text_content()
+    page.wait_for_function(
+        "() => Alpine.$data(document.querySelector('main')).payouts.length === 1"
+    )
+    week, month = _paid(band, "week"), _paid(band, "month")
+    assert week[1] == 0 and 0.14 <= month[1] <= 0.84, (week, month)
+    assert "€150.00 of it paid out" in band.get_by_test_id("fl-dash-month").text_content()
+    assert "vs est." not in band.get_by_test_id("fl-dash-week").inner_text()
 
 
-def test_paid_out_shows_when_this_week_has_a_payout(page, base_url):
+def test_a_payout_of_this_week_fills_both(page, base_url):
     src = _source(base_url)
     _block(base_url, src, "2026-11-18")
     _payout(base_url, src, "2026-11-16", 130)
-    _band(page, base_url)
-    page.get_by_test_id("fl-dash-paid-week").wait_for(timeout=5000)
-    assert page.get_by_test_id("fl-dash-paid-week").inner_text() == "€130.00"
-    assert page.get_by_test_id("fl-dash-paid-month").inner_text() == "€130.00"
+    band = _band(page, base_url)
+    page.wait_for_function(
+        "() => Alpine.$data(document.querySelector('main')).payouts.length === 1"
+    )
+    assert _paid(band, "week") == ("€130.00", 1)
+    assert _paid(band, "month") == ("€130.00", 1)
 
 
-def test_paid_out_is_hidden_everywhere_when_only_another_month_was_paid(page, base_url):
+def test_a_payout_of_another_month_fills_nothing(page, base_url):
     src = _source(base_url)
     _block(base_url, src, "2026-11-18")
     _block(base_url, src, "2026-10-14")
-    _payout(base_url, src, "2026-10-12", 90)  # the band is in payout mode, but nothing paid now
+    _payout(base_url, src, "2026-10-12", 90)
     band = _band(page, base_url)
-    band.get_by_test_id("fl-dash-pair-month").wait_for(timeout=5000)
-    assert page.get_by_test_id("fl-dash-paid-week").count() == 0
-    assert page.get_by_test_id("fl-dash-paid-month").count() == 0
-    assert "Paid out" not in band.text_content()
+    page.wait_for_function(
+        "() => Alpine.$data(document.querySelector('main')).payouts.length === 1"
+    )
+    assert _paid(band, "week")[1] == 0 and _paid(band, "month")[1] == 0
+    assert "of it paid out" not in band.text_content()
 
 
 def test_without_an_income_source_there_is_no_band(page, base_url):

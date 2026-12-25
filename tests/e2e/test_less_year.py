@@ -280,7 +280,7 @@ class TestExportMenu:
         _menu_button(page).click()
         expect(_items(page)).to_have_count(4)
         names = [" ".join(t.split()) for t in _items(page).all_inner_texts()]
-        assert names == ["CSV", "JSON", "⚡ Freelance CSV", "⚡ Payouts CSV"], names
+        assert names == ["CSV", "JSON", "Freelance CSV", "Payouts CSV"], names
         hrefs = [_items(page).nth(i).get_attribute("href") for i in range(4)]
         assert hrefs == [
             "/api/export.csv",

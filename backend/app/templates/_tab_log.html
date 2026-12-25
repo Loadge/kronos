@@ -1,3 +1,4 @@
+{% from "_medal.html" import icon, mark, day_picks %}
 <!-- ========================= DAYS (tab id "log", address #days) ========================= -->
 <template x-if="tab==='log'">
 <section aria-label="Days">
@@ -7,8 +8,8 @@
     </div>
     <div class="page-head-controls log-header-controls">
       <template x-if="hasFreelance()">
-        <button type="button" class="fl-jump" @click="flJump()" :title="'Freelance blocks of ' + flDayLabel()"
-                x-text="'⚡ ' + (flDayTotal() ? flTotalLabel(flDayTotal()) : 'Add freelance')"></button>
+        <button type="button" class="fl-jump" @click="flJump()" :title="'Freelance blocks of ' + flDayLabel()">{{ mark('freelance') }}<span
+                x-text="flDayTotal() ? flTotalLabel(flDayTotal()) : 'Add freelance'"></span></button>
       </template>
       <nav class="year-step" aria-label="Days year">
         <button type="button" @click="calSetYear(calYear - 1)" aria-label="Previous year">‹</button>
@@ -95,7 +96,7 @@
     <!-- ── Card surface: form (col 2) + the day's result rail (col 3, wide screens) ── -->
     <div class="log-form-card">
       <div class="card-title q-host">
-        <h3><span aria-hidden="true">👔</span> Employee</h3>
+        <h3>{{ mark('employee') }} Employee</h3>
         <button type="button" class="q-chip" aria-label="How the day bar works" aria-describedby="day-bar-help"
                 @click="$el.classList.toggle('open')" @click.outside="$el.classList.remove('open')" @keydown.escape="if ($el.classList.contains('open')) { $event.stopPropagation(); $el.classList.remove('open') }">?</button>
         <ul class="q-tip" id="day-bar-help" role="tooltip" data-testid="day-bar-help">
@@ -131,16 +132,7 @@
           </template>
 
           <!-- Day type -->
-          <label class="log-form-group">
-            <span>Day type</span>
-            <select x-model="form.day_type" @change="onDayTypeChange()">
-              <option value="work">Work</option>
-              <option value="vacation">Vacation</option>
-              <option value="sick">Sick</option>
-              <option value="holiday">Holiday</option>
-              <option value="flex">Flex</option>
-            </select>
-          </label>
+          {{ day_picks('day_type', 'form.day_type', ['work', 'vacation', 'sick', 'holiday', 'flex'], 'Day type', 'onDayTypeChange()') }}
 
           <!-- How much of the day is leave. Slider in hours (quarter-hour
                steps) up to the target in force on the selected date; at the top it's a
@@ -229,8 +221,7 @@
                     <button type="button" class="now-pill"
                             x-show="form.date === todayIso()"
                             @click="stampNow('start_time')"
-                            :title="'Stamp current time: ' + nowDisplay"
-                            x-text="'⏱ ' + nowDisplay"></button>
+                            :title="'Stamp current time: ' + nowDisplay">{{ icon('now') }}<span x-text="nowDisplay"></span></button>
                   </div>
                   <input type="time" x-model="form.start_time" :required="form.day_type === 'work'">
                 </label>
@@ -240,8 +231,7 @@
                     <button type="button" class="now-pill"
                             x-show="form.date === todayIso()"
                             @click="stampNow('end_time')"
-                            :title="'Stamp current time: ' + nowDisplay"
-                            x-text="'⏱ ' + nowDisplay"></button>
+                            :title="'Stamp current time: ' + nowDisplay">{{ icon('now') }}<span x-text="nowDisplay"></span></button>
                   </div>
                   <input type="time" x-model="form.end_time">
                 </label>
@@ -370,7 +360,7 @@
     <template x-if="hasFreelance()">
       <div class="fl-card" data-testid="freelance-panel" :class="flForm.id ? 'fl-card--editing' : ''">
         <div class="card-title fl-head">
-          <h3><span class="fl-bolt" aria-hidden="true">⚡</span> Freelance</h3>
+          <h3>{{ mark('freelance') }} Freelance</h3>
           <template x-if="flDayTotal()">
             <span class="fl-total metric" :key="flDayTotal().hours + '-' + flDayTotal().eur">
               <span x-text="fmtHours(flDayTotal().hours)"></span> · <b x-text="flDayTotal().eur > 0 || !flDayTotal().missing ? fmtMoney(flDayTotal().eur) : 'no rate yet'"></b>
@@ -539,10 +529,10 @@
           <span class="bulk-pill-count muted"
                 x-text="bulkModal.selected.length + ' day' + (bulkModal.selected.length !== 1 ? 's' : '') + ' selected'"></span>
           <div class="bulk-pill-actions">
-            <button type="button" class="bulk-pill-btn vacation" @click="bulkSubmit('vacation')" :disabled="!bulkModal.selected.length || bulkModal.submitting">Vacation</button>
-            <button type="button" class="bulk-pill-btn sick"     @click="bulkSubmit('sick')"     :disabled="!bulkModal.selected.length || bulkModal.submitting">Sick</button>
-            <button type="button" class="bulk-pill-btn holiday"  @click="bulkSubmit('holiday')"  :disabled="!bulkModal.selected.length || bulkModal.submitting">Holiday</button>
-            <button type="button" class="bulk-pill-btn flex"     @click="bulkSubmit('flex')"     :disabled="!bulkModal.selected.length || bulkModal.submitting">Flex</button>
+            <button type="button" class="bulk-pill-btn vacation" @click="bulkSubmit('vacation')" :disabled="!bulkModal.selected.length || bulkModal.submitting">{{ icon('vacation') }}Vacation</button>
+            <button type="button" class="bulk-pill-btn sick" @click="bulkSubmit('sick')" :disabled="!bulkModal.selected.length || bulkModal.submitting">{{ icon('sick') }}Sick</button>
+            <button type="button" class="bulk-pill-btn holiday" @click="bulkSubmit('holiday')" :disabled="!bulkModal.selected.length || bulkModal.submitting">{{ icon('holiday') }}Holiday</button>
+            <button type="button" class="bulk-pill-btn flex" @click="bulkSubmit('flex')" :disabled="!bulkModal.selected.length || bulkModal.submitting">{{ icon('flex') }}Flex</button>
             <button type="button" class="bulk-pill-clear" @click="bulkModal.selected = []"
                     aria-label="Clear selection" title="Clear selection"
                     :style="bulkModal.selected.length === 0 ? 'visibility:hidden' : ''">✕</button>

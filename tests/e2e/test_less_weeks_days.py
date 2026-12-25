@@ -649,9 +649,7 @@ class TestDayForm:
         page.goto(f"{base_url}/#days")
         page.wait_for_selector(".log-form-grid", timeout=8000)
         expect(page.locator(".day-pill-preview")).to_have_count(0)
-        group = page.locator(".log-form-group").first
-        assert "work" not in group.locator("span").first.inner_text().lower()
-        expect(group.locator(".day-pill")).to_have_count(0)
+        expect(page.locator(".log-form-card .day-pill")).to_have_count(0)
         breaks = page.get_by_role("group", name="Breaks")
         expect(breaks).to_have_count(1)
         legend = breaks.locator("legend")

@@ -26,7 +26,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import OPEN_ALL_WEEKS
+from .conftest import OPEN_ALL_WEEKS, pick_day_type
 
 pytestmark = pytest.mark.e2e
 
@@ -275,7 +275,7 @@ class TestNonWorkDayTypes:
         day_button = page.locator(f".log-cal-day[aria-label='{iso_date}']")
         day_button.wait_for(timeout=5000)
         day_button.click()
-        page.select_option("select", day_type)
+        pick_day_type(page, day_type)
 
         page.locator("button.btn-action--block").click()
         page.wait_for_selector(".save-ribbon.ribbon-show", timeout=5000)

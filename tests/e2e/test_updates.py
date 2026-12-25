@@ -18,7 +18,7 @@ import time
 import httpx
 import pytest
 
-from .conftest import HASH_OF, stays
+from .conftest import HASH_OF, pick_day_type, stays
 
 pytestmark = pytest.mark.e2e
 
@@ -70,7 +70,7 @@ class TestStayInLog:
         date_str = _day(10)
         _open(page, base_url)
         page.locator(f".log-cal-day[aria-label='{date_str}']").click()
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
 
         page.locator("button.btn-action--block").click()
 
@@ -99,7 +99,7 @@ class TestStayInLog:
             " d.calYear = 2025; d.calMonth = 2; }"
         )
         page.locator(".log-cal-day[aria-label='2025-03-10']").click()
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
 
         page.locator("button.btn-action--block").click()
 
@@ -119,7 +119,7 @@ class TestStayInLog:
         _open(page, base_url)
         page.locator(f".log-cal-day[aria-label='{date_str}']").click()
         page.get_by_role("button", name="Delete").wait_for(timeout=5000)
-        page.select_option("select", "sick")
+        pick_day_type(page, "sick")
 
         page.locator("button.btn-action--block").click()
 
@@ -169,7 +169,7 @@ class TestStayInLog:
         page.route("**/api/entries", slow_post)
         _open(page, base_url)
         page.locator(f".log-cal-day[aria-label='{date_str}']").click()
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
         page.evaluate(
             "() => { const d = Alpine.$data(document.querySelector('main'));"
             " d.saveEntry(); d.saveEntry(); }"
@@ -184,7 +184,7 @@ class TestVersionLabel:
     def test_the_header_shows_a_faint_version_next_to_the_title(self, page, base_url):
         _open(page, base_url, "dashboard")
         label = page.locator(".app-header .brand-ver")
-        assert label.inner_text() == "v75"
+        assert label.inner_text() == "v76"
         title = page.locator(".app-header h1")
         a, b = title.bounding_box(), label.bounding_box()
         assert b["x"] >= a["x"] + a["width"] - 1  # to the right of the title

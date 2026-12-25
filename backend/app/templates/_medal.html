@@ -7,3 +7,20 @@
 {% macro icon(name) -%}
 <svg class="ic" aria-hidden="true"><use href="#ic-{{ name }}"/></svg>
 {%- endmacro %}
+{# an icon beside words, in the colour of what it stands for: `mark('freelance')` before a title, a button or a figure #}
+{% macro mark(name) -%}
+<svg class="ic mark mark-{{ name }}" aria-hidden="true"><use href="#ic-{{ name }}"/></svg>
+{%- endmacro %}
+{# a kind of day and its state: filled is logged, hollow is a draft, a part of a day fills it that far. The arguments are
+   Alpine expressions; `dayPillHtml` (app.js) draws the same for the tooltip of the heatmap. #}
+{% macro day_pill(type, label, fill='1') -%}
+<span class="day-pill" :class="[{{ type }}, ({{ fill }}) ? '' : 'ghost']">{{ medal(type, fill) }}<span class="day-pill-t" x-text="{{ label }}"></span></span>
+{%- endmacro %}
+{# the kinds of day as a choice: radios, so the arrows move it. The ring says which one is picked. #}
+{% macro day_picks(name, model, types, label, change='') -%}
+<div class="picks" role="radiogroup" aria-label="{{ label }}">
+  {% for t in types %}
+  <label class="pick {{ t }}"><input type="radio" class="visually-hidden" name="{{ name }}" value="{{ t }}" x-model="{{ model }}"{% if change %} @change="{{ change }}"{% endif %}>{{ medal("'" ~ t ~ "'", '0') }}<span>{{ t|capitalize }}</span></label>
+  {% endfor %}
+</div>
+{%- endmacro %}

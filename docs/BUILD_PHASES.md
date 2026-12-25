@@ -66,13 +66,13 @@ it for the history of a decision, not by default). This file keeps only open and
 
 Suggested order (2026-12-14): 32, 37 to 59, 63 and 65 to 74 are archived (57 superseded by 58, the
 live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for
-confirmation, and 75 (Freelance written again) is on its way there; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+confirmation, and so are 75 (Freelance written again) and 76 (its look on every page); 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
 
 ### Phase 75 — Freelance, from what came in to what is yours
 
-**Status (2026-12-25).** Written on the branch `phase-75`, waiting for INT.
+**Status (2026-12-25).** On INT, waiting for confirmation.
 
 **Why.** The Freelance page mixed what had happened with a forecast. It took 12 months of the "RETA" fee (Social
 Security for the self-employed) off a year in which the activity had started late, it had a typed figure for the
@@ -107,6 +107,35 @@ writing at once, and any browser that is not Chromium.
 
 **After PROD:** the start date and the "tarifa plana" are to be set in Settings, and the expenses of 2026 are to be
 entered. Loading them from Actual Budget each time a bank statement is processed is a separate change, outside this repo.
+
+### Phase 76 — One icon and one colour per idea, on every page
+
+**Status (2026-12-25).** On INT, waiting for confirmation.
+
+**Why.** Miguel asked to take the look of Freelance to the rest of Kronos if it worked there. The other pages had three
+ways of saying the same thing: emojis for the two sides, coloured labels for the kinds of day and a "paid out" badge.
+
+**What.** The icons and the medallions of Phase 75 on Dashboard, Plan, Days, Weeks, Year, Settings and the year dial.
+The rules are in `DESIGN.md` ("The enamel") and `UI_GUIDE.md` ("The marks and the kinds of day").
+
+**Decisions:**
+- A kind of day has one icon and one colour. Its medallion is filled when it is logged and hollow when it is a draft,
+  so the word "draft" leaves the table of Plan (a screen reader still hears it)
+- The kind of day is picked with five icons in Days, in Plan and in the form for many days. Days had a drop-down
+  list, Plan had buttons that looked like badges
+- The Freelance card of the Dashboard shows one figure per period instead of "Estimated" and "Paid out". It is the
+  figure that Freelance shows (what was paid where there is a payout, the estimate where there is not), and the medallion
+  is filled up to the paid share. The difference against the estimate stays, in small
+- The "paid out" badge of Weeks is that same medallion
+- Emojis leave the app, because each system draws them in its own way and their colours are not ours
+- PDF in Weeks and Export in Year are icons with a name and a tooltip, as they already were on Freelance
+- Tasks keeps its look, since its colours already mean something else (one per task)
+
+**Variations covered by tests:** the five kinds of day, a leave of some hours, a draft, a choice with the mouse and with
+the arrow keys, nothing paid, part paid and all paid, a payout of another week and of another month, no income source,
+both sides of the pill, and every page at 1280 and 375px.
+
+**Not covered:** real phones and any browser that is not Chromium.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 

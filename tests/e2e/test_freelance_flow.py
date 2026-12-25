@@ -1929,8 +1929,8 @@ class TestTheHead:
         button.click()
         items = menu.get_by_role("menuitem")
         assert [" ".join(t.split()) for t in items.all_inner_texts()] == [
-            "⚡ Freelance CSV",
-            "⚡ Payouts CSV",
+            "Freelance CSV",
+            "Payouts CSV",
         ]
         with page.expect_download() as dl:
             items.first.click()

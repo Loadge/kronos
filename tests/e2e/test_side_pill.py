@@ -77,7 +77,9 @@ def test_freelance_chosen_on_year_is_freelance_on_weeks_and_after_a_reload(
     expect(_radio(page, "Freelance")).to_have_attribute("aria-checked", "true")
     expect(_radio(page, "Employee")).to_have_attribute("aria-checked", "false")
     # the page behind it follows: the PDF button is the freelance one
-    expect(page.locator("main .page-head .pdf-btn")).to_have_text("⚡ PDF")
+    expect(page.locator("main .page-head .pdf-btn")).to_have_attribute(
+        "title", "Printable freelance timesheet"
+    )
 
     page.reload()
     page.wait_for_selector("main .page-head", timeout=5000)
@@ -99,10 +101,9 @@ def test_and_the_other_way_round_weeks_to_year(page, base_url, with_source):
     page.wait_for_function("document.querySelector('main .page-head h2').innerText === 'Year'")
     expect(_radio(page, "Freelance")).to_have_attribute("aria-checked", "true")
     # both copies of the pill on Year say the same
-    assert (
-        page.locator("main .hm-switch [aria-checked=true]").all_inner_texts()
-        == ["⚡ Freelance"] * page.locator("main .hm-switch").count()
-    )
+    assert [
+        t.strip() for t in page.locator("main .hm-switch [aria-checked=true]").all_inner_texts()
+    ] == ["Freelance"] * page.locator("main .hm-switch").count()
 
     page.reload()
     page.wait_for_selector("main .page-head", timeout=5000)
@@ -152,6 +153,6 @@ def test_with_no_income_source_there_is_no_pill_and_employee_is_shown_whatever_i
     heat = page.evaluate("Alpine.$data(document.querySelector('main')).hmMode")
     assert (mode, heat) == ("employee", "employee")
     if tab == "days":
-        assert page.locator("main .pdf-btn").inner_text() == "PDF"
+        assert page.locator("main .pdf-btn").get_attribute("title") == "Printable timesheet"
     # what was stored is left as it was
     assert _stored(page) == "freelance"

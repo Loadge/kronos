@@ -549,7 +549,7 @@ class TestTheFlag:
 
 class TestKeyboard:
     def _focus_start(self, page):
-        page.locator(".log-col-center select").first.focus()
+        page.locator("input[name=day_type]:checked").focus()
         page.keyboard.press("Tab")
         assert page.evaluate("document.activeElement.dataset.dr") == "start"
 

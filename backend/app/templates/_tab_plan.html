@@ -1,3 +1,4 @@
+{% from "_medal.html" import day_pill, day_picks %}
 <!-- ========================= PLAN ========================= -->
 <template x-if="tab==='plan'">
 <section aria-label="Time-off planner" @mouseup.window="planMouseup()">
@@ -154,15 +155,11 @@
     <!-- Ledger: the brush (type and note for new drafts) sits on top of it, beside the calendar -->
     <div class="plan-ledger">
       <div class="plan-tools">
-        <div class="plan-type-bar" role="group" aria-label="Draft as">
-          <button type="button" class="bulk-pill-btn plan-type vacation" :class="planType === 'vacation' ? 'on' : ''" @click="planType = 'vacation'" aria-pressed="true">Vacation</button>
-          <button type="button" class="bulk-pill-btn plan-type holiday"  :class="planType === 'holiday' ? 'on' : ''"  @click="planType = 'holiday'">Holiday</button>
-          <button type="button" class="bulk-pill-btn plan-type flex"     :class="planType === 'flex' ? 'on' : ''"     @click="planType = 'flex'">Flex</button>
-        </div>
+        {{ day_picks('plan_type', 'planType', ['vacation', 'holiday', 'flex'], 'Draft as') }}
         <button type="button" class="secondary outline plan-note-open" x-show="!planNoteShown()" @click="openPlanNote()">+ Add note</button>
         <input type="text" class="plan-note" x-ref="planNoteField" x-show="planNoteShown()" x-model="planNote" placeholder="Note for new drafts" aria-label="Note for new drafts" maxlength="120"
                @blur="closePlanNoteIfEmpty($event)" @keydown.escape="closePlanNoteIfEmpty()">
-        <p class="muted bulk-hint" title="Click a day to draft it&#10;Click it again to remove it&#10;Drag for a range of work days&#10;Click a logged or past day to open it in Days">Click or drag days to draft them as <span class="day-pill" :class="planType" x-text="planType"></span></p>
+        <p class="muted bulk-hint" title="Click a day to draft it&#10;Click it again to remove it&#10;Drag for a range of work days&#10;Click a logged or past day to open it in Days">Click or drag days to draft them</p>
       </div>
       <div class="section-header an-head">
         <h2>Upcoming time off <span class="muted plan-ledger-count" x-text="planYear"></span></h2>
@@ -182,8 +179,7 @@
                   <template x-if="b.kind !== 'logged'"><span x-text="b.label"></span></template>
                 </td>
                 <td>
-                  <span class="day-pill" :class="[b.day_type, b.kind === 'logged' ? '' : 'ghost']"
-                        x-text="b.day_type + (b.kind === 'logged' ? '' : ' · draft')"></span>
+                  {{ day_pill('b.day_type', 'b.day_type', "b.kind === 'logged' ? 1 : 0") }}<template x-if="b.kind !== 'logged'"><span class="visually-hidden">, draft</span></template>
                 </td>
                 <td class="plan-detail">
                   <span class="muted" x-text="b.detail"></span>

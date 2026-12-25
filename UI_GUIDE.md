@@ -15,7 +15,7 @@ The rules come from the audit of 2026-11-05 (Phase 39) and from well-known usabi
 7. Page titles outside a card all look like "Calculator"; titles inside a card are card titles.
 8. Hints are the exception: if a label is clear, nothing explains it.
 9. An empty list says what is missing and offers one action.
-10. 👔 marks the employee side and ⚡ the freelance side, wherever both appear.
+10. The tie marks the employee side and the bolt the freelance side, wherever both appear. Icons are Kronos's own, never an emoji.
 
 # Words you will meet
 
@@ -54,7 +54,7 @@ These are the terms used in design circles, with what each means in Kronos.
 
 Every tab starts with `<header class="page-head">`. The title is on the left. The controls are in `.page-head-controls`, on the right, in this order from left to right:
 
-1. The page's own buttons, all `.head-btn`: a shortcut ("Freelance options"), the PDF of Weeks, search or the exports. The exports of Year are one "Export" menu (`.head-btn`, `.exp-menu`), not one pill each: its items are "CSV", "JSON", "⚡ Freelance CSV" and "⚡ Payouts CSV", the last two only with an income source. Freelance has the same menu with its two CSV files, and there the shortcut to the options and the menu are icon buttons (`.head-ic`), each with an accessible name and a tooltip ("Freelance options", "Export"). It is a menu button in the WAI-ARIA sense: Enter, Space and the arrows open it, the arrows, Home and End move, Escape closes it and gives the focus back to the button, and a click outside or a choice closes it. Search in Weeks is an icon ("Search notes") that opens its field, also with the / key; the field closes when it is left empty and stays open while it holds text. The one page whose main action is a creation, Tasks, has it here as its primary button, "+ New task" (`btn-action`), after the three controls of its tape: "Zoom out", "Zoom in" and "Now" (`head-btn`).
+1. The page's own buttons, all `.head-btn`: a shortcut ("Freelance options"), the PDF of Weeks, search or the exports. The exports of Year are one "Export" menu (`.head-btn`, `.exp-menu`), not one pill each: its items are "CSV", "JSON", "Freelance CSV" and "Payouts CSV" (with the bolt), the last two only with an income source. Freelance has the same menu with its two CSV files, and there the shortcut to the options and the menu are icon buttons (`.head-ic`), each with an accessible name and a tooltip ("Freelance options", "Export"). It is a menu button in the WAI-ARIA sense: Enter, Space and the arrows open it, the arrows, Home and End move, Escape closes it and gives the focus back to the button, and a click outside or a choice closes it. Search in Weeks is an icon ("Search notes") that opens its field, also with the / key; the field closes when it is left empty and stays open while it holds text. The one page whose main action is a creation, Tasks, has it here as its primary button, "+ New task" (`btn-action`), after the three controls of its tape: "Zoom out", "Zoom in" and "Now" (`head-btn`).
 2. The Employee/Freelance pill, when the page has both sides (Weeks and Year today). It is one choice for the whole app (`side`, kept in the browser as `kronos.side`): picking Freelance on Year shows Freelance on Weeks, and it is still there after a reload. One partial draws it (`_side_pill.html`), and a page with a single side (Dashboard, Plan, Days, Tasks, Freelance, Settings) does not draw it. With no income source there is no pill and the employee side is shown, whatever is stored. Its knob slides between the two halves (180 ms, off under reduced motion).
 3. The year selector (`.year-step`, plus "All" in Weeks).
 
@@ -100,9 +100,14 @@ A phone is not a small desktop, and it is held in one hand. The tabs are a bar a
 - A sentence that explains a figure or a rule is a "?" chip (`.q-chip`) of one short line, not text on the page. A warning stays as text.
 - A group of settings that are set once folds into one opener whose label says what is set (`.calc-fold`, a `<details>`): "Assumptions · USD · 220 days · 2.25 h". The results stay outside it.
 
-# The two marks
+# The marks and the kinds of day
 
-👔 marks the employee side and ⚡ the freelance side, and 🧰 the General group of Settings. They go on the pill, on titles and buttons that exist for one side only (the Freelance exports, the Settings navigation, "Balance over time") and on the Dashboard blocks that sit next to each other. They are decoration plus a quick signal, so they are `aria-hidden` and the accessible name stays plain ("Employee", "Freelance"). An icon or emoji is never the only label of a button, with three exceptions that carry an accessible name and a tooltip: the search of Weeks, and the options and the export of Freelance.
+The tie marks the employee side, the bolt the freelance side and the nut the General group of Settings. They go on the pill, on titles and buttons that exist for one side only (the Freelance exports, the Settings navigation, "Balance over time") and on the Dashboard blocks that sit next to each other. They are decoration plus a quick signal, so they are `aria-hidden` and the accessible name stays plain ("Employee", "Freelance").
+
+- Every icon is a symbol of `_icons.html` and is drawn with a macro of `_medal.html`: `mark()` for a mark beside a name, `icon()` for a tool, `medal()` for an idea with a state. An emoji changes its look with each system, so none is used.
+- A kind of day is written with `day_pill()`: its medallion and its name. On a phone the row of a work day in Weeks shows the medallion alone, and the name stays for a screen reader.
+- A kind of day is picked with `day_picks()`: five radios with their icon, in Days, in Plan and in the form for many days. The arrow keys move the choice.
+- An icon is never the only label of a button, with these exceptions, which carry an accessible name and a tooltip: the search and the PDF of Weeks, the export of Year, the options and the export of Freelance, and the shortcuts and the settings of the header.
 
 # Freelance
 

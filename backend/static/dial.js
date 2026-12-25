@@ -138,11 +138,13 @@
     sub.textContent = r.sub;
     sub.setAttribute('class', `yd-sub yd-sub--${r.subKind}`);
     for (const n of ['note', 'note2']) el(s, n).textContent = r.note || '';
-    for (const n of ['fl', 'fl2']) {
-      const f = el(s, n);
-      f.textContent = r.fl ? r.fl.text : '';
-      f.classList.toggle('paid', !!(r.fl && r.fl.paid));
-    }
+    const flText = r.fl ? r.fl.text : '';
+    el(s, 'fl').textContent = flText;
+    // the bolt stands before the text: the face's figures are monospaced, 0.6em of 20px each
+    el(s, 'flmark').setAttribute('x', flText.length * -6 - 13);
+    el(s, 'fl2').innerHTML = flText && `<svg class="ic" aria-hidden="true"><use href="#ic-freelance"/></svg>${flText}`;
+    for (const n of ['flrow', 'fl2']) el(s, n).classList.toggle('paid', !!(r.fl && r.fl.paid));
+    el(s, 'flrow').classList.toggle('off', !flText);
     for (const n of ['balv', 'balv2']) el(s, n).textContent = r.balance.text;
     s.needle = s.data.balanceMax > 0
       ? Math.max(-NEEDLE_MAX, Math.min(NEEDLE_MAX, r.balance.value / s.data.balanceMax * NEEDLE_MAX))

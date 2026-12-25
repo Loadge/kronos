@@ -234,13 +234,13 @@ def test_the_head_chip_reads_add_freelance_in_sentence_case(make_page):
     page = make_page(DESKTOP, "log")
     _data(page, "d.openDayInLog('2026-11-07');")
     page.wait_for_function(
-        "() => document.querySelector('.fl-jump')?.innerText.trim() === '⚡ Add freelance'",
+        "() => document.querySelector('.fl-jump')?.innerText.trim() === 'Add freelance'",
         timeout=5000,
     )
-    # and with blocks on the day it keeps the amount form: "⚡ 3h · €270"
+    # and with blocks on the day it keeps the amount form: "3h · €270"
     _data(page, "d.openDayInLog(d.blocks[0].date);")
     page.wait_for_function(
-        "() => /^⚡ [\\d.]+h · [€$]/.test(document.querySelector('.fl-jump')?.innerText.trim() || '')",
+        "() => /^[\\d.]+h · [€$]/.test(document.querySelector('.fl-jump')?.innerText.trim() || '')",
         timeout=5000,
     )
 
@@ -590,7 +590,7 @@ def test_analytics_head_fits_two_rows_on_a_phone(make_page):
     assert got["rows"] == 2, got
     assert abs(got["pill"][0] - got["buttons"][0]) <= 2, got  # Export and the pill share one row
     assert got["year"][0] > got["pill"][0] + 10, got  # the year takes the next, at the right edge
-    assert all(24 <= h <= 30 for h in got["heights"]), got  # smaller, still a target
+    assert all(24 <= h <= 32 for h in got["heights"]), got  # an icon in the head, still a target
 
 
 def test_heatmap_opens_on_todays_month_on_a_phone(make_page):
@@ -815,8 +815,10 @@ def test_the_settings_tick_slides_to_the_link_you_pick(make_page):
 
 def test_general_wears_a_mark_like_its_neighbours(make_page):
     page = make_page(DESKTOP, "settings")
-    marks = page.locator(".settings-group-btn span[aria-hidden='true']").all_inner_texts()
-    assert len([m for m in marks if m.strip()]) == 3, marks
+    marks = page.locator(".settings-group-btn svg.mark[aria-hidden='true']")
+    assert marks.count() == 3
+    widths = {round(marks.nth(i).bounding_box()["width"]) for i in range(3)}
+    assert len(widths) == 1 and widths.pop() >= 12, widths
 
 
 RIGHT_EDGES = """

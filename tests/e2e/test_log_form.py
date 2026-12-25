@@ -18,7 +18,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import OPEN_ALL_WEEKS
+from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type
 
 pytestmark = pytest.mark.e2e
 
@@ -67,9 +67,23 @@ class TestLogFormRendering:
         # No native date input anymore — dates are picked via calendar-day cells.
         assert page.locator("button.log-cal-day").count() >= 1
 
-    def test_form_has_day_type_select(self, page, base_url):
+    def test_the_kinds_of_day_are_five_radios_that_the_arrows_move(self, page, base_url):
         _open_log_tab(page, base_url)
-        assert page.locator("select").count() >= 1
+        picks = page.get_by_role("radiogroup", name="Day type")
+        names = [t.strip() for t in picks.locator(".pick").all_inner_texts()]
+        assert names == ["Work", "Vacation", "Sick", "Holiday", "Flex"]
+        assert day_type(page) == "work"
+        picks.get_by_role("radio", name="Work").focus()
+        page.keyboard.press("ArrowRight")
+        expect(picks.get_by_role("radio", name="Vacation")).to_be_checked()
+        # the form follows the arrows, and a choice is a ring: no medallion is ever filled by it
+        expect(page.get_by_test_id("leave-slider")).to_be_visible()
+        fills = picks.locator(".medal").evaluate_all(
+            "els => els.map(e => e.style.getPropertyValue('--fill').trim())"
+        )
+        assert fills == ["0"] * 5
+        page.keyboard.press("ArrowLeft")
+        expect(page.get_by_test_id("leave-slider")).to_have_count(0)
 
     def test_work_day_shows_time_fields(self, page, base_url):
         _open_log_tab(page, base_url)
@@ -79,7 +93,7 @@ class TestLogFormRendering:
 
     def test_selecting_vacation_hides_time_fields(self, page, base_url):
         _open_log_tab(page, base_url)
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
         # Time fields should disappear (x-show / x-if)
         expect(page.locator("input[type='time']:visible")).to_have_count(0)
         time_inputs = page.locator("input[type='time']:visible")
@@ -92,7 +106,7 @@ class TestLogFormSubmission:
 
         _select_calendar_date(page, _day_in_current_month(3))
 
-        page.select_option("select", "work")
+        pick_day_type(page, "work")
         time_inputs = page.locator("input[type='time']")
         time_inputs.nth(0).fill("09:00")
         time_inputs.nth(1).fill("17:00")
@@ -110,7 +124,7 @@ class TestLogFormSubmission:
         _open_log_tab(page, base_url)
 
         _select_calendar_date(page, date_str)
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
 
         page.locator("button.btn-action--block").click()
         page.wait_for_selector(".save-ribbon.ribbon-show", timeout=5000)
@@ -119,7 +133,9 @@ class TestLogFormSubmission:
         # Open the Days tab: the entry is in the table
         page.goto(f"{base_url}/#weeks")
         page.evaluate(OPEN_ALL_WEEKS)
-        page.wait_for_selector(f"td:has-text('{date_str}'), td:has-text('vacation')", timeout=5000)
+        pill = page.locator(f"#day-row-{date_str} .day-pill.vacation")
+        pill.wait_for(timeout=5000)
+        assert pill.locator(".medal").evaluate("e => e.style.getPropertyValue('--fill')") == "1"
 
     def test_duplicate_date_shows_error(self, page, base_url):
         """Selecting a date that's already logged must load it for editing —

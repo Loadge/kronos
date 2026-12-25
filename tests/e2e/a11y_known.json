@@ -7,7 +7,6 @@
   ],
   "dashboard@1280": [
     "color-contrast .brand-ver",
-    "color-contrast .ql-holiday",
     "color-contrast .wd--empty.wd:nth-child(3) > .wd-top > .wd-dow",
     "color-contrast .wd--empty.wd:nth-child(5) > .wd-top > .wd-dow",
     "color-contrast .wd--empty.wd:nth-child(6) > .wd-top > .wd-dow",
@@ -17,7 +16,6 @@
   ],
   "dashboard@375": [
     "color-contrast .brand-ver",
-    "color-contrast .ql-holiday",
     "color-contrast .wd--empty.wd:nth-child(3) > .wd-top > .wd-dow",
     "color-contrast .wd--empty.wd:nth-child(5) > .wd-top > .wd-dow",
     "color-contrast .wd--empty.wd:nth-child(6) > .wd-top > .wd-dow",
@@ -45,14 +43,10 @@
   ],
   "plan@1280": [
     "color-contrast .brand-ver",
-    "color-contrast .flex",
-    "color-contrast .holiday",
     "color-contrast .subdial-label"
   ],
   "plan@375": [
     "color-contrast .brand-ver",
-    "color-contrast .flex",
-    "color-contrast .holiday",
     "color-contrast .subdial-label"
   ],
   "settings@1280": [

@@ -464,7 +464,7 @@ def test_it_opens_on_today_and_the_readout_is_that_days(page, base_url):
         "big": "8.5h",
         "sub": "+0.50h",
         "note": "",
-        "fl": "⚡ 2.5h · €250.00",
+        "fl": "2.5h · €250.00",
         "balv": "+2.50h",
         "weekv": "−0.50h",
     }
@@ -508,10 +508,10 @@ def test_the_freelance_line_of_a_paid_week_is_teal(page, base_url):
     _open_dial(page)
     fill = "e => getComputedStyle(e).fill"
     estimated = page.locator("[data-yd=fl]").evaluate(fill)
-    assert not page.locator("[data-yd=fl]").evaluate("e => e.classList.contains('paid')")
+    assert not page.locator("[data-yd=flrow]").evaluate("e => e.classList.contains('paid')")
     _goto(page, "2026-10-27")
-    assert _face(page)["fl"] == "⚡ 1h · €100.00"
-    assert page.locator("[data-yd=fl]").evaluate("e => e.classList.contains('paid')")
+    assert _face(page)["fl"] == "1h · €100.00"
+    assert page.locator("[data-yd=flrow]").evaluate("e => e.classList.contains('paid')")
     assert page.locator("[data-yd=fl]").evaluate(fill) != estimated
 
 

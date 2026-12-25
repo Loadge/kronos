@@ -10,7 +10,7 @@
 
 <!-- Toolbar: every switch is a query parameter; the sources to include are checkboxes. Not printed. -->
 <form class="toolbar" method="get" action="/timesheet/freelance" aria-label="Freelance timesheet options" id="ts-form">
-  <span class="tb-title">⚡ Freelance timesheet · {{ sheet.period_label }}</span>
+  <span class="tb-title">Freelance timesheet · {{ sheet.period_label }}</span>
   <label class="tb-range">
     <input type="date" name="from" id="ts-from" value="{{ sheet.start.isoformat() }}" max="{{ sheet.end.isoformat() }}" aria-label="From">
     <span>–</span>

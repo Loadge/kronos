@@ -81,8 +81,7 @@ class TestAnalyticsLayout:
         page.wait_for_selector(".hm-cell", timeout=10000)
 
         headings = page.locator("section[aria-label=Year] h2").all_inner_texts()
-        # Balance over time carries a decorative 👔 (aria-hidden): compare the words only
-        headings = [h.replace("👔", "").strip() for h in headings]
+        headings = [h.strip() for h in headings]
         # the page's own title first (every tab has one), then the sections in order
         assert headings[0] == "Year"
         assert headings[1:] == EXPECTED_ORDER
@@ -220,11 +219,10 @@ class TestBalanceRow:
         # what the captions said lives on the charts as tooltips
         assert "work days" in page.locator(".an-hist").get_attribute("title")
         assert "average start" in page.locator(".weekday-grid").get_attribute("title")
-        # 👔 before Balance over time and before Employee in both switches
+        # the tie before Balance over time and before Employee in both switches
         balance = section.locator("h2", has_text="Balance over time")
-        assert balance.inner_text().startswith("👔")
-        assert balance.locator("span[aria-hidden=true]").inner_text() == "👔"
+        assert balance.locator("svg.mark[aria-hidden=true] use[href='#ic-employee']").count() == 1
         switches = page.locator(".hm-switch button", has_text="Employee")
         assert switches.count() == 2
         for i in range(2):
-            assert "👔" in switches.nth(i).inner_text()
+            assert switches.nth(i).locator("use[href='#ic-employee']").count() == 1

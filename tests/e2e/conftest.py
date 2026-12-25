@@ -95,6 +95,18 @@ def wait_until(page, predicate, what, timeout: float = 8.0):
         page.wait_for_timeout(50)  # espera-fija: the tick of a poll that waits for a state
 
 
+def pick_day_type(page, kind: str) -> None:
+    """Press a kind of day ("vacation") in the form of Days."""
+    picks = page.get_by_role("radiogroup", name="Day type")
+    picks.locator(f".pick.{kind}").click()
+    picks.get_by_role("radio", name=kind.capitalize(), checked=True).wait_for(timeout=5000)
+
+
+def day_type(page) -> str:
+    """The kind of day that is picked in the form of Days."""
+    return page.locator("input[name=day_type]:checked").input_value()
+
+
 def settled(page, root: str = "body", timeout: float = 5.0) -> None:
     """Wait until what is under `root` has stopped moving: the fonts are in, no animation or
     transition is running on it, and two frames have been drawn since. Raises naming what still

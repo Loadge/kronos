@@ -38,23 +38,25 @@ class TestSettingsUiConsistency:
     def test_the_group_entries_wear_their_marks(self, page, base_url):
         _open_settings(page, base_url)
         texts = [t.strip() for t in page.locator(".settings-group-btn").all_inner_texts()]
-        assert texts == ["👔 Employee", "⚡ Freelance", "🧰 General"]
-        # the emoji are decoration: the accessible name stays Employee / Freelance / General
-        marks = page.locator(".settings-group-btn span[aria-hidden='true']").all_inner_texts()
-        assert [m for m in marks if m] == ["👔", "⚡", "🧰"]
+        assert texts == ["Employee", "Freelance", "General"]
+        # the icons are decoration: the accessible name stays Employee / Freelance / General
+        marks = page.locator(".settings-group-btn svg[aria-hidden='true'] use").evaluate_all(
+            "els => els.map(e => e.getAttribute('href')).map(h => [h, !!document.querySelector(h)])"
+        )
+        assert marks == [["#ic-employee", True], ["#ic-freelance", True], ["#ic-general", True]]
         assert page.get_by_role("button", name="Employee", exact=True).count() == 1
         assert page.get_by_role("button", name="Freelance", exact=True).count() == 1
         assert page.get_by_role("button", name="General", exact=True).count() == 1
 
-    def test_the_phone_dropdown_wears_them_too(self, page, base_url):
+    def test_the_phone_dropdown_has_the_names_alone(self, page, base_url):
         page.set_viewport_size({"width": 375, "height": 800})
         page.goto(f"{base_url}/#settings")
         page.wait_for_selector(".settings-dropdowns select", timeout=5000)
         options = page.locator(".settings-dropdowns select").first.locator("option")
         assert [t.strip() for t in options.all_inner_texts()] == [
-            "👔 Employee",
-            "⚡ Freelance",
-            "🧰 General",
+            "Employee",
+            "Freelance",
+            "General",
         ]
 
     def test_empty_states_and_openers(self, page, base_url):

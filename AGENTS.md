@@ -68,7 +68,7 @@ INT yourself with `bin/kctl.py shot` before giving Miguel the URL.
 Read `UI_GUIDE.md` before touching a template or `styles.css`, and `DESIGN.md` for the look. The guide fixes
 the page head (title left; controls right: the page's buttons, then the Employee/Freelance pill, then the year),
 exports in the head (one "Export" menu on Year), one primary button look (`btn-action`), one formatter per kind of number (money with
-cents, hours trimmed for totals), no hint lines, and 👔/⚡ marks. Run its checklist before shipping, and change
+cents, hours trimmed for totals), no hint lines, and Kronos's own icons (no emoji). Run its checklist before shipping, and change
 the guide in the same commit when a rule moves. `tests/unit/test_ui_rules.py`, `tests/e2e/test_ui_pagehead.py`,
 `tests/e2e/test_ui_geometry.py` and `tests/e2e/test_ui_consistency.py` enforce the checkable part, `test_reorder.py`
 and `test_chain_boxes.py` the drag handle and the account boxes, plus `test_ui_aria.py` and `test_ui_a11y.py` (any

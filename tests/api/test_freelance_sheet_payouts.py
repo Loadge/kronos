@@ -79,11 +79,11 @@ class TestSheetWithoutPayouts:
     def test_the_sheet_is_what_it_was_before_payouts(self, client):
         """Pinned from the sheet rendered before payouts touched the builder (re-pinned when
         its inline handlers and script moved to /static/timesheet.js for the content security
-        policy: that is the only markup that changed)."""
+        policy, and when the emoji left its title: that is the only markup that changed)."""
         _data(client)
         html = client.get(SHEET).text
         assert hashlib.sha256(html.encode()).hexdigest() == (
-            "c4b2951a856c6ee1cb19ca8234f5fcb717e76da57bf4b896858dfa9ecca4e1b3"
+            "20afba04b8bb071483394950a987cd441b14952bf8f1bd7d8d1f2227220edd44"
         )
 
 

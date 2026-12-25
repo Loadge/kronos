@@ -14,7 +14,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import OPEN_ALL_WEEKS, settled
+from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type, settled
 
 pytestmark = pytest.mark.e2e
 
@@ -33,6 +33,14 @@ def _clean(base_url):
         c.put("/api/config", json={"daily_target_hours": 8, "vacation_budget_days": 0})
     yield
     _wipe(base_url)
+
+
+def _workday_from(day: int) -> str:
+    """The first Monday to Friday of this month from `day` on: a weekend has no target to share."""
+    d = datetime.date.today().replace(day=day)
+    while d.weekday() > 4:
+        d += datetime.timedelta(days=1)
+    return d.isoformat()
 
 
 def _open_log_tab(page, base_url):
@@ -58,7 +66,7 @@ class TestLogFormSlider:
     def test_slider_appears_for_leave_and_defaults_to_full_day(self, page, base_url):
         _open_log_tab(page, base_url)
         assert page.locator("input[type='range']").count() == 0
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
         page.wait_for_selector("[data-testid='leave-slider']", timeout=3000)
         assert "Full day" in page.locator(".leave-slider-value").inner_text()
         # Whole day: no time fields.
@@ -66,7 +74,7 @@ class TestLogFormSlider:
 
     def test_moving_the_slider_reveals_time_fields_and_preview(self, page, base_url):
         _open_log_tab(page, base_url)
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
         page.wait_for_selector("input[type='range']")
         _set_slider(page, 3)
         assert "3h off" in page.locator(".leave-slider-value").inner_text()
@@ -81,7 +89,7 @@ class TestLogFormSlider:
 
     def test_slider_back_to_the_top_hides_time_fields(self, page, base_url):
         _open_log_tab(page, base_url)
-        page.select_option("select", "sick")
+        pick_day_type(page, "sick")
         page.wait_for_selector("input[type='range']")
         _set_slider(page, 2)
         page.wait_for_selector("input[type='time']", timeout=3000)
@@ -92,11 +100,46 @@ class TestLogFormSlider:
 
 
 class TestSaveAndDisplay:
+    @pytest.mark.parametrize(
+        ("kind", "hours", "share"),
+        [
+            ("vacation", 2, 0.25),
+            ("vacation", 0.5, 0.14),
+            ("sick", 7.5, 0.84),
+            ("holiday", 4, 0.5),
+            ("flex", 4, 0.5),  # its target stays the whole day, unlike the others'
+        ],
+    )
+    def test_the_medallion_is_filled_up_to_the_share_of_the_day(
+        self, page, base_url, kind, hours, share
+    ):
+        """A sliver and nearly a whole day never look like none and all of it."""
+        date_str = _workday_from(12)
+        with httpx.Client(base_url=base_url) as c:
+            made = c.post(
+                "/api/entries",
+                json={
+                    "date": date_str,
+                    "day_type": kind,
+                    "leave_hours": hours,
+                    "start_time": "09:00",
+                    "end_time": "09:30",
+                },
+            )
+            assert made.status_code in (200, 201), made.text
+        page.goto(f"{base_url}/#weeks")
+        page.evaluate(OPEN_ALL_WEEKS)
+        pill = page.locator(f"#day-row-{date_str} .day-pill.{kind}")
+        pill.wait_for(timeout=5000)
+        fill = pill.locator(".medal").evaluate("e => e.style.getPropertyValue('--fill')")
+        assert float(fill) == pytest.approx(share)
+        assert "ghost" not in pill.get_attribute("class")
+
     def test_partial_vacation_round_trip(self, page, base_url):
         date_str = _day_in_current_month(20)
         _open_log_tab(page, base_url)
         page.locator(f"[aria-label='{date_str}']").click()
-        page.select_option("select", "vacation")
+        pick_day_type(page, "vacation")
         page.wait_for_selector("input[type='range']")
         _set_slider(page, 4)
         times = page.locator("input[type='time']")
@@ -153,7 +196,7 @@ class TestSaveAndDisplay:
             arg=date_str,
             timeout=5000,
         )
-        assert page.locator("select").input_value() == "sick"
+        assert day_type(page) == "sick"
         assert page.locator("input[type='range']").input_value() == "2"
         assert "2h off" in page.locator(".leave-slider-value").inner_text()
         times = page.locator("input[type='time']")

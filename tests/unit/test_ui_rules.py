@@ -43,7 +43,7 @@ def test_export_buttons_use_the_short_names():
             "Download payouts CSV",
         ):
             assert old not in src, (
-                f"{name}: '{old}' is now 'CSV', 'JSON', '⚡ Freelance CSV', '⚡ Payouts CSV'"
+                f"{name}: '{old}' is now 'CSV', 'JSON', 'Freelance CSV', 'Payouts CSV'"
             )
 
 
@@ -120,3 +120,43 @@ def test_a_hint_under_a_setting_is_a_help_chip_not_a_line():
         r'class="srow-key[^>]*>(?:(?!</(?:label|span|div)>).)*?<small', src, flags=re.S
     )
     assert under_a_key is None, "a setting's hint goes in qhelp(), not in a <small> under its label"
+
+
+ICONS = ROOT / "backend" / "app" / "templates" / "_icons.html"
+KINDS = ("work", "vacation", "sick", "holiday", "flex")
+
+
+def _drawn() -> dict[str, str]:
+    """Every file that draws something on a page: all the templates and the app's own scripts."""
+    files = [*ICONS.parent.glob("*.html"), *STYLES.parent.glob("*.js")]
+    return {p.name: _read(p) for p in files}
+
+
+def test_the_marks_are_kronos_own_and_never_an_emoji():
+    # the roller coaster is the joke behind the logo, not a mark
+    colour = re.compile("[\U0001f000-\U0001faff\u26a1]")
+    for name, src in _drawn().items():
+        found = set(colour.findall(src)) - {"\U0001f3a2"}
+        assert not found, f"{name}: {found}: draw it with a symbol of _icons.html"
+
+
+def test_every_icon_that_is_asked_for_by_name_exists():
+    symbols = set(re.findall(r'<symbol id="ic-([a-z0-9-]+)"', _read(ICONS)))
+    assert set(KINDS) <= symbols
+    asked = {
+        (name, icon)
+        for name, src in _drawn().items()
+        for icon in re.findall(
+            r"""(?:mark|icon)\('([a-z0-9-]+)'\)|#ic-([a-z][a-z0-9-]*)["']""", src
+        )
+        for icon in icon
+        if icon
+    }
+    assert len(asked) > 20  # a guard for the guard
+    assert not {(name, icon) for name, icon in asked if icon not in symbols}
+
+
+def test_every_kind_of_day_has_its_own_icon_and_colour():
+    icons = _read(ICONS)
+    bodies = [re.search(rf'<symbol id="ic-{k}".*?</symbol>', icons, re.S).group(0) for k in KINDS]
+    assert len({b.split(">", 1)[1] for b in bodies}) == len(KINDS)

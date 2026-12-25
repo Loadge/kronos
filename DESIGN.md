@@ -47,8 +47,8 @@ a component.
   it is one column.
 - Less text: a card title does not need a hint line. If a label is clear, nothing explains it. Tabs
   are named, not counted; charts carry their caption in a `title`, not under them.
-- The two lives wear a mark: 👔 for the employee side, ⚡ for freelance (card titles, the Weeks tabs,
-  the Employee/Freelance switches, "Balance over time"). Both are `aria-hidden`.
+- The two lives wear a mark: the tie for the employee side, the bolt for freelance (card titles, the Weeks
+  tabs, the Employee/Freelance switches, "Balance over time"). Both are drawn by Kronos and `aria-hidden`.
 - Two charts that share a row fill the height the neighbouring column leaves, instead of leaving a
   hole (Analytics: Weekday pattern and Daily surplus under the balance chart).
 
@@ -87,7 +87,8 @@ compared down the page more than its rows are read across (the Weeks totals keep
 ## The enamel: how an idea and its state look
 
 Miguel asked for colours and custom icons on Freelance (2026-12-25), with less text on the page, and picked
-this from a mockup of three. It is on that page only. If it proves itself there, the other pages can take it.
+this from a mockup of three. The other pages took it in Phase 76, and no page draws an emoji any more (the roller
+coaster of the logo is a joke, not a mark).
 
 - **One icon and one colour per idea, everywhere it appears.** The icons are Kronos's own: a sprite of 24px
   symbols in `_icons.html`, drawn with a 1.6 line in the colour of the text around them (`icon()` in `_medal.html`).
@@ -99,8 +100,13 @@ this from a mockup of three. It is on that page only. If it proves itself there,
   "Mark paid" beside it. The accessible name says both the thing and the state.
 - **The stream says the same**: solid is money that is paid, striped is money that is held for a payment to come.
   What came in and what is yours follow it too: they are solid as far as the money has reached the account.
-- **A choice is not a state.** Where a category is picked (the expense form) the ring is thin and solid, and the
-  picked one has a thick ring of its colour. A medallion is never filled to say "selected".
+- **The kinds of day follow it.** Work is a clock, vacation a sun, sick a thermometer, holiday a flag and flex a
+  pair of scales, each in the colour that its days have on the calendars. Filled is a day that is logged, hollow is
+  a day drafted in Plan, and a leave of some hours is filled up to its share of the day.
+- **The money of a period too.** This week and this month on the Dashboard, and a week in Weeks, are one figure
+  with the "In" medallion, filled as far as they are paid out.
+- **A choice is not a state.** Where a category or a kind of day is picked (the expense form, Days, Plan) the ring is
+  thin and solid, and the picked one has a thick ring of its colour. A medallion is never filled to say "selected".
 - Icons of tools (options, export, calculator) are plain, with no medallion.
 
 What it is not for: decoration. A page with nothing to pay and nothing to tell apart has no medallion.

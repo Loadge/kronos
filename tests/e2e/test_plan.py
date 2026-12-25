@@ -16,7 +16,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import stays
+from .conftest import day_type, stays
 
 pytestmark = pytest.mark.e2e
 
@@ -127,7 +127,10 @@ class TestDrafting:
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         _wait_ghost(page, mon)
         row = page.locator(".plan-table tr").first
-        assert "VACATION · DRAFT" in row.inner_text().upper()
+        # a draft is the hollow medallion of its kind, and a screen reader hears "draft"
+        mark = row.locator(".day-pill.vacation.ghost")
+        assert mark.locator(".medal").evaluate("e => e.style.getPropertyValue('--fill')") == "0"
+        assert "vacation, draft" in " ".join(row.locator("td").nth(1).text_content().split())
         with httpx.Client(base_url=base_url) as c:
             assert [p["date"] for p in c.get("/api/plans").json()] == [mon]
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
@@ -138,7 +141,7 @@ class TestDrafting:
     def test_drag_drafts_a_range_with_the_chosen_type_and_note(self, page, base_url):
         mon, tue, wed = _next_week_days()
         _open_plan(page, base_url, mon)
-        page.locator(".plan-type.flex").click()
+        page.locator(".picks .pick.flex").click()
         page.get_by_role("button", name="+ Add note").click()
         page.locator(".plan-note").fill("conference")
         # the brush (type, note) sits beside the calendar now, so filling it no longer scrolls the
@@ -166,7 +169,7 @@ class TestDrafting:
         mon, _, _ = _next_week_days()
         _open_plan(page, base_url, mon)
         before = page.locator(".plan-stat").first.locator(".metric").inner_text()
-        page.locator(".plan-type.flex").click()
+        page.locator(".picks .pick.flex").click()
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         _wait_ghost(page, mon)
         page.wait_for_function(
@@ -257,7 +260,7 @@ class TestOpenInLog:
             arg=mon,
             timeout=5000,
         )
-        assert page.locator("select").input_value() == "holiday"
+        assert day_type(page) == "holiday"
 
     def test_ledger_deletes_logged_days_after_confirm(self, page, base_url):
         mon, tue, _ = _next_week_days()
@@ -294,7 +297,8 @@ class TestGhostsElsewhere:
         _wait_ghost(page, mon)
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         page.wait_for_function(
-            "() => document.querySelector('select')?.value === 'flex'", timeout=5000
+            "() => document.querySelector('input[name=day_type]:checked')?.value === 'flex'",
+            timeout=5000,
         )
         assert page.locator("textarea").first.input_value() == "long weekend"
 
@@ -306,7 +310,8 @@ class TestGhostsElsewhere:
         _wait_ghost(page, mon)
         page.locator(f"button.log-cal-day[aria-label='{mon}']").click()
         page.wait_for_function(
-            "() => document.querySelector('select')?.value === 'vacation'", timeout=5000
+            "() => document.querySelector('input[name=day_type]:checked')?.value === 'vacation'",
+            timeout=5000,
         )
         page.locator("button.btn-action--block").click()
         page.wait_for_selector(".save-ribbon.ribbon-show", timeout=5000)

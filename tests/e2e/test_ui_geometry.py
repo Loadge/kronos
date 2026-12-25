@@ -48,17 +48,18 @@ TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "
 CENTRED = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tabs a, .bz-btn, .q-chip, "
     ".net-banner-retry, .nf-back, .fl-wait-chip, .pay-open, .fx-chip, .tp-btn, .tp-ltr, .tp-chip, "
-    ".fw-pay, .fw-add, .fw-btns button, .fw-more"
+    ".fw-pay, .fw-add, .fw-btns button, .fw-more, .quick-log-btn, .bulk-pill-btn"
 )
 # A tab is an icon over a label on a phone: it is the label that has to stay on one line
 ONE_LINE = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tab-label, "
-    ".settings-group-btn, .year-step-v, .wk-tag, .wk-now, .wk-range, "
+    ".settings-group-btn, .year-step-v, .wk-now, .wk-range, "
     ".week-sep-name, .week-sep-range, .ws-days, .ws-net, .ws-target, .ws-delta, .ws-sigma, "
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
     ".pay-open, .wk-src, "
     ".fx-chip, .dial-tile-day, .calc-p .fl-lbl, .q-tip li, "
     ".tp-btn, .tp-ltr, .tp-chip, .tp-title, .tp-figure, .tp-pays, .tp-tick, "
+    ".pick > span, .day-pill-t, .fl-dash-num, .quick-log-btn, .bulk-pill-btn, "
     ".fw-add, .fw-btns button, .fw-more, .fw-name, .fw-sum, .fw-l, .fw-eng, .fw-row .metric"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
@@ -66,7 +67,7 @@ VIEWPORTS = [(1280, 900), (375, 800)]
 
 # What a finger must be able to hit: 24px each way (WCAG 2.2, target size minimum). Inline links in
 # a sentence are exempt, so they are not in this list.
-TAPPABLE = "button, select, input, [role=tab], a[role=button]"
+TAPPABLE = "button, select, input:not(.visually-hidden), .pick, [role=tab], a[role=button]"
 TAP_MIN = 24
 
 MEASURE = """
@@ -93,7 +94,8 @@ MEASURE = """
     if (middles.length && Math.max(...middles) - Math.min(...middles) > 6) {
       bad.push(['wraps', label(el)]);
     }
-    if (el.scrollWidth - el.clientWidth > 1) bad.push(['clipped', label(el)]);
+    // a 1px box is a word kept for a screen reader: the icon beside it says it on screen
+    if (el.clientWidth > 1 && el.scrollWidth - el.clientWidth > 1) bad.push(['clipped', label(el)]);
   }
   if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push(['h-scroll', 'page']);
   if (phone) {
@@ -232,7 +234,7 @@ def test_the_page_for_a_wrong_address_fits(page, base_url, width, height):
 @pytest.mark.parametrize("state", ["open", "collapsed"])
 @pytest.mark.parametrize("width,height", VIEWPORTS)
 def test_days_freelance_fits_with_every_week_open(page, base_url, width, height, state):
-    """The ⚡ table has its own rows (month, week, source lines, blocks): open them all."""
+    """The Freelance table has its own rows (month, week, source lines, blocks): open them all."""
     page.set_viewport_size({"width": width, "height": height})
     page.goto(f"{base_url}/#weeks")
     page.wait_for_selector("main .page-head", timeout=5000)
@@ -871,7 +873,7 @@ CELL_AUDIT = """
       if (pick.tagName === 'SELECT' && getComputedStyle(pick).textOverflow !== 'ellipsis') bad.push(['select clipped without an ellipsis', who, i]);
       if (s.right > box(row).right + 1 || s.left < box(row).left - 1) bad.push(['select outside its row', who, i]);
     });
-    for (const el of row.querySelectorAll('.wk-conv, .wk-gap b, .wk-eph, .wk-est, .wk-h, .pay-confirm, .pay-del, .wk-tag, .fx-chip, .payadd, .worth span, .wk-status')) {
+    for (const el of row.querySelectorAll('.wk-conv, .wk-gap b, .wk-eph, .wk-est, .wk-h, .pay-confirm, .pay-del, .fx-chip, .payadd, .worth span, .wk-status')) {
       if (!seen(el) || !el.textContent.trim()) continue;
       if (el.scrollWidth - el.clientWidth > 1) bad.push(['text clipped', who, el.className]);
       const rg = document.createRange(); rg.selectNodeContents(el);
@@ -1288,7 +1290,7 @@ def test_long_block_rows_never_scroll_the_page(page, chain_url, cells, fat_rows,
     assert m["rate"] == (width >= 1024), m
 
 
-@pytest.mark.parametrize("width", [950, 1100])
+@pytest.mark.parametrize("width", [950, 1024])
 def test_the_long_row_audit_can_fail(page, chain_url, cells, fat_rows, width):
     """A positive control: with every column back, the long rows scroll the page at both steps."""
     assert _open_fat(page, chain_url, width)["hscroll"] <= 1

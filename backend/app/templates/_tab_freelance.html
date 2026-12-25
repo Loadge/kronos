@@ -1,4 +1,4 @@
-{% from "_medal.html" import medal, icon %}
+{% from "_medal.html" import medal, icon, mark %}
 {# The Freelance page (flow.js, `fw*`): what came in splits into tax, spending and what is yours. Filled is paid, hollow
    is still to pay. The rows are ledger plates (DESIGN.md); each list is drawn from `fwV`. #}
 
@@ -107,7 +107,7 @@
 <template x-if="tab==='freelance'">
 <section aria-label="Freelance" x-init="fwInit()">
   <header class="page-head">
-    <div class="page-head-title"><h2><span class="fl-bolt" aria-hidden="true">⚡</span> Freelance</h2></div>
+    <div class="page-head-title"><h2>{{ mark('freelance') }} Freelance</h2></div>
     <div class="page-head-controls">
       <button type="button" class="head-btn head-ic" @click="openFreelanceOptions()" aria-label="Freelance options" title="Freelance options">{{ icon('options') }}</button>
       <!-- the same menu button as Year's (anExp in app.js) -->
@@ -116,8 +116,8 @@
                 :aria-expanded="anExp ? 'true' : 'false'" @click="anExpToggle($event.detail === 0)" @keydown="anExpBtnKey($event)">{{ icon('export') }}</button>
         <div class="exp-pop" id="fl-export-menu" role="menu" aria-label="Export" x-ref="anExpMenu" x-show="anExp" x-cloak
              @keydown="anExpKey($event)" @focusout="anExpFocusOut($event)">
-          <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Freelance CSV</a>
-          <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download data-testid="payouts-csv" @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Payouts CSV</a>
+          <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)">{{ mark('freelance') }} Freelance CSV</a>
+          <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download data-testid="payouts-csv" @click="anExpClose(true)">{{ mark('freelance') }} Payouts CSV</a>
         </div>
       </div>
       <nav class="year-step" aria-label="Freelance year">
@@ -131,7 +131,7 @@
   <!-- nothing to show until a source exists -->
   <template x-if="!hasFreelance()">
     <div class="fl-empty">
-      <p class="fl-empty-bolt" aria-hidden="true">⚡</p>
+      <p class="fl-empty-bolt">{{ mark('freelance') }}</p>
       <p>No income sources yet. <a @click.prevent="openFreelanceOptions('sources')" href="#settings">Add one</a>.</p>
     </div>
   </template>

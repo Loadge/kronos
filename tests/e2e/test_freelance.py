@@ -259,7 +259,7 @@ class TestDashboardCard:
         text = card.inner_text()
         assert "€120.00" in text and "2h" in text
         assert "€36.00" in text  # 30% of the month's 120
-        assert page.locator(f".wd[aria-label*='{day.isoformat()}'] .wd-fl").inner_text() == "⚡2h"
+        assert page.locator(f".wd[aria-label*='{day.isoformat()}'] .wd-fl").inner_text() == "2h"
         # the employee hero is untouched: nothing logged, so ±0
         assert page.locator(".hero-num").inner_text().startswith("±0.00")
         card.click()
@@ -451,7 +451,7 @@ class TestSettingsPhone:
             ctx.close()
 
 
-# ── the UX round: the Log strip, Days · ⚡ Freelance, the Analytics pin ─────────
+# ── the UX round: the Log strip, Weeks > Freelance, the Analytics pin ─────────
 
 
 class TestLogStrip:
@@ -538,9 +538,11 @@ class TestDaysFreelance:
         page.goto(f"{base_url}/#weeks")
         page.wait_for_selector(".page-head .hm-switch", timeout=5000)
         tabs = page.locator(".page-head .hm-switch button")
-        # named, not counted (the counts were noise); 👔 and ⚡ mark the two lives
-        assert tabs.nth(0).inner_text().strip() == "👔 Employee"
-        assert tabs.nth(1).inner_text().strip() == "⚡ Freelance"
+        # named, not counted (the counts were noise); the tie and the bolt mark the two lives
+        assert tabs.nth(0).inner_text().strip() == "Employee"
+        assert tabs.nth(1).inner_text().strip() == "Freelance"
+        assert tabs.nth(0).locator("use[href='#ic-employee']").count() == 1
+        assert tabs.nth(1).locator("use[href='#ic-freelance']").count() == 1
         # the switch is the Analytics pill, in the head, just left of the year selector, and the
         # old strip under the title is gone
         assert page.locator(".subtabs").count() == 0
@@ -593,8 +595,8 @@ class TestDaysFreelance:
             "() => document.querySelectorAll('.days-table--fl .day-row').length === 1", timeout=3000
         )
         page.locator(".notes-search").fill("")
-        # ⚡ PDF: the picker with the sources ticked, opening the freelance sheet in a new tab
-        assert page.locator(".pdf-btn").inner_text() == "⚡ PDF"
+        # PDF: the picker with the sources ticked, opening the freelance sheet in a new tab
+        assert page.locator(".pdf-btn").get_attribute("title") == "Printable freelance timesheet"
         page.locator(".pdf-btn").click()
         page.wait_for_selector(".pdf-modal", timeout=3000)
         assert "Freelance timesheet" in page.locator(".pdf-modal h3").inner_text()

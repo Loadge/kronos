@@ -1,3 +1,4 @@
+{% from "_medal.html" import icon, mark %}
 <!-- ========================= YEAR (tab id "analytics", address #year) ========================= -->
 <template x-if="tab==='analytics'">
 <section aria-label="Year" @mouseleave="hmTip.show = false" x-init="anPinInit($el); anExp = false">
@@ -9,18 +10,18 @@
            A WAI-ARIA menu button: Enter, Space and the arrows open it, Escape closes it and gives the
            focus back to the button (anExpKey in app.js). -->
       <div class="exp-menu" @click.outside="anExp = false">
-        <button type="button" class="head-btn exp-btn" x-ref="anExpBtn" aria-haspopup="menu" aria-controls="an-export-menu"
+        <button type="button" class="head-btn head-ic exp-btn" x-ref="anExpBtn" aria-label="Export" title="Export" aria-haspopup="menu" aria-controls="an-export-menu"
                 :aria-expanded="anExp ? 'true' : 'false'"
-                @click="anExpToggle($event.detail === 0)" @keydown="anExpBtnKey($event)">Export <span class="exp-caret" aria-hidden="true">▾</span></button>
+                @click="anExpToggle($event.detail === 0)" @keydown="anExpBtnKey($event)">{{ icon('export') }}</button>
         <div class="exp-pop" id="an-export-menu" role="menu" aria-label="Export" x-ref="anExpMenu" x-show="anExp" x-cloak
              @keydown="anExpKey($event)" @focusout="anExpFocusOut($event)">
           <a href="/api/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)">CSV</a>
           <a href="/api/export.json" role="menuitem" tabindex="-1" download @click="anExpClose(true)">JSON</a>
           <template x-if="hasFreelance()">
-            <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Freelance CSV</a>
+            <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)">{{ mark('freelance') }} Freelance CSV</a>
           </template>
           <template x-if="hasFreelance()">
-            <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Payouts CSV</a>
+            <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)">{{ mark('freelance') }} Payouts CSV</a>
           </template>
         </div>
       </div>
@@ -103,7 +104,7 @@
 
   <!-- ── Balance over time: the zoomable chart, with the visible range as a ledger ── -->
   <div class="section-header an-head q-host">
-    <h2><span aria-hidden="true">👔</span> Balance over time</h2>
+    <h2>{{ mark('employee') }} Balance over time</h2>
     <button type="button" class="q-chip" data-tip="Drag to zoom into a range&#10;Wheel to zoom at the cursor&#10;Shift-drag to pan&#10;Double-click to reset"
             title="Drag to zoom into a range&#10;Wheel to zoom at the cursor&#10;Shift-drag to pan&#10;Double-click to reset"
             aria-label="Chart controls: drag to zoom, wheel to zoom, shift-drag to pan, double-click to reset"
@@ -117,7 +118,7 @@
           <button type="button" role="radio" :aria-checked="an.mode === 'day' ? 'true' : 'false'" :class="an.mode === 'day' ? 'on' : ''" @click="anSetMode('day')">Per day</button>
           <button type="button" role="radio" :aria-checked="an.mode === 'month' ? 'true' : 'false'" :class="an.mode === 'month' ? 'on' : ''" @click="anSetMode('month')">Per month</button>
           <template x-if="hasFreelance()">
-            <button type="button" role="radio" :aria-checked="an.mode === 'income' ? 'true' : 'false'" :class="an.mode === 'income' ? 'on' : ''" @click="anSetMode('income')">⚡ Income</button>
+            <button type="button" role="radio" :aria-checked="an.mode === 'income' ? 'true' : 'false'" :class="an.mode === 'income' ? 'on' : ''" @click="anSetMode('income')">{{ mark('freelance') }} Income</button>
           </template>
         </div>
         <span class="an-range metric" x-text="anRangeLabel()"></span>

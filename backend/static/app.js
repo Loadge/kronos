@@ -368,9 +368,9 @@ function app() {
     // Settings has two levels: three groups (Employee · Freelance · General), each a page of
     // cards with a section index; each section saves its own fields.
     SETTINGS_GROUPS: [
-      { id: 'employee',  label: 'Employee',  mark: '👔' },
-      { id: 'freelance', label: 'Freelance', mark: '⚡' },
-      { id: 'general',   label: 'General',   mark: '🧰' },
+      { id: 'employee',  label: 'Employee' },   // the id is the icon's too (_icons.html)
+      { id: 'freelance', label: 'Freelance' },
+      { id: 'general',   label: 'General' },
     ],
     SETTINGS_SECTIONS: [
       { id: 'work',       group: 'employee',  label: 'Work',       fields: ['daily_target_hours', 'default_start_time', 'default_end_time', 'work_week_days', 'cumulative_start_date', 'reset_annually'] },
@@ -1573,7 +1573,7 @@ function app() {
       }
       r.note = (e || p)?.notes || '';
       const fl = this.flDayTotal(iso);
-      r.fl = fl ? { text: `⚡ ${this.flTotalLabel(fl)}`, paid: this.blocksOn(iso).some(b => b.payout_id != null) } : null;
+      r.fl = fl ? { text: this.flTotalLabel(fl), paid: this.blocksOn(iso).some(b => b.payout_id != null) } : null;
       const bal = this.dialBalanceAt(iso);
       r.balance = { value: bal, text: this.formatSurplus(bal) };
       // the week: seven pips from Monday, the selected one lit, and its sum
@@ -1742,6 +1742,13 @@ function app() {
     },
     isPartial(e) {
       return !!e && e.day_type !== 'work' && e.fraction < 1;
+    },
+    // How far a day's medallion is filled: all of it once logged, and a part of a day up to its share.
+    dayFill(e) { return this.isPartial(e) ? fwFill(e.fraction, 1) : 1; },
+    // The `day_pill` macro of _medal.html, for the heatmap's tooltip (its HTML is written by hand).
+    dayPillHtml(type, label, fill) {
+      const use = `<svg class="ic"><use href="#ic-${type}"/></svg>`;
+      return `<span class="day-pill ${type}${fill ? '' : ' ghost'}"><span class="medal" aria-hidden="true" style="--fill:${fill}">${use}<span class="medal-fill">${use}</span></span><span class="day-pill-t">${label}</span></span>`;
     },
     // Pill text: "vacation" for a whole day, "vacation · 3h" for 3h of leave.
     pillLabel(e) {
@@ -3530,7 +3537,7 @@ function app() {
       return [...new Set(this.sortedEntries().map(e => this._mondayIso(new Date(e.date + 'T12:00:00'))))];
     },
 
-    // ── Days · ⚡ Freelance: the blocks, filtered by year, note and the sources ticked ──
+    // ── Weeks > Freelance: the blocks, filtered by year, note and the sources ticked ──
     setSide(side) {
       this.side = side === 'freelance' ? 'freelance' : 'employee';
       try { localStorage.setItem(SIDE_KEY, this.side); } catch { /* storage may be blocked */ }
@@ -3842,6 +3849,7 @@ function app() {
           key: w.key, id: this.weekId(w.key), range: `${this._shortDay(w.key)} – ${this._shortDay(sunday)}`,
           current: w.key === thisMonday, blocks: w.blocks, lines,
           hours: this.blockHours(w.blocks), eur: this.lineEur(money), missing: this.lineMissing(money),
+          fill: fwFill(this.lineEur(money.filter(l => l.paid)), this.lineEur(money)),
           tag: paid === lines.length ? 'paid out' : paid ? 'part paid out' : 'estimated',
           splits: months.length > 1 ? `splits ${mname(new Date(months[0] + '-01T12:00:00'))}/${mname(new Date(months[months.length - 1] + '-01T12:00:00'))}` : '',
           open: this.daysWeekIsOpen(w.key),
@@ -4391,7 +4399,7 @@ function app() {
       await this.go('days');
     },
 
-    // The payouts of the week of the day open in Log (its ⚡ card shows them read-only).
+    // The payouts of the week of the day open in Log (its Freelance card shows them read-only).
     flDayPayouts() {
       if (!this.form.date) return [];
       const monday = this._mondayIso(new Date(this.form.date + 'T12:00:00'));
@@ -4803,13 +4811,13 @@ function app() {
           const style = this.entryCellStyle(e);
           s += `<rect class="an-bar ${this.entryCellCls(e)}" x="${f(X(t + DAY / 2) - bw / 2)}" width="${f(bw)}" y="${f(Y(h))}" height="${f(Math.max(0, Y(0) - Y(h)))}"${style ? ` style="${style.replace(/"/g, "'")}"` : ''}><title>${e.date} · ${this.pillLabel(e)} · ${this.fmtPlain(e.net_hours)}h · ${this.formatSurplus(e.surplus_hours)}</title></rect>`;
           const fl = flByDay[e.date];
-          if (fl) { drawn.add(e.date); s += `<rect class="an-bar an-bar-fl" x="${f(X(t + DAY / 2) - bw / 2)}" width="${f(bw)}" y="${f(Y(h + fl))}" height="${f(Math.max(0, Y(h) - Y(h + fl)))}"><title>${e.date} · ⚡ ${this.fmtHours(fl)} freelance</title></rect>`; }
+          if (fl) { drawn.add(e.date); s += `<rect class="an-bar an-bar-fl" x="${f(X(t + DAY / 2) - bw / 2)}" width="${f(bw)}" y="${f(Y(h + fl))}" height="${f(Math.max(0, Y(h) - Y(h + fl)))}"><title>${e.date} · ${this.fmtHours(fl)} freelance</title></rect>`; }
         }
         // freelance on a day without an employee entry (a Saturday): its own bar
         for (const [d, fl] of Object.entries(flByDay)) {
           if (drawn.has(d)) continue;
           const t = this._ms(d);
-          s += `<rect class="an-bar an-bar-fl" x="${f(X(t + DAY / 2) - bw / 2)}" width="${f(bw)}" y="${f(Y(fl))}" height="${f(Math.max(0, Y(0) - Y(fl)))}"><title>${d} · ⚡ ${this.fmtHours(fl)} freelance</title></rect>`;
+          s += `<rect class="an-bar an-bar-fl" x="${f(X(t + DAY / 2) - bw / 2)}" width="${f(bw)}" y="${f(Y(fl))}" height="${f(Math.max(0, Y(0) - Y(fl)))}"><title>${d} · ${this.fmtHours(fl)} freelance</title></rect>`;
         }
         s += `<line class="an-target" x1="${PADL}" x2="${W - PADR}" y1="${f(Y(target))}" y2="${f(Y(target))}"/>`;
       } else if (this.an.mode === 'income') {
@@ -4827,7 +4835,7 @@ function app() {
           const x0 = X(t0) + 3, x1 = X(t1) - 3;
           s += `<rect class="an-bar hm-${this.surplusClass(m.surplus)}" x="${f(x0)}" width="${f(Math.max(1, x1 - x0))}" y="${f(Y(m.net))}" height="${f(Math.max(0, Y(0) - Y(m.net)))}"><title>${m.key} · ${m.net}h / ${m.target}h · ${this.formatSurplus(m.surplus)}</title></rect>`;
           const fl = flMonthMap[m.key];
-          if (fl) s += `<rect class="an-bar an-bar-fl" x="${f(x0)}" width="${f(Math.max(1, x1 - x0))}" y="${f(Y(m.net + fl.hours))}" height="${f(Math.max(0, Y(m.net) - Y(m.net + fl.hours)))}"><title>${m.key} · ⚡ ${this.fmtHours(fl.hours)} freelance · ${this.fmtMoney(fl.eur)}</title></rect>`;
+          if (fl) s += `<rect class="an-bar an-bar-fl" x="${f(x0)}" width="${f(Math.max(1, x1 - x0))}" y="${f(Y(m.net + fl.hours))}" height="${f(Math.max(0, Y(m.net) - Y(m.net + fl.hours)))}"><title>${m.key} · ${this.fmtHours(fl.hours)} freelance · ${this.fmtMoney(fl.eur)}</title></rect>`;
           s += `<line class="an-target" x1="${f(x0)}" x2="${f(x1)}" y1="${f(Y(m.target))}" y2="${f(Y(m.target))}"/>`;
         }
         for (const fl of flMonths) {
@@ -4835,7 +4843,7 @@ function app() {
           const [y, mo] = fl.key.split('-').map(Number);
           const t0 = Math.max(this.an.x0, +new Date(y, mo - 1, 1)), t1 = Math.min(this.an.x1, +new Date(y, mo, 1));
           const x0 = X(t0) + 3, x1 = X(t1) - 3;
-          s += `<rect class="an-bar an-bar-fl" x="${f(x0)}" width="${f(Math.max(1, x1 - x0))}" y="${f(Y(fl.hours))}" height="${f(Math.max(0, Y(0) - Y(fl.hours)))}"><title>${fl.key} · ⚡ ${this.fmtHours(fl.hours)} freelance</title></rect>`;
+          s += `<rect class="an-bar an-bar-fl" x="${f(x0)}" width="${f(Math.max(1, x1 - x0))}" y="${f(Y(fl.hours))}" height="${f(Math.max(0, Y(0) - Y(fl.hours)))}"><title>${fl.key} · ${this.fmtHours(fl.hours)} freelance</title></rect>`;
         }
       }
       if (today >= this.an.x0 && today <= this.an.x1) s += `<line class="an-today" x1="${f(X(today + DAY / 2))}" x2="${f(X(today + DAY / 2))}" y1="${PADT}" y2="${H - PADB}"/>`;
@@ -4988,13 +4996,13 @@ function app() {
       const title = d.toLocaleDateString(this.dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
       let body = '', note = '', hint = 'click → log it';
       if (e) {
-        const pill = `<span class="day-pill ${e.day_type}">${this.pillLabel(e)}</span>`;
+        const pill = this.dayPillHtml(e.day_type, this.pillLabel(e), this.dayFill(e));
         const hours = `${e.start_time || '—'}–${e.end_time || '—'} · <b>${this.fmtPlain(e.net_hours)}h</b> · <b class="${this.surplusClass(e.surplus_hours)}">${this.formatSurplus(e.surplus_hours)}</b>`;
-        body = e.day_type === 'work' ? hours : this.isPartial(e) ? `${pill} · ${hours}` : pill;
+        body = e.day_type === 'work' ? hours : this.isPartial(e) ? `<div>${pill}</div>${hours}` : pill;
         note = e.notes || '';
         hint = 'click → open in Days';
       } else if (draft) {
-        body = `<span class="day-pill ghost ${draft.day_type}">${draft.day_type}</span> · planned`;
+        body = `${this.dayPillHtml(draft.day_type, draft.day_type, 0)} · planned`;
         note = draft.notes || '';
       } else {
         body = '<span class="muted">no entry</span>';
@@ -5003,7 +5011,7 @@ function app() {
       const fl = this.blocksOn(date);
       if (fl.length) {
         const lines = fl.map(b => `<span class="hm-tip-fl-dot" style="background:${this.sourceColor(b.source_id)}"></span>${String(b.source_name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')} · ${this.fmtHours(b.hours)} · ${b.amount_eur === null ? 'no rate' : this.fmtMoney(b.amount_eur)}`);
-        body += `<div class="hm-tip-fl">⚡ ${lines.join('<br>')}</div>`;
+        body += `<div class="hm-tip-fl">${lines.join('<br>')}</div>`;
       }
       this.hmTip = { show: true, x: Math.min(window.innerWidth - 280, ev.clientX + 14), y: ev.clientY + 14, title, body, note, hint };
     },
@@ -5867,7 +5875,6 @@ function app() {
       return { paid, est: Math.round((this.lineEur(lines) - paid) * 100) / 100 };
     },
     // The dashboard card shows estimated and paid out side by side only once a payout exists.
-    flPaidOn() { return this.payouts.length > 0; },
     // One period of the card: the blocks' own estimates, what was paid out (payout-only lines
     // included) and the gap of the paid part against its own estimate.
     flPeriod(blocks, range) {
@@ -6052,7 +6059,7 @@ function app() {
         await this.loadSources();
         this._flStale = true;
         this.srcReset();
-        this.showToast(first ? '⚡ First income source — the Freelance tab is yours' : 'Source saved', 'neutral');
+        this.showToast(first ? 'First income source — the Freelance tab is yours' : 'Source saved', 'neutral');
         if (body.currency === 'USD') this.loadFx();
       } catch (e) { this.error = e.message; }
     },
@@ -6628,9 +6635,14 @@ function app() {
       const rMonth = { from: today.slice(0, 7) + '-01', to: today.slice(0, 7) + '-31' };
       const rYear = { from: today.slice(0, 4) + '-01-01', to: today.slice(0, 4) + '-12-31' };
       const share = this.flSummary?.set_aside_share ?? 0.4;
+      // One figure a period: what was paid out, plus the estimate of what was not. The medallion says how much of it is paid.
+      const period = (key, label, p) => ({
+        key, label, eur: p.eur, hours: p.hours, fill: fwFill(p.paid, p.eur),
+        gap: p.hasPaid && p.gap ? `${this.payGapLabel(p.gap, 'EUR')} vs est.` : '',
+        tip: p.hasPaid ? `${this.fmtMoney(p.paid)} of it paid out` : 'Estimate, not paid out yet',
+      });
       return {
-        week: this.flPeriod(week, rWeek),
-        month: this.flPeriod(month, rMonth),
+        periods: [period('week', 'this week', this.flPeriod(week, rWeek)), period('month', 'this month', this.flPeriod(month, rMonth))],
         year: { hours: this.blockHours(year), eur: this.blockEur(year, rYear) },
         setAside: Math.round(this.blockEur(month, rMonth) * share * 100) / 100,
         share,

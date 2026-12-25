@@ -110,10 +110,10 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
 - **Days** tab — opens on today, ready to edit (its entry, or its draft); the same year strip
   picks the month, a calendar picks another day; the **Employee**
   card (type, times, breaks, notes), under it the day as a ribbon you can drag (the day, its
-  breaks and its blocks) and, with an income source, the **⚡ Freelance** card.
+  breaks and its blocks) and, with an income source, the **Freelance** card.
   **Weeks** tab for the full searchable history — a dense table, a row opens its day, a
   separator with the subtotal per month, notes always visible in the last column; with a
-  source, an **Employee · ⚡ Freelance** switch, the freelance side filtered by source (none,
+  source, an **Employee · Freelance** switch, the freelance side filtered by source (none,
   one, several, all) with the selection's total
 - **Settings** behind the gear at the right of the header: three groups — **Employee** (Work,
   Leave, Holidays, Profile, Templates), **Freelance** (income sources with their rates and
@@ -150,7 +150,7 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   How the time counts (whether the machine counts, the minimum and the target of
   hours) is a rule of the project with a start date. `bin/kronos.py task` drives it; the
   screen comes in a later phase
-- **Printable timesheets** (Weeks → **PDF**, and **⚡ PDF** on the freelance side: the blocks of
+- **Printable timesheets** (Weeks → the **PDF** button, which on the freelance side prints the blocks of
   a range for the sources you tick, in their currency and in euros) — a month, a year, or any
   range as a clean A4 document:
   every calendar day, hours as 7.50 or 7:30, *Compact* (hours only) or *Full* (target, Δ, running

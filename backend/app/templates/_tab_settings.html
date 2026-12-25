@@ -1,3 +1,4 @@
+{% from "_medal.html" import icon %}
 <!-- ========================= SETTINGS ========================= -->
 {# A "?" help: the hint of a setting in one short line. The name carries the same line for a screen reader. #}
 {% macro qhelp(name, tip) -%}
@@ -21,7 +22,7 @@
     <div class="page-head-title"><h2>Settings</h2></div>
     <div class="page-head-controls">
       <template x-if="settingsGroup === 'freelance'">
-        <button type="button" class="head-btn" @click="openCalculator()" title="See what these numbers mean for a rate, a day, a year">⚡ Open the calculator</button>
+        <button type="button" class="head-btn" @click="openCalculator()" title="See what these numbers mean for a rate, a day, a year">{{ icon('calc') }}Open the calculator</button>
       </template>
     </div>
   </header>
@@ -33,7 +34,7 @@
       <div class="settings-group" :class="settingsGroup === g.id ? 'open' : ''">
         <button type="button" class="settings-group-btn" @click="setSettingsGroup(g.id)"
                 :aria-expanded="settingsGroup === g.id ? 'true' : 'false'" :aria-current="settingsGroup === g.id ? 'true' : null">
-          <span><span aria-hidden="true" x-show="g.mark" x-text="g.mark"></span> <span x-text="g.label"></span></span>
+          <span><svg class="ic mark" :class="'mark-' + g.id" aria-hidden="true"><use :href="'#ic-' + g.id"/></svg><span x-text="g.label"></span></span>
         </button>
         <div class="settings-group-sections" x-show="settingsGroup === g.id"
              x-effect="settingsActive; settingsGroup; $nextTick(() => settingsTick($el))">
@@ -48,7 +49,7 @@
   <div class="settings-dropdowns" aria-label="Settings sections (phone)">
     <select aria-label="Settings group" :value="settingsGroup" @change="setSettingsGroup($event.target.value)">
       <template x-for="g in SETTINGS_GROUPS" :key="g.id">
-        <option :value="g.id" x-text="(g.mark ? g.mark + ' ' : '') + g.label" :selected="settingsGroup === g.id"></option>
+        <option :value="g.id" x-text="g.label" :selected="settingsGroup === g.id"></option>
       </template>
     </select>
     <select aria-label="Settings section" :value="settingsActive" @change="settingsJump($event.target.value)">

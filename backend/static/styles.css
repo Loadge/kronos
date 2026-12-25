@@ -544,50 +544,34 @@ textarea:focus {
 }
 
 /* ================================================================
-   DAY PILLS — stamp-style (2px radius, 1px border, 18% alpha fill)
+   THE KINDS OF DAY — one colour and one icon each (DESIGN.md, "The enamel")
    ================================================================ */
 
-.day-pill {
-  display: inline-block;
-  padding: 0.1rem 0.45rem;
-  border-radius: 2px;
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  font-weight: 600;
-}
-.day-pill.work {
-  background: color-mix(in srgb, var(--k-work) 18%, transparent);
-  border: 1px solid var(--k-work);
-  color: var(--k-work);
-}
-.day-pill.vacation {
-  background: color-mix(in srgb, var(--k-vacation) 18%, transparent);
-  border: 1px solid var(--k-vacation);
-  color: var(--k-vacation);
-}
-.day-pill.sick {
-  background: color-mix(in srgb, var(--k-sick) 18%, transparent);
-  border: 1px solid var(--k-sick);
-  color: var(--k-sick);
-}
-.day-pill.holiday {
-  background: color-mix(in srgb, var(--k-holiday) 18%, transparent);
-  border: 1px solid var(--k-holiday);
-  /* the holiday blue-grey is too dark to read as text on the page: lift it toward the text colour */
-  color: color-mix(in srgb, var(--k-holiday) 60%, var(--k-text));
-}
-.day-pill.flex {
-  background: color-mix(in srgb, var(--k-flex) 18%, transparent);
-  border: 1px solid var(--k-flex);
-  /* the flex violet on its own tint falls just under 4.5:1: a touch toward the text colour */
-  color: color-mix(in srgb, var(--k-flex) 75%, var(--k-text));
-}
-/* A drafted (planned, not logged) day: same colours, dashed and hollow */
-.day-pill.ghost {
-  border-style: dashed;
-  background: transparent;
-}
+:is(.day-pill, .pick, .quick-log-btn, .bulk-pill-btn).work { --c: var(--k-work); --ct: var(--c); }
+:is(.day-pill, .pick, .quick-log-btn, .bulk-pill-btn).vacation { --c: var(--k-vacation); --ct: var(--c); }
+:is(.day-pill, .pick, .quick-log-btn, .bulk-pill-btn).sick { --c: var(--k-sick); --ct: var(--c); }
+/* the blue-grey of a holiday and the violet of flex are too dark to read as text: lifted toward the text colour */
+:is(.day-pill, .pick, .quick-log-btn, .bulk-pill-btn).holiday { --c: var(--k-holiday); --ct: color-mix(in srgb, var(--c) 60%, var(--k-text)); }
+:is(.day-pill, .pick, .quick-log-btn, .bulk-pill-btn).flex { --c: var(--k-flex); --ct: color-mix(in srgb, var(--c) 75%, var(--k-text)); }
+
+/* a day that is logged (a filled medallion) or drafted (a hollow one), with its word */
+.day-pill { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ct); font-size: 0.85rem; font-weight: 600; line-height: 1.2; white-space: nowrap; vertical-align: middle; }
+.day-pill .medal { --s: 1.5rem; }
+.day-pill-t { text-transform: capitalize; }
+/* most days are work: its word stays quiet, so the others are the ones that show */
+.day-pill.work .day-pill-t { color: var(--k-muted); font-weight: 400; }
+
+/* the same kinds as a choice: the ring says which one is picked, and nothing is ever filled */
+.picks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 4.75rem); gap: 0.25rem; margin-bottom: 1rem; }
+.picks > .pick { position: relative; display: grid; width: auto; justify-items: center; gap: 0.3rem; margin: 0; padding: 0.35rem 0; border-radius: 8px; color: var(--k-muted); font-size: 0.8rem; line-height: 1.2; cursor: pointer; transition: color var(--k-transition-fast); }
+.pick .medal { border: 1px solid var(--k-border-strong); color: var(--ct); transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow var(--k-transition-fast), background-color var(--k-transition-fast); }
+.pick:hover { color: var(--k-text); }
+.pick:hover .medal { transform: scale(1.06); }
+.pick:active .medal { transform: scale(0.94); }
+.pick:has(:checked) { color: var(--k-text); font-weight: 600; }
+.pick:has(:checked) .medal { border-color: var(--c); box-shadow: 0 0 0 2px var(--c); background: color-mix(in srgb, var(--c) 22%, var(--k-bg)); }
+.pick:has(:focus-visible) { outline: 2px solid var(--k-brass); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .pick, .pick .medal { transition: none; } .pick:hover .medal, .pick:active .medal { transform: none; } }
 
 /* ================================================================
    TABLES — top+bottom rules only, hairline row dividers, no zebra
@@ -1275,8 +1259,6 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
   align-items: start;
 }
 .plan-tools { margin-bottom: 1.1rem; }
-.plan-tools .plan-type-bar { margin-top: 0; }
-.plan-tools .plan-type-bar .bulk-pill-btn { width: auto; margin: 0; flex: 0 0 auto; }
 .plan-tools .plan-note { margin: 0.8rem 0 0.2rem; font-size: 0.85rem; }
 .plan-tools .plan-note-open { width: auto; margin: 0.8rem 0 0.2rem; padding: 0.3rem 0.85rem; font-size: 0.85rem; }
 .plan-tools .bulk-hint { margin: 0.4rem 0 0; text-align: left; }
@@ -1290,12 +1272,12 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
   color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted var(--k-border-strong); text-underline-offset: 3px;
 }
 .plan-when .plan-open:hover { color: var(--k-brass); }
-.plan-type-bar { display: flex; gap: 0.4rem; margin-top: 0.9rem; flex-wrap: wrap; }
-.bulk-pill-btn.plan-type { opacity: 0.45; }
-.bulk-pill-btn.plan-type.on { opacity: 1; box-shadow: 0 0 0 2px var(--k-bg), 0 0 0 3.5px currentColor; }
-.bulk-pill-btn.plan-type.on.vacation { box-shadow: 0 0 0 2px var(--k-bg), 0 0 0 3.5px var(--k-vacation); }
-.bulk-pill-btn.plan-type.on.holiday  { box-shadow: 0 0 0 2px var(--k-bg), 0 0 0 3.5px var(--k-holiday); }
-.bulk-pill-btn.plan-type.on.flex     { box-shadow: 0 0 0 2px var(--k-bg), 0 0 0 3.5px var(--k-flex); }
+
+
+
+
+
+
 
 .plan-ledger h3 { margin: 0 0 0.6rem; font-size: 1rem; }
 .plan-ledger-count { font-weight: 400; font-size: 0.8rem; }
@@ -1775,7 +1757,7 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
   align-items: center;
   margin-bottom: 0.3rem;
 }
-.time-field-header span { font-size: 0.9rem; }
+.time-field-header > span { font-size: 0.9rem; }
 
 /* Now pill: no longer in a flex row with the input */
 .now-pill {
@@ -2067,20 +2049,21 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
 .bulk-pill-btn {
   font-size: 0.78rem;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   padding: 0.28rem 0.7rem;
   border-radius: 1rem;
-  border: none;
+  border: 1px solid var(--c);
+  background: color-mix(in srgb, var(--c) 10%, transparent);
+  color: var(--ct);
   cursor: pointer;
-  transition: opacity var(--k-transition-fast);
+  transition: background-color var(--k-transition-fast), transform var(--k-transition-fast);
   line-height: 1.4;
 }
 .bulk-pill-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.bulk-pill-btn:not(:disabled):hover { opacity: 0.8; }
-
-.bulk-pill-btn.vacation { background: var(--k-vacation); color: var(--k-bg); }
-.bulk-pill-btn.sick     { background: var(--k-sick);     color: var(--k-bg); }
-.bulk-pill-btn.holiday  { background: var(--k-holiday);  color: var(--k-text); }
-.bulk-pill-btn.flex     { background: var(--k-flex);     color: var(--k-bg); }
+.bulk-pill-btn:not(:disabled):hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
+.bulk-pill-btn:not(:disabled):active { transform: scale(0.96); }
 
 .bulk-pill-clear {
   background: transparent;
@@ -2350,23 +2333,21 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
    ================================================================ */
 
 .quick-log-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   padding: 0.3rem 0.85rem;
   border-radius: 9999px;
-  border: 1px solid var(--k-border);
+  border: 1px solid var(--c);
   background: transparent;
   cursor: pointer;
   font-size: 0.82rem;
   font-weight: 500;
-  color: inherit;
-  transition: background 0.15s, border-color 0.15s;
+  color: var(--ct);
+  transition: background-color 0.15s, transform 0.15s;
 }
-.quick-log-btn:hover { opacity: 0.8; }
-
-.quick-log-btn.ql-work    { border-color: var(--k-work);    color: var(--k-work); }
-.quick-log-btn.ql-vacation{ border-color: var(--k-vacation);color: var(--k-vacation); }
-.quick-log-btn.ql-sick    { border-color: var(--k-sick);    color: var(--k-sick); }
-.quick-log-btn.ql-holiday { border-color: var(--k-holiday); color: var(--k-holiday); }
-.quick-log-btn.ql-flex    { border-color: var(--k-flex);    color: var(--k-flex); }
+.quick-log-btn:hover { background: color-mix(in srgb, var(--c) 16%, transparent); }
+.quick-log-btn:active { transform: scale(0.96); }
 
 /* ================================================================
    MARKDOWN NOTES (Days table)
@@ -2500,10 +2481,9 @@ button.btn-action.btn-action--outline:disabled { border-style: dashed; border-co
   opacity: 0.55;
   pointer-events: none;
 }
-.saving-indicator {
-  font-size: 1rem;
-  opacity: 0.6;
-}
+.saving-indicator { display: inline-block; font-size: 1.1rem; color: var(--k-muted); animation: hourglass 1.6s ease-in-out infinite; }
+@keyframes hourglass { 0%, 40% { transform: none; } 90%, 100% { transform: rotate(180deg); } }
+@media (prefers-reduced-motion: reduce) { .saving-indicator { animation: none; } }
 
 /* ================================================================
    WHIMSY LAYER  (W1-W6)
@@ -2551,16 +2531,6 @@ tbody.today-row > tr:first-child > td:first-child {
 }
 @media (prefers-reduced-motion: reduce) {
   .break-row { transition: none !important; }
-}
-
-/* ── W4: Day-type pill live preview ─────────────────────────────── */
-.day-pill {
-  transition: background-color 250ms ease,
-              border-color     250ms ease,
-              color            250ms ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .day-pill { transition: none !important; }
 }
 
 /* ── W5: Save confirmation ribbon ───────────────────────────────── */
@@ -2729,7 +2699,7 @@ tbody.today-row > tr:first-child > td:first-child {
 }
 .notes-search-clear:hover { color: var(--k-text); }
 /* Weeks: search is an icon until pressed; the field unrolls from it, and the lens tilts on hover */
-.head-btn.search-btn { width: 2rem; padding: 0; }
+
 .search-btn svg { transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 .search-btn:hover svg, .search-btn:focus-visible svg { transform: rotate(-14deg) scale(1.12); }
 .notes-search-wrap { animation: search-unroll 200ms cubic-bezier(0.34, 1.56, 0.64, 1); transform-origin: right center; }
@@ -3033,7 +3003,7 @@ tbody.today-row > tr:first-child > td:first-child {
   .wd-top { flex-direction: column; align-items: flex-start; }
   .wd-nums { flex-direction: column; gap: 0; }
   .wd-foot { font-size: 0.68rem; }
-  .wd .day-pill { font-size: 0.55rem; padding: 0.05rem 0.25rem; letter-spacing: 0.03em; }
+  .wd .day-pill-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .vac-notches i { width: 9px; height: 14px; }
 }
 
@@ -3181,6 +3151,7 @@ tbody.today-row > tr:first-child > td:first-child {
 @media (min-width: 901px) { .bz ~ .days-wrap .days-table thead th { top: var(--bz-h); } }
 .days-table th.num, .days-table td.num { text-align: right; }
 .days-table td { padding: 0.38rem 0.6rem; white-space: nowrap; vertical-align: middle; }
+@media (min-width: 901px) and (max-width: 1279px) { .days-table td, .days-table th { padding-left: 0.45rem; padding-right: 0.45rem; } }
 .days-table td.dow { color: var(--k-muted); font-size: 0.72rem; font-variant: small-caps; letter-spacing: 0.08em; }
 .days-table tr.day-row { cursor: pointer; transition: background var(--k-transition-fast); }
 .days-table tr.day-row:hover { background: color-mix(in srgb, var(--k-brass) 7%, transparent); }
@@ -3450,7 +3421,7 @@ section[aria-label="Analytics"] > .section-header:first-child { margin-top: 0; }
 
 /* years + records + the Export menu + "More" */
 .exp-menu { position: relative; display: inline-flex; }
-.exp-btn { gap: 0.4rem; }
+
 .exp-caret { display: inline-block; font-size: 0.7em; transition: transform var(--k-transition-fast); }
 .exp-btn[aria-expanded="true"] .exp-caret, .exp-caret.up { transform: rotate(180deg); }
 .exp-pop {
@@ -3529,7 +3500,7 @@ section[aria-label="Analytics"] > .section-header:first-child { margin-top: 0; }
 
 :root { --k-coin: #f0c659; }
 
-.fl-bolt { color: var(--k-coin); font-style: normal; }
+
 .tabs a.tab-freelance { animation: fl-tab-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 @keyframes fl-tab-in { from { opacity: 0; transform: translateY(-6px); } }
 
@@ -3737,7 +3708,7 @@ button.btn-action.fl-submit.fl-submit--save:hover:not(:disabled) { opacity: 0.88
 .log-header-controls { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .log-header-controls .fl-jump { margin: 0; }
 .log-strip { margin-bottom: 1.25rem; }
-/* a titled card: "👔 Employee" over the form, "⚡ Freelance" over the blocks */
+/* a titled card: "Employee" over the form, "Freelance" over the blocks */
 .card-title {
   display: flex;
   align-items: baseline;
@@ -3791,7 +3762,7 @@ button.btn-action.fl-submit.fl-submit--save:hover:not(:disabled) { opacity: 0.88
 }
 .save-ribbon .ribbon-action:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
 
-/* ── Days · ⚡ Freelance: the source filter bar, the blocks table ── */
+/* ── Weeks > Freelance: the source filter bar, the blocks table ── */
 .fbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, max-content); gap: 1rem; margin-bottom: 1rem; animation: settings-swap 0.3s ease backwards; }
 .frows { border: 1px solid var(--k-border); border-radius: 6px; background: var(--k-surface); padding: 0.3rem 0.9rem; }
 .frow,
@@ -3879,8 +3850,11 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 .wk-sum { font-weight: 600; }
 .wk-tail { grid-area: tail; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .wk-status:empty { display: none; }
-.wk-tag { font-size: 0.64rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 0.1rem 0.35rem; border-radius: 2px; text-align: center; white-space: nowrap; }
-.wk-tag.paid { color: var(--paid); border: 1px solid var(--paid); background: color-mix(in srgb, var(--paid) 16%, transparent); }
+.wk-tag { display: grid; }
+.wk-tag.paid { --c: var(--paid); }
+.wk-tag .medal { --s: 1.75rem; }
+/* as wide as the seal that lands on it, which is centred here */
+.tail-top .wk-tag { min-width: 2.7rem; justify-items: center; }
 .days-table .wk-sum.is-paid { color: var(--paid); }
 .quiet { color: var(--k-muted); font-style: italic; font-size: 0.78rem; }
 .wk-status { font-size: 0.68rem; line-height: 1.1; color: var(--k-muted); text-align: center; white-space: nowrap; }
@@ -3992,25 +3966,20 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 }
 .fl-dash:hover, .fl-dash:focus-visible { border-color: var(--k-coin); background: linear-gradient(100deg, color-mix(in srgb, var(--k-coin) 14%, var(--k-surface)), var(--k-surface) 55%); color: var(--k-text); }
 .fl-dash-label { font-size: 0.78rem; font-variant: small-caps; letter-spacing: 0.1em; color: var(--k-muted); white-space: nowrap; }
-.fl-dash-cell { display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; }
-.fl-dash-num { display: flex; align-items: baseline; gap: 0.4rem; font-size: 1.05rem; font-weight: 700; white-space: nowrap; }
-.fl-dash-num small { font-size: 0.72rem; color: var(--k-muted); font-weight: 500; }
-.fl-dash-num b { color: var(--k-coin); }
-.fl-dash-num .fl-aside { color: var(--k-text); }
-.fl-dash--pay { grid-template-columns: auto repeat(2, minmax(0, 1.7fr)) minmax(0, 1fr) minmax(60px, 120px); }
-.fl-dash-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.1rem 1rem; }
-.fl-dash-fig { display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; }
-.fl-dash-cap { font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--k-muted); }
-.fl-dash-fig--paid .fl-dash-num b { color: var(--paid); }
-.fl-dash-sub { font-size: 0.72rem; color: var(--k-muted); white-space: nowrap; min-height: 1em; }
+.fl-dash-cell { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
+.fl-dash-cell.is-in { --c: var(--paid); }
+.fl-dash-cell.is-tax { --c: var(--k-deficit); }
+.fl-dash-fig { display: grid; gap: 0.05rem; min-width: 0; }
+.fl-dash-num { font-size: 1.05rem; font-weight: 700; white-space: nowrap; }
+.fl-dash-sub { font-size: 0.72rem; color: var(--k-muted); }
 .fl-spark { display: flex; align-items: flex-end; gap: 3px; height: 28px; justify-self: end; width: 100%; max-width: 120px; }
 .fl-spark i { flex: 1; display: block; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--k-coin) 45%, transparent); animation: wd-grow 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .fl-spark i.now { background: var(--k-coin); }
 .wd-fl { font-size: 0.62rem; color: var(--k-coin); margin-left: auto; margin-right: 0.3rem; }
 .days-fl { font-size: 0.66rem; color: var(--k-coin); margin-left: 0.4rem; white-space: nowrap; }
 @media (max-width: 760px) {
-  .fl-dash, .fl-dash--pay { grid-template-columns: 1fr 1fr; }
-  .fl-dash-pair { gap: 0.1rem 0.6rem; }
+  .fl-dash { grid-template-columns: 1fr 1fr; }
+  
   .fl-dash-label { grid-column: 1 / -1; }
   .fl-spark { grid-column: 1 / -1; max-width: none; justify-self: stretch; height: 20px; }
 }
@@ -4127,7 +4096,8 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 /* ── the Freelance tab ─────────────────────────────────────────── */
 .fl-empty { text-align: center; max-width: 34rem; margin: 3rem auto; color: var(--k-muted); }
 .fl-empty-bolt { font-size: 3rem; margin: 0; animation: fl-glow 2.4s ease-in-out infinite; }
-@keyframes fl-glow { 0%, 100% { text-shadow: 0 0 0 transparent; opacity: 0.8; } 50% { text-shadow: 0 0 18px color-mix(in srgb, var(--k-coin) 70%, transparent); opacity: 1; } }
+.fl-empty-bolt .mark { margin: 0; }
+@keyframes fl-glow { 0%, 100% { filter: none; opacity: 0.8; } 50% { filter: drop-shadow(0 0 9px color-mix(in srgb, var(--k-coin) 70%, transparent)); opacity: 1; } }
 .fl-empty .btn-action { display: inline-block; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .fl-empty-bolt { animation: none; } }
 
@@ -4136,6 +4106,16 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
    between fills it that far (DESIGN.md, "The enamel"; _icons.html, _medal.html). */
 .ic-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ic { width: 1em; height: 1em; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* an icon beside words, in the colour of what it stands for; on a filled button it takes the button's */
+.mark { display: inline-block; width: 1.15em; height: 1.15em; margin-right: 0.35em; vertical-align: -0.22em; }
+.mark-employee { color: var(--k-brass); }
+.mark-freelance { color: var(--k-coin); }
+.mark-general { color: var(--k-muted); }
+.mark-vacation { color: var(--k-vacation); }
+.seg-toggle button.on .mark { color: inherit; }
+:is(button, .btn-action):not(.head-ic) > .ic:not(.mark) { display: inline-block; width: 1.15em; height: 1.15em; }
+.head-btn:not(.head-ic) > .ic { margin-right: 0.4em; vertical-align: -0.2em; }
+.now-pill > .ic { margin-right: 0.3em; vertical-align: -0.2em; }
 .medal {
   --s: 2.25rem;
   position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
@@ -5224,6 +5204,10 @@ html.yd-lock, html.yd-lock body { overflow: hidden; }
 }
 .yd-fl { fill: var(--k-coin); font: 600 20px ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; text-anchor: middle; }
 .yd-fl.paid { fill: var(--paid); }
+.yd-fl use { fill: none; stroke: var(--k-coin); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.yd-fl.paid use { stroke: var(--paid); }
+.yd-fl.off use { display: none; }
+.yd-panel .yd-fl .ic { display: inline-block; margin-right: 0.3em; vertical-align: -0.15em; }
 .yd-hand { stroke: var(--k-brass); stroke-width: 3; stroke-linecap: round; }
 .yd-sec { stroke: var(--k-deficit); stroke-width: 2; stroke-linecap: round; transition: transform 160ms cubic-bezier(0.34, 1.8, 0.64, 1); }
 .yd-pip { fill: var(--k-border); opacity: 0.55; }
@@ -5430,10 +5414,15 @@ html.yd-lock, html.yd-lock body { overflow: hidden; }
     transition: transform 0.22s ease, opacity 0.22s ease, visibility 0s linear 0.22s;
   }
 
+  /* a row of Weeks: a day of work is its medallion alone, so its freelance hours stay on the line */
+  .days-table .day-pill { gap: 0.3rem; }
+  .days-table .day-pill .medal { --s: 1.3rem; }
+  .days-table .day-pill.work .day-pill-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
   /* the Dashboard with real figures: a paid-out card and hours on the week strip must fit 320px */
   .fl-dash { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .fl-dash--pay { grid-template-columns: minmax(0, 1fr); }
-  .fl-dash-sub { white-space: normal; }
+  .fl-dash-cell { gap: 0.5rem; }
+  .fl-dash .medal { --s: 1.9rem; }
   .wk-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .wd { min-width: 0; overflow: hidden; }
   .wd-fl { margin: 0; font-size: 0.58rem; white-space: nowrap; }

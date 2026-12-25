@@ -350,6 +350,11 @@ def _split_fixture(base_url: str) -> None:
     _payout(base_url, source_id=local, week_start=MONDAY.isoformat(), amount=150)
 
 
+def _fill(cell) -> float:
+    """How far the medallion of `cell` is filled, 0 to 1."""
+    return float(cell.locator(".medal").evaluate("e => e.style.getPropertyValue('--fill')"))
+
+
 def _open_freelance_tab(page, base_url: str) -> None:
     page.goto(f"{base_url}/#freelance")
     page.wait_for_selector("[data-testid='fl-gross']", timeout=5000)
@@ -359,38 +364,42 @@ class TestPayoutSplitOnScreens:
     """The dashboard, Weeks and Year say how much is paid out and how much estimated. On the
     Freelance page it is the fill of the medallions (test_freelance_flow)."""
 
-    def test_the_dashboard_card_puts_estimated_and_paid_out_side_by_side(self, page, base_url):
+    def test_the_dashboard_card_fills_in_as_far_as_it_is_paid(self, page, base_url):
         _split_fixture(base_url)
         page.goto(f"{base_url}/#dashboard")
-        page.locator("[data-testid='freelance-card']").wait_for(timeout=5000)
-        page.wait_for_selector("[data-testid='fl-dash-paid-week']", timeout=5000)
-        # estimated: the blocks' own estimates (120 + 50); paid out: the payout (150)
-        assert page.locator("[data-testid='fl-dash-est-week']").inner_text() == "€170.00"
-        assert page.locator("[data-testid='fl-dash-paid-week']").inner_text() == "€150.00"
-        # the gap is against the estimate of the paid part only (Local's 120), not Side's 50
-        assert page.locator("[data-testid='fl-dash-gap-week']").inner_text() == "+€30 vs est."
-        # two figures of equal weight
-        est = page.locator("[data-testid='fl-dash-est-week']")
-        paid = page.locator("[data-testid='fl-dash-paid-week']")
-        assert est.evaluate("e => getComputedStyle(e).fontSize") == paid.evaluate(
-            "e => getComputedStyle(e).fontSize"
-        )
-        assert est.evaluate("e => getComputedStyle(e).fontWeight") == paid.evaluate(
-            "e => getComputedStyle(e).fontWeight"
-        )
-        assert page.locator("[data-testid='fl-dash-paid-month']").inner_text() == "€150.00"
-        assert "paid out" in page.locator("[data-testid='freelance-card']").inner_text().lower()
+        for key in ("week", "month"):
+            cell = page.get_by_test_id(f"fl-dash-{key}")
+            cell.wait_for(timeout=5000)
+            # one figure: Local's payout (150) and Side's estimate (50)
+            assert cell.locator(".fl-dash-num").inner_text() == "€200.00"
+            # 150 of 200 is paid; the gap is against the estimate of the paid part only
+            assert _fill(cell) == pytest.approx(0.75)
+            assert (
+                " ".join(cell.locator(".fl-dash-sub").inner_text().split()) == "3h · +€30 vs est."
+            )
+            assert cell.locator(".visually-hidden").text_content() == "€150.00 of it paid out"
+        # what is set aside is still to pay: its medallion is hollow
+        assert _fill(page.get_by_test_id("fl-dash-aside")) == 0
 
-    def test_a_week_without_a_payout_hides_paid_out(self, page, base_url):
+    def test_a_week_paid_whole_is_filled_and_one_without_a_payout_is_hollow(self, page, base_url):
         src = _source(base_url, "Local", 60)
         _block(base_url, date=TODAY.isoformat(), source_id=src, hours=2)
-        _block(base_url, date=LAST_WEDNESDAY.isoformat(), source_id=src, hours=1)
-        _payout(base_url, source_id=src, week_start=LAST_MONDAY.isoformat(), amount=70)
         page.goto(f"{base_url}/#dashboard")
-        page.wait_for_selector("[data-testid='fl-dash-est-week']", timeout=5000)
-        assert page.locator("[data-testid='fl-dash-paid-week']").count() == 0
-        assert page.locator("[data-testid='fl-dash-gap-week']").count() == 0
-        assert page.locator("[data-testid='fl-dash-est-week']").inner_text() == "€120.00"
+        week = page.get_by_test_id("fl-dash-week")
+        week.wait_for(timeout=5000)
+        assert _fill(week) == 0
+        assert week.locator(".fl-dash-num").inner_text() == "€120.00"
+        assert week.locator(".fl-dash-sub").inner_text().strip() == "2h"
+        assert "not paid out" in week.locator(".visually-hidden").text_content()
+        _payout(base_url, source_id=src, week_start=MONDAY.isoformat(), amount=120)
+        page.reload()
+        page.wait_for_function(
+            "() => document.querySelector('[data-testid=fl-dash-week] .medal')"
+            "?.style.getPropertyValue('--fill').trim() === '1'",
+            timeout=5000,
+        )
+        # paid as estimated: no gap to tell
+        assert week.locator(".fl-dash-sub").inner_text().strip() == "2h"
 
     def test_paid_out_has_its_own_colour_apart_from_estimates(self, page, base_url):
         _split_fixture(base_url)
@@ -407,19 +416,22 @@ class TestPayoutSplitOnScreens:
 
         # dashboard
         page.goto(f"{base_url}/#dashboard")
-        page.wait_for_selector("[data-testid='fl-dash-paid-week']", timeout=5000)
+        page.wait_for_selector("[data-testid='fl-dash-week']", timeout=5000)
         paid_token = token()
         assert paid_token not in ("", "rgba(0, 0, 0, 0)")
-        assert colour("[data-testid='fl-dash-paid-week']") == paid_token
-        assert colour("[data-testid='fl-dash-est-week']") != paid_token
+        assert colour("[data-testid='fl-dash-week'] .medal") == paid_token
+        assert colour("[data-testid='fl-dash-aside'] .medal") != paid_token
         # Days: the tag of a fully paid week, against an estimated one
         _open_days_freelance(page, base_url)
         page.wait_for_selector(".wk-tag", timeout=3000)
         tags = page.locator(".wk-tag")
         # the week's tag ("part paid out": Side is still an estimate) and Local's own badge
         assert tags.count() == 2
+        # Local's 150 of the week's 200, and all of Local's own line
+        assert [_fill(tags.nth(i)) for i in range(2)] == pytest.approx([0.75, 1])
         for i in range(2):
-            assert tags.nth(i).evaluate("e => getComputedStyle(e).color") == paid_token
+            medal = tags.nth(i).locator(".medal")
+            assert medal.evaluate("e => getComputedStyle(e).color") == paid_token
         assert colour(".wk-line.has-pay .payin:not(.is-sug)") == paid_token
 
     def test_the_blocks_of_a_week_hang_under_its_line(self, page, base_url):
@@ -476,10 +488,10 @@ class TestPayoutSplitOnScreens:
 
         page.evaluate("Alpine.$data(document.querySelector('main')).go('dashboard')")
         page.locator("[data-testid='freelance-card']").wait_for(timeout=5000)
-        # the card is exactly as it was: one figure per period, no estimated / paid out pair
-        assert page.locator("[data-testid='fl-dash-pair-week']").count() == 0
-        assert page.locator("[data-testid='fl-dash-paid-week']").count() == 0
-        assert "paid out" not in page.locator("[data-testid='freelance-card']").inner_text().lower()
+        # one figure per period, and its medallion is hollow
+        for key in ("week", "month"):
+            assert _fill(page.get_by_test_id(f"fl-dash-{key}")) == 0
+        assert "vs est." not in page.locator("[data-testid='freelance-card']").inner_text()
 
         page.goto(f"{base_url}/#year")
         page.wait_for_selector(".an-chart", timeout=5000)

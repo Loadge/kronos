@@ -170,9 +170,9 @@ class TestSettingsSections:
         page.wait_for_selector(".settings-index a", timeout=5000)
         groups = page.locator(".settings-group-btn")
         assert [t.split("\n")[0] for t in groups.all_inner_texts()] == [
-            "👔 Employee",
-            "⚡ Freelance",
-            "🧰 General",
+            "Employee",
+            "Freelance",
+            "General",
         ]
         assert page.locator(
             ".settings-group.open .settings-group-sections a"

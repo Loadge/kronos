@@ -1,3 +1,4 @@
+{% from "_medal.html" import medal %}
 {#- The payout cell of one source and one week: one line per account of the chain (the account's mark, the amount, an
     X that clears it, the account), and under them, when the last account is not in euros, the euro value. The rows of
     Weeks draw it from here, from the app.js functions payRow and what it calls. The macros expect `c` in scope, the row
@@ -50,7 +51,7 @@
 
 {#- The end of a row. On the first line: "Pay out" while the row is shut; Confirm while it is open and not saved or has
     a draft (an outline, `calm`, while nobody touched it; solid, with the small coin, once something changed, and then
-    the arrow that discards the changes); a saved row without a draft has its "paid out" badge there, and a small
+    the arrow that discards the changes); a saved row without a draft has its filled "In" medallion there, and a small
     Delete under it. The tail and the cell (`data-pay-row`) shut an opened row again when the focus leaves both
     without a draft, or on Escape. -#}
 {% macro pay_tail() %}
@@ -69,7 +70,7 @@
         @click="payDiscard(c.sid, c.week)">↺</button>
     </template>
     <template x-if="!c.confirm">
-      <span class="wk-tag paid">paid out</span>
+      <span class="wk-tag paid" title="paid out">{{ medal("'in'", '1') }}<span class="visually-hidden">paid out</span></span>
     </template>
   </span>
   <template x-if="c.canDelete">

@@ -2,7 +2,7 @@
 
 Exports are one menu in the page head, hints that said what the page already shows are gone, every
 primary button wears the same look (`.btn-action`), and the Dashboard marks the employee side with
-👔 the way the Freelance strip is marked with ⚡.
+the tie the way the Freelance strip is marked with the bolt.
 """
 
 from __future__ import annotations
@@ -178,10 +178,10 @@ class TestDashboardMark:
         page.goto(f"{base_url}/#dashboard")
         page.wait_for_selector(".hero-num", timeout=5000)
         hero = page.locator(".hero-label")
-        assert "👔" in hero.inner_text()
-        assert hero.locator("span[aria-hidden=true]").first.inner_text() == "👔"
-        # the Freelance strip keeps its ⚡
-        assert "⚡" in page.locator("[data-testid=freelance-card]").inner_text()
+        assert hero.locator("svg[aria-hidden=true] use[href='#ic-employee']").count() == 1
+        # the Freelance strip keeps its bolt
+        card = page.locator("[data-testid=freelance-card] .fl-dash-label")
+        assert card.locator("svg[aria-hidden=true] use[href='#ic-freelance']").count() == 1
 
 
 ARROWS = """s => ['::before', '::after'].filter(p => {

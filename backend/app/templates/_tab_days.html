@@ -1,3 +1,4 @@
+{% from "_medal.html" import medal, icon, mark, day_pill %}
 {% from "_pay_cell.html" import pay_cell, pay_tail %}
 {#- The bezel: a tick per week over the table, in both modes. daysBezel() runs once per render; the strip is
     one tab stop and the chip's two buttons keep the old expand/collapse test ids. It hides itself when no
@@ -39,9 +40,7 @@
     <div class="page-head-controls">
       <!-- search: an icon until it is pressed (or the / key); the field closes when it is left empty -->
       <template x-if="!searchShown()">
-        <button type="button" class="head-btn search-btn" data-testid="search-open" aria-label="Search notes" title="Search notes" @click="searchOpenField()">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg>
-        </button>
+        <button type="button" class="head-btn head-ic search-btn" data-testid="search-open" aria-label="Search notes" title="Search notes" @click="searchOpenField()">{{ icon('search') }}</button>
       </template>
       <template x-if="searchShown()">
         <div class="notes-search-wrap">
@@ -52,8 +51,8 @@
           </template>
         </div>
       </template>
-      <button type="button" class="head-btn pdf-btn" @click="openPdfModal()" :title="daysMode === 'freelance' ? 'Printable freelance timesheet' : 'Printable timesheet'" x-text="daysMode === 'freelance' ? '⚡ PDF' : 'PDF'"></button>
-      <!-- 👔 Employee · ⚡ Freelance, the same pill as Analytics, just left of the year — only once an income source exists. -->
+      <button type="button" class="head-btn head-ic pdf-btn" @click="openPdfModal()" aria-label="PDF" :title="daysMode === 'freelance' ? 'Printable freelance timesheet' : 'Printable timesheet'">{{ icon('export') }}</button>
+      <!-- Employee · Freelance, the same pill as Year, just left of the year — only once an income source exists. -->
       {% with pill_label="Weeks of" %}{% include "_side_pill.html" %}{% endwith %}
       <!-- the year, or every year -->
       <button type="button" class="year-all" :class="daysYear === 'all' ? 'on' : ''" @click="daysToggleAll()" :aria-pressed="daysYear === 'all' ? 'true' : 'false'" title="Every year">All</button>
@@ -70,7 +69,7 @@
     <div class="bulk-backdrop" @click.self="pdfModal.open = false" role="dialog" aria-modal="true" aria-label="Printable timesheet">
       <div class="bulk-modal pdf-modal">
         <div class="bulk-modal-header">
-          <h3 x-text="pdfModal.kind === 'freelance' ? '⚡ Freelance timesheet' : 'Timesheet'"></h3>
+          <h3><template x-if="pdfModal.kind === 'freelance'">{{ mark('freelance') }}</template> <span x-text="pdfModal.kind === 'freelance' ? 'Freelance timesheet' : 'Timesheet'"></span></h3>
           <button type="button" class="bulk-close" @click="pdfModal.open = false" aria-label="Close">✕</button>
         </div>
         <form @submit.prevent="openTimesheet()">
@@ -139,7 +138,7 @@
     </div>
   </template>
 
-  <!-- ── ⚡ Freelance: a filter bar (a row per source) and the blocks, one row each ── -->
+  <!-- ── Freelance: a filter bar (a row per source) and the blocks, one row each ── -->
   <template x-if="daysMode === 'freelance'">
     <div class="days-fl" data-testid="days-freelance">
       <div class="fbar">
@@ -267,7 +266,7 @@
                         </template>
                         <template x-if="r.lines.length > 1 && r.tag !== 'estimated'">
                           <span class="wk-tail">
-                            <span class="wk-tag paid" x-text="r.tag"></span>
+                            <span class="wk-tag paid" :title="r.tag">{{ medal("'in'", 'r.fill') }}<span class="visually-hidden" x-text="r.tag"></span></span>
                           </span>
                         </template>
                       </div>
@@ -390,7 +389,7 @@
                or closing a week does not move the numbers of the others -->
           <tr class="days-sizer" aria-hidden="true">
             <td class="metric">2026-12-31</td><td class="dow">Mon</td>
-            <td><span class="day-pill sick">sick · 2h</span><span class="days-fl metric">⚡2.5h</span></td>
+            <td><span class="day-pill sick"><span class="medal"></span><span class="day-pill-t">vacation · 2h</span></span><span class="days-fl metric">{{ mark('freelance') }}2.5h</span></td>
             <td class="num metric">00:00</td><td class="num metric">00:00</td><td class="num metric">120m</td>
             <td class="num metric">44.75h</td><td class="num metric">40h</td><td class="num metric">+10.00h</td>
             <td class="num metric">+110.00h</td><td class="notes-col"></td><td class="act-col"></td>
@@ -439,7 +438,7 @@
                   @click="editEntry(r.e)" :title="'Edit ' + r.e.date">
                 <td class="metric" x-text="r.e.date"></td>
                 <td class="dow" x-text="r.e._dow"></td>
-                <td><span class="day-pill" :class="r.e.day_type" x-text="pillLabel(r.e)"></span><template x-if="hasBlocks(r.e.date)"><span class="days-fl metric" :title="flTotalLabel({ hours: blockHours(blocksOn(r.e.date)), eur: blockEur(blocksOn(r.e.date)), missing: 0 }) + ' freelance'" x-text="'⚡' + fmtHours(blockHours(blocksOn(r.e.date)))"></span></template></td>
+                <td>{{ day_pill('r.e.day_type', 'pillLabel(r.e)', 'dayFill(r.e)') }}<template x-if="hasBlocks(r.e.date)"><span class="days-fl metric" :title="flTotalLabel({ hours: blockHours(blocksOn(r.e.date)), eur: blockEur(blocksOn(r.e.date)), missing: 0 }) + ' freelance'">{{ mark('freelance') }}<span x-text="fmtHours(blockHours(blocksOn(r.e.date)))"></span></span></template></td>
                 <td class="num metric phone-hide" x-text="r.e.start_time || '—'"></td>
                 <td class="num metric phone-hide" x-text="r.e.end_time || '—'"></td>
                 <td class="num metric phone-hide" x-text="r.e.total_break_minutes ? r.e.total_break_minutes + 'm' : '—'"></td>
@@ -453,7 +452,7 @@
                     <button type="button" class="row-edit" @click="editEntry(r.e)" aria-label="Edit" :title="'Edit ' + r.e.date">✎</button>
                   </template>
                   <template x-if="r.e._saving">
-                    <span class="saving-indicator" aria-label="Saving…">⏳</span>
+                    <span class="saving-indicator" role="img" aria-label="Saving…">{{ icon('saving') }}</span>
                   </template>
                 </td>
                 <!-- line 2 of the row on a phone (hidden above 640px): the cells that stay out of line 1 -->

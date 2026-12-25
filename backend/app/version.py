@@ -16,7 +16,7 @@ import hashlib
 from collections.abc import Iterable
 from pathlib import Path
 
-APP_VERSION = "75"
+APP_VERSION = "76"
 
 
 def compute_build_id(root_dirs: Iterable[Path]) -> str:
