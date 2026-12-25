@@ -19,6 +19,7 @@ Prerequisites
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import socket
@@ -217,6 +218,35 @@ def pytest_configure(config):
     """Empty the picture diffs once, before the workers start."""
     if not hasattr(config, "workerinput"):
         shutil.rmtree(config.getini("playwright_visual_snapshot_failures_path"), ignore_errors=True)
+
+
+def _leftovers() -> list[Path]:
+    """What Playwright's driver keeps of the traces of this worker: frames and events."""
+    folders = Path(tempfile.gettempdir()).glob("playwright-artifacts-*")
+    return [f for d in folders for f in d.rglob("*") if f.is_file()]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _own_tmp():
+    """A temporary folder of this worker's own, so its leftovers are told from its neighbours'."""
+    before, held = tempfile.tempdir, {k: os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP")}
+    with tempfile.TemporaryDirectory(prefix="kronos-e2e-", ignore_cleanup_errors=True) as own:
+        tempfile.tempdir = own
+        os.environ.update(dict.fromkeys(held, own))
+        yield
+        tempfile.tempdir = before
+        for name, value in held.items():
+            os.environ.pop(name, None) if value is None else os.environ.update({name: value})
+
+
+@pytest.fixture(autouse=True)
+def _no_old_traces(_own_tmp):
+    """With `--tracing` the driver keeps every frame of every test until the browser closes: 2 GB in
+    a run, and /tmp is in memory on the runner. A test that failed has its zip by now."""
+    yield
+    for f in _leftovers():
+        with contextlib.suppress(OSError):  # one still being written goes after the next test
+            f.unlink()
 
 
 @pytest.fixture(scope="session", autouse=True)
