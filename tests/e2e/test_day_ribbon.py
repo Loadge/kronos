@@ -16,7 +16,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import pace, settled, stays, wait_until
+from .conftest import pace, settled, stays, steady, wait_until
 
 pytestmark = pytest.mark.e2e
 
@@ -868,6 +868,8 @@ class TestFreelanceLane:
 
     def _wait_editing(self, page) -> None:
         page.wait_for_function(f"() => {MAIN}.flForm.id !== null", timeout=5000)
+        # the page glides to the editor a tick later, and the ribbon moves with it
+        steady(page, "window.scrollY", "the scroll to the editor")
 
     def test_no_lane_without_a_source(self, page, base_url):
         _open(page, base_url)

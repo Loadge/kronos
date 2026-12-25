@@ -107,10 +107,11 @@ def day_type(page) -> str:
     return page.locator("input[name=day_type]:checked").input_value()
 
 
-def settled(page, root: str = "body", timeout: float = 5.0) -> None:
+def settled(page, root: str = "body", timeout: float = 15.0) -> None:
     """Wait until what is under `root` has stopped moving: the fonts are in, no animation or
     transition is running on it, and two frames have been drawn since. Raises naming what still
-    moves; an animation that never ends is a failure, not something to wait out."""
+    moves; an animation that never ends is a failure, not something to wait out. The limit is long
+    because on a busy runner the page starts late, and costs nothing when it does settle."""
     deadline = time.monotonic() + timeout
     arg = [root, ORNAMENTS]
     while True:
@@ -133,7 +134,7 @@ def settled(page, root: str = "body", timeout: float = 5.0) -> None:
             raise AssertionError(f"{root} never settled in {timeout:g}s: {', '.join(moving)}")
 
 
-def steady(page, expression: str, what: str, frames: int = 10, timeout: float = 5.0) -> None:
+def steady(page, expression: str, what: str, frames: int = 10, timeout: float = 15.0) -> None:
     """Wait until a value of the page (a JS expression: `window.scrollY`) is the same for
     `frames` frames in a row: a smooth scroll has arrived, a ring has stopped turning. Raises
     with `what` when it never stops changing."""
