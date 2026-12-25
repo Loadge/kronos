@@ -2360,7 +2360,9 @@ function app() {
         const draft = entry ? null : (drafts[iso] || null);
         // The bar: hours worked plus hours off, so a day off stands as tall as a day worked.
         const barHours = entry ? Math.round((entry.net_hours + (entry.leave_hours || 0)) * 100) / 100 : 0;
-        const target = entry ? Math.round((entry.target_hours + (entry.leave_hours || 0)) * 100) / 100
+        // The whole target of the day: leave takes its hours off `target_hours`, except flex, which is paid with surplus.
+        const off = entry && entry.day_type !== 'flex' ? entry.leave_hours || 0 : 0;
+        const target = entry ? Math.round((entry.target_hours + off) * 100) / 100
           : (this.dashboard?.daily_target_hours || 8);
         const flHours = this.blockHours(this.blocksOn(iso));
         days.push({

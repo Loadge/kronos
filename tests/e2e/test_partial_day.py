@@ -100,6 +100,28 @@ class TestLogFormSlider:
 
 
 class TestSaveAndDisplay:
+    @pytest.mark.parametrize("kind", ["vacation", "sick", "holiday", "flex"])
+    @pytest.mark.parametrize("hours", [None, 4])
+    def test_the_week_strip_measures_any_day_off_against_the_same_target(
+        self, page, base_url, kind, hours
+    ):
+        """A flex day drew its target at 16h, and the whole strip shrank to make room for it."""
+        today = datetime.date.today()
+        monday = (today - datetime.timedelta(days=today.weekday())).isoformat()
+        body = {"date": monday, "day_type": kind}
+        if hours:
+            body |= {"leave_hours": hours, "start_time": "09:00", "end_time": "13:00"}
+        with httpx.Client(base_url=base_url) as c:
+            made = c.post("/api/entries", json=body)
+            assert made.status_code in (200, 201), made.text
+        page.goto(f"{base_url}/#dashboard")
+        day = page.locator(f".wd[aria-label*='{monday}']")
+        day.locator(".wd-bar").wait_for(timeout=5000)
+        targets = page.evaluate(
+            "() => Alpine.$data(document.querySelector('main')).weekDays().map(d => d.target)"
+        )
+        assert targets == [8] * 7
+
     @pytest.mark.parametrize(
         ("kind", "hours", "share"),
         [
