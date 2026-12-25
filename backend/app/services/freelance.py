@@ -5,10 +5,10 @@ Everything in euros: a block in another currency is converted with the rate stor
 sum, never silently valued at 1:1. The tax figures come from ``tax.py`` and nowhere
 else — this module only decides what gross to hand it and rounds the answer for the API.
 
-The year's tax picture is built on the **projected** gross (what was billed so far plus the
+The year's projection is built on the **projected** gross (what was billed so far plus the
 planned hours to Dec 31), because that is what a RETA tramo and an IRPF bracket are chosen by:
-a year's cuota does not depend on how far into the year one looks. The quarterly 130s use the
-real income of each quarter against the fixed costs that picture implies.
+a year's cuota does not depend on how far into the year one looks. What really came in, went out
+and is held for the tax office, the quarterly 130s among it, is ``flow.py``.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from app.models import (
     FreelanceTaxYear,
     IncomeSource,
 )
-from app.services import currencies, plan, tax, taxes
+from app.services import currencies, flow, plan, tax, taxes
 from app.services import tasks as task_math
 from app.services.clock import local_now
 from app.services.tax import Figures, TaxParams, money
@@ -56,6 +56,7 @@ class TaxYearInputs:
     other_expenses: float
     inherited_from: int | None  # the row's year when it is not `year`'s own; None otherwise
     is_default: bool  # no row at all applies: the defaults
+    start_date: date | None = None  # the day of the alta
 
     def params(self, hours_per_day: float = DEFAULT_HOURS_PER_DAY) -> TaxParams:
         return TaxParams(
@@ -65,6 +66,14 @@ class TaxYearInputs:
             salary_annual=self.salary_annual,
             tarifa_plana=self.tarifa_plana,
             inicio_actividad=self.inicio_actividad,
+            reta_months=12.0
+            if self.start_date is None
+            else sum(
+                n
+                for n, _ in tax.reta_charges(
+                    self.start_date, self.year, tax.rules_for(self.year)
+                ).values()
+            ),
         )
 
 
@@ -97,6 +106,7 @@ def tax_inputs_for(session: Session, year: int, country: str = taxes.SPAIN) -> T
         other_expenses=row.other_expenses,
         inherited_from=row.year if row.year != year else None,
         is_default=False,
+        start_date=row.start_date,
     )
 
 
@@ -570,55 +580,6 @@ def figures_out(f: Figures, simple: bool = False) -> dict:
     return out
 
 
-def _quarter_of(d: date) -> int:
-    return (d.month - 1) // 3 + 1
-
-
-def quarters_out(
-    blocks_by_quarter: dict[int, Sum], fixed_annual: float, year: int, today: date
-) -> list[dict]:
-    gross = tuple(blocks_by_quarter[q].gross_eur for q in (1, 2, 3, 4))
-    out = []
-    for qp in tax.quarter_payments(gross, fixed_annual, year):
-        q = qp.quarter
-        q_start = date(year, 3 * (q - 1) + 1, 1)
-        q_end = (
-            date(year + 1, 1, 1) - timedelta(days=1)
-            if q == 4
-            else (date(year, 3 * q + 1, 1) - timedelta(days=1))
-        )
-        deadline = date(
-            year + 1 if qp.deadline_in_next_year else year, qp.deadline_month, qp.deadline_day
-        )
-        if today > deadline:
-            status = "paid"
-        elif today > q_end:
-            status = "due"
-        elif today >= q_start:
-            status = "current"
-        else:
-            status = "future"
-        s = blocks_by_quarter[q]
-        out.append(
-            {
-                "quarter": q,
-                "label": f"Q{q}",
-                "from": q_start,
-                "to": q_end,
-                "hours": s.hours,
-                "gross_eur": money(s.gross_eur),
-                "gross_ytd": money(qp.gross_ytd),
-                "fixed_ytd": money(qp.fixed_ytd),
-                "yield_ytd": money(qp.yield_ytd),
-                "cumulative": money(qp.cumulative),
-                "payment": money(qp.payment),
-                "deadline": deadline,
-                "status": status,
-            }
-        )
-    return out
-
-
 def _weeks_left(today: date, year: int, days_off: float) -> float:
     """Weeks of freelance work left in `year` after today, the days off spread over the year
     (nobody knows when they fall), never below zero."""
@@ -696,12 +657,10 @@ def year_summary(
     total = sum_lines(lines)
 
     by_month = {m: Sum() for m in range(1, 13)}
-    by_quarter = {q: Sum() for q in (1, 2, 3, 4)}
     by_source: dict[int, Sum] = defaultdict(Sum)
     currency_amount: dict[int, float] = defaultdict(float)
     for ln in lines:
         by_month[ln.date.month].add(ln)
-        by_quarter[_quarter_of(ln.date)].add(ln)
         by_source[ln.source_id].add(ln)
         currency_amount[ln.source_id] += ln.amount
     source_names = {s.id: s.name for s in session.scalars(select(IncomeSource))}
@@ -746,7 +705,17 @@ def year_summary(
     projected_hours = total.minutes / 60.0 + planned_hours
 
     fig = module.figures(projected_gross, params, year, inputs.set_aside_share)
-    fixed_annual = params.gestoria_annual + params.other_expenses + fig.reta_annual
+    picture, quarters = flow.year_flow(
+        session,
+        year,
+        today,
+        lines_of=lambda y: (
+            lines if y == year else money_lines(session, date(y, 1, 1), date(y, 12, 31))
+        ),
+        inputs_of=lambda y: inputs if y == year else tax_inputs_for(session, y, country),
+        names=source_names,
+        spain=module.quarterly,
+    )
 
     out = {
         "year": year,
@@ -774,7 +743,8 @@ def year_summary(
         ],
         "fx_cost_eur": fx_cost,
         "accounts": accounts,
-        "quarters": quarters_out(by_quarter, fixed_annual, year, today) if module.quarterly else [],
+        "flow": picture,
+        "quarters": quarters,
         "tax_inputs": {
             "year": inputs.year,
             "salary_annual": inputs.salary_annual,
@@ -785,6 +755,7 @@ def year_summary(
             "other_expenses": inputs.other_expenses,
             "inherited_from": inputs.inherited_from,
             "is_default": inputs.is_default,
+            "start_date": inputs.start_date,
         },
         "projection": {
             "hours_per_week": hours_per_week,

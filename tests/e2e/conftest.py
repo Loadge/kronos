@@ -53,9 +53,9 @@ OPEN_ALL_WEEKS = (
 # suite does need live here, one marked line each: the tick of a poll, the pace and the hold of a
 # gesture, and the time given to something that must NOT happen.
 
-# Ornaments of the app that loop for ever by design: the gear of an open Settings button, the bolt
-# of an empty Freelance page, the pulse of the current quarter. Nothing is measured on them.
-ORNAMENTS = ".settings-btn .gear, .fl-empty-bolt, .fl-q-station i"
+# Ornaments of the app that loop for ever by design: the gear of an open Settings button and the
+# bolt of an empty Freelance page. Nothing is measured on them.
+ORNAMENTS = ".settings-btn .gear, .fl-empty-bolt"
 
 _MOVING = """([root, ornaments]) => {
   const el = document.querySelector(root);

@@ -1,16 +1,129 @@
+{% from "_medal.html" import medal, icon %}
+{# The Freelance page (flow.js, `fw*`): what came in splits into tax, spending and what is yours. Filled is paid, hollow
+   is still to pay. The rows are ledger plates (DESIGN.md); each list is drawn from `fwV`. #}
+
+{# an expense that is new or being changed; `fwF` is the one form of the page #}
+{% macro expense_form() %}
+<form class="fw-form" @submit.prevent="fwSave()" @keydown.escape.stop="fwCloseForm()" :aria-label="fwF.id === null ? 'New expense' : 'Expense'" data-testid="fw-form" novalidate>
+  <div class="fw-cats" role="radiogroup" aria-label="Category">
+    <template x-for="c in fwCats()" :key="c">
+      <button type="button" role="radio" :aria-checked="fwF.category === c ? 'true' : 'false'" @click="fwF.category = c" :data-first="fwF.category === c ? '' : null">{{ medal('c', '0') }}<span x-text="fwCatLabel(c)"></span></button>
+    </template>
+  </div>
+  <div class="fw-fields">
+    <label class="fw-f fw-f--wide"><span class="fw-l">What</span><input type="text" name="what" x-model="fwF.what" maxlength="120" autocomplete="off"></label>
+    <label class="fw-f"><span class="fw-l">Amount €</span><input type="text" name="amount" :aria-invalid="fwF.bad === 'amount' ? 'true' : null" inputmode="decimal" autocomplete="off" class="metric" x-model="fwF.amount"></label>
+    <label class="fw-f"><span class="fw-l">Date</span><input type="date" name="date" :aria-invalid="fwF.bad === 'date' ? 'true' : null" :value="fwF.date" @change="fwDateTyped($event.target.value)"></label>
+    <label class="fw-f fw-f--switch"><input type="checkbox" role="switch" name="paid" x-model="fwF.paid"><span>Paid</span></label>
+    <template x-if="fwF.paid && fwF.id !== null">
+      <label class="fw-f"><span class="fw-l">Paid on</span><input type="date" name="paid_on" :aria-invalid="fwF.bad === 'paid_on' ? 'true' : null" x-model="fwF.paid_on" :max="todayIso()"></label>
+    </template>
+    <template x-if="isSpain() && !fwF.more">
+      <button type="button" class="secondary outline compact fw-more" @click="fwF.more = true">+ Deductible</button>
+    </template>
+    <template x-if="isSpain() && fwF.more">
+      <label class="fw-f"><span class="fw-l">Deductible %</span><input type="text" name="ded" :aria-invalid="fwF.bad === 'ded' ? 'true' : null" inputmode="decimal" autocomplete="off" class="metric" x-model="fwF.ded"></label>
+    </template>
+    <template x-if="isSpain() && fwF.more && fwF.was === 'equipment' && fwF.category === 'equipment' && fwF.spread !== null">
+      <label class="fw-f fw-f--switch fw-f--wide"><input type="checkbox" role="switch" name="spread" x-model="fwF.spread"><span>Write off over 4 years</span></label>
+    </template>
+  </div>
+  <p class="fw-err" role="alert" x-show="fwF.err" x-text="fwF.err"></p>
+  <div class="fw-btns">
+    <button type="submit" class="btn-action" :disabled="fwF.busy" x-text="fwF.id === null ? 'Add' : 'Save'"></button>
+    <button type="button" class="secondary outline compact" @click="fwCloseForm()">Cancel</button>
+    <template x-if="fwF.id !== null"><button type="button" class="btn-danger compact fw-del" @click="fwDelete()">Delete</button></template>
+  </div>
+</form>
+{% endmacro %}
+
+{# a 130 or the return: `i` in scope #}
+{% macro tax_row() %}
+<div class="fw-item" :data-fw="i.key">
+  <div class="fw-row" :class="{ 'is-due': !i.paid_on, 'is-late': i.status === 'late', 'is-just': fwIsJust(i.key), 'is-busy': fwBusy === i.key }">
+    <button type="button" class="medal-btn" :disabled="!i.paid_on && !i.payable" :aria-hidden="i.paid_on ? null : 'true'" :tabindex="i.paid_on ? null : -1"
+            :aria-label="'Mark as not paid: ' + i.name" :title="i.paid_on ? 'Mark as not paid' : null" @click="fwPayTax(i, $event)">{{ medal('i.icon', 'i.paid_on ? 1 : 0') }}</button>
+    <template x-if="i.paid_on || i.payable">
+      <button type="button" class="fw-t" @click="fwEditTax(i)" :aria-expanded="fwF.key === i.key ? 'true' : 'false'"><span x-text="i.name"></span><small x-text="fwTaxSub(i)"></small></button>
+    </template>
+    <template x-if="!i.paid_on && !i.payable">
+      <span class="fw-t"><span x-text="i.name"></span><small x-text="fwTaxSub(i)"></small></span>
+    </template>
+    <span class="fw-r"><b class="metric" x-text="fmtMoney(i.amount)"></b>
+      <template x-if="i.payable"><button type="button" class="fw-pay" :disabled="fwBusy === i.key" :aria-label="'Mark paid: ' + i.name" @click="fwPayTax(i, $event)">Mark paid</button></template></span>
+  </div>
+  <template x-if="fwF.key === i.key">
+    <form class="fw-form" @submit.prevent="fwSave()" @keydown.escape.stop="fwCloseForm()" :aria-label="fwF.name" data-testid="fw-tax-form" novalidate>
+      <div class="fw-fields">
+        <label class="fw-f"><span class="fw-l">Paid €</span><input type="text" name="amount" :aria-invalid="fwF.bad === 'amount' ? 'true' : null" inputmode="decimal" autocomplete="off" class="metric" x-model="fwF.amount" data-first></label>
+        <label class="fw-f"><span class="fw-l">Paid on</span><input type="date" name="paid_on" :aria-invalid="fwF.bad === 'paid_on' ? 'true' : null" x-model="fwF.paid_on" :min="i.opens" :max="todayIso()"></label>
+      </div>
+      <p class="fw-err" role="alert" x-show="fwF.err" x-text="fwF.err"></p>
+      <div class="fw-btns">
+        <button type="submit" class="btn-action" :disabled="fwF.busy">Save</button>
+        <button type="button" class="secondary outline compact" @click="fwCloseForm()">Cancel</button>
+      </div>
+    </form>
+  </template>
+</div>
+{% endmacro %}
+
+{# an expense not paid yet: `e` in scope #}
+{% macro due_row() %}
+<div class="fw-item" :data-fw="e.key">
+  <div class="fw-row is-due" :class="{ 'is-busy': fwBusy === e.key }">
+    <button type="button" class="medal-btn" aria-hidden="true" tabindex="-1" @click="fwPay(e, $event)">{{ medal('e.category', '0') }}</button>
+    <button type="button" class="fw-t" @click="fwEdit(e)" :aria-expanded="fwF.key === e.key ? 'true' : 'false'"><span x-text="fwExpenseName(e)"></span><small x-text="fwDueSub(e)"></small></button>
+    <span class="fw-r"><b class="metric" x-text="fmtMoney(e.amount)"></b>
+      <button type="button" class="fw-pay" :disabled="fwBusy === e.key" :aria-label="'Mark paid: ' + fwExpenseName(e)" @click="fwPay(e, $event)">Mark paid</button></span>
+  </div>
+  <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
+</div>
+{% endmacro %}
+
+{# a week of income: `w` in scope #}
+{% macro week_row() %}
+<div class="fw-row" :class="w.paid ? '' : 'is-due'" :data-fw="w.key">
+  {{ medal("'in'", 'w.paid ? 1 : 0') }}
+  <span class="fw-t"><span x-text="w.name"></span><small x-text="w.sub"></small></span>
+  <span class="fw-r"><b class="metric" x-text="fmtMoney(w.amount_eur)"></b>
+    <template x-if="!w.paid && w.over"><button type="button" class="fw-pay" :aria-label="'Pay out: ' + w.name" @click="openAwaitingInDays()">Pay out</button></template></span>
+</div>
+{% endmacro %}
+
+{# the mouth of a branch: its medallion, its name, its amount. On a phone it opens its list. #}
+{% macro mouth(key, label, col) %}
+<h3 class="fw-mouth fw-c-{{ key }}" style="grid-column: {{ col }}">
+  <button type="button" :disabled="fwWide" :aria-expanded="fwWide ? null : (fwSel === '{{ key }}' ? 'true' : 'false')" aria-controls="fw-{{ key }}" @click="fwSel = '{{ key }}'" data-testid="fw-{{ key }}">
+    {{ medal("'" ~ key ~ "'", 'fwV.' ~ key ~ '.fill') }}
+    <span class="fw-name">{{ label }}</span>
+    <span class="fw-sum metric"><span class="odo" x-effect="odoSet($el, fmtMoney(fwV.{{ key }}.total))"></span></span>
+    {% if key != 'yours' %}<small class="fw-left" x-show="fwLeft(fwV.{{ key }})" x-text="fwLeft(fwV.{{ key }})"></small>{% endif %}
+  </button>
+</h3>
+{% endmacro %}
+
 <!-- ========================= FREELANCE ========================= -->
 <template x-if="tab==='freelance'">
-<section aria-label="Freelance">
+<section aria-label="Freelance" x-init="fwInit()">
   <header class="page-head">
     <div class="page-head-title"><h2><span class="fl-bolt" aria-hidden="true">⚡</span> Freelance</h2></div>
     <div class="page-head-controls">
-      <button type="button" class="head-btn" @click="openFreelanceOptions()" title="Sources, taxes, projection, currency">⚙ Freelance options</button>
-      <a href="/api/freelance/export.csv" role="button" class="head-btn" download><span aria-hidden="true">⚡</span> Freelance CSV</a>
-      <a href="/api/freelance/payouts.csv" role="button" class="head-btn" download data-testid="payouts-csv"><span aria-hidden="true">⚡</span> Payouts CSV</a>
+      <button type="button" class="head-btn head-ic" @click="openFreelanceOptions()" aria-label="Freelance options" title="Freelance options">{{ icon('options') }}</button>
+      <!-- the same menu button as Year's (anExp in app.js) -->
+      <div class="exp-menu" @click.outside="anExp = false">
+        <button type="button" class="head-btn head-ic" x-ref="anExpBtn" aria-label="Export" title="Export" aria-haspopup="menu" aria-controls="fl-export-menu"
+                :aria-expanded="anExp ? 'true' : 'false'" @click="anExpToggle($event.detail === 0)" @keydown="anExpBtnKey($event)">{{ icon('export') }}</button>
+        <div class="exp-pop" id="fl-export-menu" role="menu" aria-label="Export" x-ref="anExpMenu" x-show="anExp" x-cloak
+             @keydown="anExpKey($event)" @focusout="anExpFocusOut($event)">
+          <a href="/api/freelance/export.csv" role="menuitem" tabindex="-1" download @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Freelance CSV</a>
+          <a href="/api/freelance/payouts.csv" role="menuitem" tabindex="-1" download data-testid="payouts-csv" @click="anExpClose(true)"><span aria-hidden="true">⚡</span> Payouts CSV</a>
+        </div>
+      </div>
       <nav class="year-step" aria-label="Freelance year">
-        <button type="button" @click="setFlYear(flYear - 1)" aria-label="Previous year">‹</button>
+        <button type="button" @click="fwSetYear(flYear - 1)" aria-label="Previous year">‹</button>
         <span class="year-step-v" x-text="flYear"></span>
-        <button type="button" @click="setFlYear(flYear + 1)" aria-label="Next year">›</button>
+        <button type="button" @click="fwSetYear(flYear + 1)" aria-label="Next year">›</button>
       </nav>
     </div>
   </header>
@@ -23,308 +136,259 @@
     </div>
   </template>
 
-  <template x-if="hasFreelance() && !flSummary">
-    <div aria-hidden="true" class="hero">
-      <div><div class="skel-line skel-title"></div><div class="skel-metric-ph skel-hero-ph"></div><div class="skel-line skel-sub"></div></div>
-      <div class="skel-traj"></div>
-    </div>
+  <template x-if="hasFreelance() && !fwV">
+    <div aria-hidden="true" class="fw-skel"><div class="skel-metric-ph skel-hero-ph"></div><div class="skel-traj"></div></div>
   </template>
 
-  <template x-if="hasFreelance() && flSummary">
-    <div>
-      <!-- ── This year, for real ─────────────────────────────────────────── -->
-      <div class="hero fl-hero">
-        <div class="hero-text">
-          <div class="hero-label">
-            <span class="today-chip fl-aside-chip" :title="Math.round(flSummary.set_aside_share * 100) + '% of what the year billed, for the tax office'">
-              set aside <span x-text="fmtMoney(flSummary.set_aside.year)"></span>
-            </span>
-          </div>
-          <div class="hero-num metric fl-gross" aria-live="polite" data-testid="fl-gross">
-            <span class="odo" x-effect="odoSet($el, fmtMoney(flSummary.total.gross_eur ?? 0))"></span>
-          </div>
-          <!-- how much of it is paid out and how much is still an estimate; only once a payout counts -->
-          <template x-if="flSplitOn()">
-            <div class="fl-split" data-testid="fl-split">
-              <div class="fl-splitbar" aria-hidden="true"><i class="p" :style="'width:' + flSplitPct() + '%'"></i><i class="e" :style="'width:' + (100 - flSplitPct()) + '%'"></i></div>
-              <div class="fl-splitline metric">
-                <span x-show="flSummary.total.paid_out_eur > 0"><i class="fl-sw paid"></i><b x-text="fmtMoney(flSummary.total.paid_out_eur)"></b> paid out</span>
-                <span x-show="flSummary.total.estimated_eur > 0"><i class="fl-sw est"></i><b x-text="fmtMoney(flSummary.total.estimated_eur)"></b> estimated</span>
-              </div>
+  <template x-if="hasFreelance() && fwV">
+    <div class="fw" :class="{ 'is-loading': !fwYearShown() }" data-testid="fw" :data-year="fwV.year">
+      <!-- ── In ── -->
+      <div class="fw-c-in">
+        <h3 class="fw-in">
+          <button type="button" :aria-expanded="fwInOpen ? 'true' : 'false'" aria-controls="fw-weeks" @click="fwInOpen = !fwInOpen" data-testid="fw-in">
+            {{ medal("'in'", 'fwV.in.fill') }}
+            <span class="fw-in-t"><span class="fw-name">In</span>
+              <span class="fw-sum metric" data-testid="fl-gross"><span class="odo" x-effect="odoSet($el, fmtMoney(fwV.in.total))"></span></span></span>
+            <span class="fw-chev">{{ icon('chevron') }}</span>
+          </button>
+        </h3>
+        <template x-if="flSummary.total.missing_fx">
+          <p class="fw-note deficit" x-text="flSummary.total.missing_fx + ' without an exchange rate'"></p>
+        </template>
+        <div class="fw-fold" :class="{ open: fwInOpen }" id="fw-weeks" :inert="!fwInOpen"><div class="fw-fold-in">
+          <template x-for="w in fwV.weeks.rows" :key="w.key">{{ week_row() }}</template>
+          <template x-for="g in fwV.weeks.groups" :key="g.key">
+            <div class="fw-item">
+              <button type="button" class="fw-row fw-gh" :aria-expanded="fwOpen['in:' + g.key] ? 'true' : 'false'" @click="fwToggle('in:' + g.key)">
+                {{ medal("'in'", 'g.fill') }}<span class="fw-t" x-text="g.name"></span><span class="fw-chev">{{ icon('chevron') }}</span><b class="metric" x-text="fmtMoney(g.total)"></b>
+              </button>
+              <div class="fw-fold" :class="{ open: fwOpen['in:' + g.key] }" :inert="!fwOpen['in:' + g.key]"><div class="fw-fold-in"><div class="fw-sub">
+                <template x-for="w in g.items" :key="w.key">{{ week_row() }}</template>
+              </div></div></div>
             </div>
           </template>
-          <template x-if="payouts.length > 0 && flSummary.awaiting_payout > 0">
-            <p class="fl-awaiting"><a href="#weeks" @click.prevent="openAwaitingInDays()" data-testid="fl-awaiting" x-text="flAwaitingLabel()"></a></p>
-          </template>
-          <!-- what the exchange and the fees took this year, and where the money landed -->
-          <template x-if="flSummary.fx_cost_eur > 0">
-            <p class="fl-fxlost metric" data-testid="fl-fxlost" x-text="'Difference from billed: ' + fmtMoney(flSummary.fx_cost_eur)"></p>
-          </template>
-          <template x-if="flSummary.accounts && flSummary.accounts.length">
-            <div class="fl-landed" data-testid="fl-landed">
-              <span class="fl-lbl">Where it landed</span>
-              <ul>
-                <template x-for="a in flSummary.accounts" :key="a.id">
-                  <li class="metric">
-                    <span class="fl-landed-name" x-text="a.name"></span>
-                    <b x-text="fmtMoney(a.amount, a.currency)"></b>
-                    <span class="muted" x-show="a.currency !== 'EUR'" x-text="'= ' + fmtMoney(a.amount_eur)"></span>
-                  </li>
-                </template>
-              </ul>
-            </div>
-          </template>
-          <!-- the one thing the old line of hours, rates and blocks held that is a warning -->
-          <template x-if="flSummary.total.missing_fx">
-            <div class="hero-cap"><span class="deficit" x-text="flSummary.total.missing_fx + ' without an exchange rate'"></span></div>
-          </template>
-          <div class="fl-sources" x-show="flSummary.by_source.length">
-            <template x-for="s in flSummary.by_source" :key="s.source_id">
-              <span class="fl-src-chip" :style="'--src:' + sourceColor(s.source_id)" :title="fmtHours(s.hours) + ' · ' + fmtMoney(s.amount, s.currency)">
-                <span class="fl-dot" aria-hidden="true"></span>
-                <span x-text="s.name"></span>
-                <b class="metric" x-text="fmtMoney(s.gross_eur)"></b>
-              </span>
-            </template>
-          </div>
-        </div>
-        <!-- the twelve months: billed (solid) and, after today, the planned share (dashed) -->
-        <div class="fl-months-wrap" x-html="flMonthsSvg()" role="img"
-             :aria-label="'Income per month, ' + flYear + ': ' + fmtMoney(flSummary.total.gross_eur) + ' billed' + (flSummary.projection.planned_gross_eur ? ', ' + fmtMoney(flSummary.projection.planned_gross_eur) + ' planned' : '')"></div>
+          <p class="fw-none" x-show="!fwV.in.total">Nothing in yet</p>
+          <p class="fw-note" x-show="fwV.lost" data-testid="fl-fxlost" x-text="fmtMoney(fwV.lost) + ' less than billed'"></p>
+        </div></div>
       </div>
 
-      <!-- ── The year to Dec 31, as a strip: the two inputs, the basis, where each euro goes,
-           eight tiles. Nothing tall, so the 130 and the Calculator follow without a hole. ── -->
-      <div class="fl-ystrip" data-testid="fl-projection" :title="flSummary.projection.planned_hours > 0 ? fmtHours(flSummary.projection.planned_hours) + ' still to bill' : 'Set h / week to project'">
-        <div class="fl-ystrip-head">
-          <h3>The year to Dec 31</h3>
-          <span class="fl-plan-inputs">
-            <label class="calc-a">
-              <span class="fl-lbl">h / week</span>
-              <input type="number" class="ctl-num" x-model.number="settingsForm.freelance_hours_per_week" min="0" max="168" step="0.5" @change="flSaveProjection()" aria-label="Planned hours a week">
-            </label>
-            <label class="calc-a">
-              <span class="fl-lbl">days off</span>
-              <input type="number" class="ctl-num" x-model.number="settingsForm.freelance_days_off" min="0" max="366" step="1" @change="flSaveProjection()" aria-label="Days off">
-            </label>
-          </span>
+      <!-- ── The stream: in, cut in three. Solid is paid, striped is not yet ── -->
+      <svg class="fw-stream" aria-hidden="true" x-show="!fwV.empty" x-init="fwStreamInit($el)" x-effect="fwV, fwWide, $nextTick(() => fwPour($el))"></svg>
+
+      <div class="fw-cols">
+        {{ mouth('tax', 'Tax', 1) }}
+        <div class="fw-panel fw-c-tax" id="fw-tax" :class="{ on: fwSel === 'tax' }">
+          <template x-if="fwV.taxCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
+          <template x-for="i in fwV.taxCarried" :key="i.key">{{ tax_row() }}</template>
+          <template x-if="fwV.taxCarried.length && fwV.taxes.length"><p class="fw-eng" x-text="fwV.year"></p></template>
+          <template x-for="i in fwV.taxes" :key="i.key">{{ tax_row() }}</template>
+          <p class="fw-none" x-show="!fwV.taxes.length && !fwV.taxCarried.length">Nothing to hold</p>
         </div>
-        <!-- gross → expenses → RETA → IRPF → net -->
-        <div class="calc-fall fl-fall" role="img" :aria-label="'Gross ' + fmtMoney(flSummary.projection.figures.gross) + ': expenses ' + fmtMoney(flSummary.projection.figures.expenses) + ', ' + (isSpain() ? 'RETA ' + fmtMoney(flSummary.projection.figures.reta_annual) + ', IRPF ' + fmtMoney(flSummary.projection.figures.irpf) + ', ' : 'set aside ' + fmtMoney(flSummary.projection.figures.set_aside) + ', ') + 'net ' + fmtMoney(flSummary.projection.figures.net)">
-          <template x-for="p in waterfall(flSummary.projection.figures)" :key="p.id">
-            <span class="calc-seg" :class="'calc-seg--' + p.id" :style="'width:' + p.pct + '%'" :title="p.label + ' · ' + fmtMoney(p.value) + ' · ' + fmtPlain(p.pct) + '%'">
-              <span class="calc-seg-lbl" x-show="p.pct > 9" x-text="p.label + ' ' + Math.round(p.pct) + '%'"></span>
-            </span>
+
+        {{ mouth('spent', 'Spent', 2) }}
+        <div class="fw-panel fw-c-spent" id="fw-spent" :class="{ on: fwSel === 'spent' }">
+          <template x-if="fwV.askStart">
+            <div class="fw-row is-due" data-testid="fw-ask-start">
+              {{ medal("'reta'", '0') }}
+              <span class="fw-t">RETA</span>
+              <button type="button" class="fw-pay" @click="fwAskStart()">Set start date</button>
+            </div>
           </template>
-        </div>
-        <div class="fl-tiles" :class="isSpain() ? '' : 'fl-tiles--simple'">
-          <div class="fl-tile"><span>Expenses</span><b class="metric" x-text="'−' + fmtMoney(flSummary.projection.figures.expenses)"></b></div>
-          <template x-if="isSpain()"><div class="fl-tiles-es" style="display:contents">
-          <div class="fl-tile"><span x-text="'RETA · tramo ' + flSummary.projection.figures.reta_tramo + (flSummary.projection.figures.tarifa_plana ? ' · flat' : '') + ' · ' + fmtMoney(flSummary.projection.figures.reta_monthly) + '/mo'"></span><b class="metric" x-text="'−' + fmtMoney(flSummary.projection.figures.reta_annual)"></b></div>
-          <div class="fl-tile"><span x-text="'IRPF · ' + pct(flSummary.projection.figures.irpf_effective)"></span><b class="metric" x-text="'−' + fmtMoney(flSummary.projection.figures.irpf)"></b></div>
-          <div class="fl-tile"><span>Refund · next year</span><b class="metric" :class="flSummary.projection.figures.reintegro > 0 ? 'surplus' : 'muted'" x-text="flSummary.projection.figures.reintegro > 0 ? '+' + fmtMoney(flSummary.projection.figures.reintegro) : '—'"></b></div>
-          </div></template>
-          <template x-if="!isSpain()"><div class="fl-tile"><span x-text="'Set aside · ' + pct(flSummary.tax_inputs.set_aside_share, 0)"></span><b class="metric" x-text="'−' + fmtMoney(flSummary.projection.figures.set_aside)"></b></div></template>
-          <div class="fl-tile fl-tile--net"><span>Net</span><b class="metric" :class="flSummary.projection.figures.net < 0 ? 'deficit' : 'surplus'" x-text="fmtMoney(flSummary.projection.figures.net)"></b></div>
-          <div class="fl-tile"><span>Net per hour</span><b class="metric" x-text="fmtMoney(flSummary.projection.eur_per_hour_net) + '/h'"></b></div>
-        </div>
-        <p class="muted fl-disclaimer">
-          <template x-if="flSummary.tax_inputs.salary_annual > 0"><span>On top of a <span x-text="fmtMoney(flSummary.tax_inputs.salary_annual)"></span> salary</span></template>
-          <template x-if="flSummary.tax_inputs.inherited_from"><span>inputs from <span x-text="flSummary.tax_inputs.inherited_from"></span></span></template>
-          <template x-if="flSummary.tax_inputs.is_default"><span>default inputs — <a @click.prevent="openFreelanceOptions('taxes')" href="#settings">set this year's</a></span></template>
-        </p>
-      </div>
-
-      <!-- ── Modelo 130, quarter by quarter: four cards in a row ───────────── -->
-      <template x-if="!isSpain()">
-        <div class="fl-quarters fl-aside" data-testid="fl-aside">
-          <div class="section-header an-head">
-            <h2>Taxes</h2>
-            <span class="muted an-hint" x-text="pct(flSummary.set_aside_share, 0) + ' of every payment, put by for the tax office'"></span>
-          </div>
-          <p class="fl-aside-line metric" x-text="'Set aside: ' + fmtMoney(flSummary.set_aside.year) + ' of ' + fmtMoney(flSummary.total.gross_eur) + ' received this year'"></p>
-        </div>
-      </template>
-      <template x-if="isSpain()">
-      <div class="fl-quarters">
-        <div class="section-header an-head q-host">
-          <h2>Modelo 130 · the quarterly IRPF</h2>
-          <button type="button" class="q-chip" data-testid="fl-130-help"
-                  data-tip="20 % of the net yield since 1 January, less what earlier quarters paid"
-                  title="20 % of the net yield since 1 January, less what earlier quarters paid"
-                  aria-label="How the 130 is worked out: 20 % of the net yield since 1 January, less what earlier quarters paid"
-                  @click="$el.classList.toggle('open')" @click.outside="$el.classList.remove('open')" @keydown.escape="if ($el.classList.contains('open')) { $event.stopPropagation(); $el.classList.remove('open') }">?</button>
-        </div>
-        <!-- a quarter with nothing in it is not a card: they are one chip, where the first of them falls -->
-        <ol class="fl-rail" :class="flRail().some(i => i.none) ? 'fl-rail--folded' : ''" data-testid="fl-quarters">
-          <template x-for="item in flRail()" :key="item.key">
-            <li :class="item.none ? 'fl-q-none' : 'fl-q fl-q--' + item.q.status">
-              <template x-if="item.none"><span class="fl-none-chip" x-text="item.label"></span></template>
-              <template x-if="!item.none"><div class="fl-q-in" style="display:contents">
-                <span class="fl-q-station" aria-hidden="true"><i></i></span>
-                <span class="fl-q-head">
-                  <b x-text="item.q.label"></b>
-                  <span class="muted metric" x-text="flQuarterLabel(item.q)"></span>
-                  <span class="fl-q-status" x-text="flQuarterStatus(item.q)"></span>
-                </span>
-                <span class="fl-q-nums metric">
-                  <span class="fl-q-gross"><span x-text="fmtHours(item.q.hours)"></span> · <span x-text="fmtMoney(item.q.gross_eur)"></span></span>
-                  <span class="fl-q-pay" :class="item.q.payment > 0 ? 'due' : ''"><b x-text="fmtMoney(item.q.payment)"></b> to pay</span>
-                  <span class="fl-q-deadline muted" x-text="'by ' + flDeadlineLabel(item.q)"></span>
-                </span>
-              </div></template>
-            </li>
-          </template>
-        </ol>
-      </div>
-      </template>
-
-      <!-- ── Calculator ──────────────────────────────────────────────────── -->
-      <div class="section-header an-head calc-head" id="fl-calc">
-        <h2>Calculator</h2>
-        <span class="calc-head-btns">
-          <button type="button" class="secondary outline compact an-reset" @click="calcFromYear()">Start from this year</button>
-        </span>
-      </div>
-      <div class="calc" data-testid="fl-calc">
-        <div class="calc-fields">
-          <label class="calc-field" :class="calc.linked === 'hourly' ? 'drives' : calc.linked ? 'follows' : ''">
-            <span class="calc-lbl">Hourly <span class="muted" x-text="calc.currency === 'USD' ? '$' : '€'"></span></span>
-            <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('hourly')" @focus="calcFocus('hourly', $el)" @input="calcTyped('hourly', $event.target.value, 'hourly')" @blur="calcBlur()" aria-label="Hourly rate" class="metric">
-          </label>
-          <span class="calc-link" :class="calc.linked ? 'flow' : ''" aria-hidden="true">⇄</span>
-          <label class="calc-field" :class="calc.linked === 'daily' ? 'drives' : calc.linked ? 'follows' : ''">
-            <span class="calc-lbl">Daily <span class="muted" x-text="calc.currency === 'USD' ? '$' : '€'"></span></span>
-            <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('daily')" @focus="calcFocus('daily', $el)" @input="calcTyped('daily', $event.target.value, 'daily')" @blur="calcBlur()" aria-label="Daily rate" class="metric">
-          </label>
-          <span class="calc-link" :class="calc.linked ? 'flow' : ''" aria-hidden="true">⇄</span>
-          <label class="calc-field calc-field--net" :class="calc.linked === 'net' ? 'drives' : calc.linked ? 'follows' : ''">
-            <span class="calc-lbl">Net a year <span class="muted">€</span></span>
-            <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('net')" @focus="calcFocus('net', $el)" @input="calcTyped('net', $event.target.value, 'net')" @blur="calcBlur()" aria-label="Net yearly" class="metric">
-          </label>
-          <span class="calc-busy" :class="calc.busy ? 'on' : ''" aria-hidden="true"></span>
-        </div>
-
-
-        <!-- the assumptions fold into one opener that says what is set -->
-        <details class="calc-fold calc-assumptions" data-testid="calc-assumptions">
-          <summary x-text="calcAssumeLabel()"></summary>
-          <div class="calc-assume">
-            <div class="calc-opts">
-              <div class="calc-a calc-a--cur calc-opt">
-                <span class="fl-lbl">Currency</span>
-                <div class="seg-toggle" role="radiogroup" aria-label="Currency">
-                  <button type="button" role="radio" :aria-checked="calc.currency === 'EUR' ? 'true' : 'false'" :class="calc.currency === 'EUR' ? 'on' : ''" @click="calcSetCurrency('EUR')">EUR</button>
-                  <button type="button" role="radio" :aria-checked="calc.currency === 'USD' ? 'true' : 'false'" :class="calc.currency === 'USD' ? 'on' : ''" @click="calcSetCurrency('USD')">USD</button>
-                </div>
-              </div>
-              <div class="calc-a calc-a--days calc-opt">
-                <span class="fl-lbl">Days</span>
-                <div class="seg-toggle" role="radiogroup" aria-label="Billable days">
-                  <button type="button" role="radio" :aria-checked="calc.billable_mode === 'default' ? 'true' : 'false'" :class="calc.billable_mode === 'default' ? 'on' : ''" @click="calcSetBillable('default')">220</button>
-                  <button type="button" role="radio" :aria-checked="calc.billable_mode === 'calendar' ? 'true' : 'false'" :class="calc.billable_mode === 'calendar' ? 'on' : ''" @click="calcSetBillable('calendar')" :title="'Work-week days less holidays and vacation: ' + calcCalendarDays()">the calendar's</button>
-                </div>
-              </div>
-              <div class="calc-toggles" x-show="isSpain()">
-                <label class="calc-a calc-a--switch">
-                  <input type="checkbox" role="switch" x-model="calc.tarifa_plana" @change="calcRun(calc.mode, true)"> Tarifa plana
-                </label>
-                <label class="calc-a calc-a--switch">
-                  <input type="checkbox" role="switch" x-model="calc.inicio_actividad" @change="calcRun(calc.mode, true)"> Start-up reduction (20 %)
-                </label>
-              </div>
-            </div>
-            <div class="calc-params" data-testid="calc-params">
-              <label class="calc-p calc-a--r2">
-                <span class="fl-lbl">Hours a day</span>
-                <input type="number" x-model="calc.hours_per_day" min="0.25" max="24" step="0.25" @input="calcRun(calc.mode)" class="ctl-num" aria-label="Hours per day">
-              </label>
-              <label class="calc-p calc-a--r2">
-                <span class="fl-lbl">Billable days</span>
-                <input type="number" x-model="calc.billable_days" min="0" max="366" step="1" @input="calc.billable_mode = 'custom'; calcRun(calc.mode)" class="ctl-num" aria-label="Billable days">
-              </label>
-              <template x-if="calc.currency === 'USD'">
-                <label class="calc-p calc-a--fx">
-                  <span class="fl-lbl">$ per €</span>
-                  <input type="number" x-model="calc.fx_rate" min="0.0001" step="0.0001" @input="calcFxTyped()" class="ctl-num" aria-label="Exchange rate">
-                  <small class="calc-p-note muted" x-text="calc.fx_source"></small>
-                </label>
-              </template>
-              <template x-if="isSpain()"><div class="calc-es" style="display:contents">
-              <label class="calc-p calc-a--r2">
-                <span class="fl-lbl">Salary €/y</span>
-                <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('salary_annual')" @focus="calcFocus('salary_annual', $el)" @input="calcTyped('salary_annual', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Salary" title="Salary of the job">
-              </label>
-              <label class="calc-p calc-a--r2">
-                <span class="fl-lbl">Gestoría €/y</span>
-                <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('gestoria_annual')" @focus="calcFocus('gestoria_annual', $el)" @input="calcTyped('gestoria_annual', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Gestoría">
-              </label>
-              </div></template>
-              <template x-if="!isSpain()">
-                <label class="calc-p calc-a--r2">
-                  <span class="fl-lbl">Set aside %</span>
-                  <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('set_aside_pct')" @focus="calcFocus('set_aside_pct', $el)" @input="calcTyped('set_aside_pct', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Set aside" title="Share of every payment put by for the tax office">
-                </label>
-              </template>
-              <label class="calc-p calc-a--r2">
-                <span class="fl-lbl">Other €/y</span>
-                <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('other_expenses')" @focus="calcFocus('other_expenses', $el)" @input="calcTyped('other_expenses', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Other expenses" title="Other expenses">
-              </label>
-            </div>
-          </div>
-        </details>
-
-        <template x-if="calc.result">
-          <div class="calc-out">
-            <template x-if="!calc.result.reachable">
-              <p class="deficit">No rate reaches that net.</p>
-            </template>
-            <div class="calc-results">
-              <div class="an-lrow an-lrow--big"><span>Net a year</span><b class="metric" :class="calc.result.net < 0 ? 'deficit' : 'surplus'" x-text="fmtMoney(calc.result.net)" data-testid="calc-net"></b></div>
-              <div class="an-lrow"><span>Net a month</span><b class="metric" x-text="fmtMoney(calc.result.month.net_eur)" data-testid="calc-month"></b></div>
-              <div class="an-lrow"><span>Net per hour</span><b class="metric" x-text="fmtMoney(calc.result.net_per_hour_eur) + '/h'" data-testid="calc-hour"></b></div>
-            </div>
-            <details class="calc-fold calc-breakdown" data-testid="calc-breakdown">
-              <summary><span class="calc-fold-show">Show breakdown</span><span class="calc-fold-hide">Hide breakdown</span></summary>
-              <!-- gross → expenses → RETA → IRPF → net -->
-              <div class="calc-fall" role="img" :aria-label="'Gross ' + fmtMoney(calc.result.figures.gross) + ': expenses ' + fmtMoney(calc.result.figures.expenses) + ', ' + (isSpain() ? 'RETA ' + fmtMoney(calc.result.figures.reta_annual) + ', IRPF ' + fmtMoney(calc.result.figures.irpf) + ', ' : 'set aside ' + fmtMoney(calc.result.figures.set_aside) + ', ') + 'net ' + fmtMoney(calc.result.figures.net)">
-                <template x-for="p in calcWaterfall()" :key="p.id">
-                  <span class="calc-seg" :class="'calc-seg--' + p.id" :style="'width:' + p.pct + '%'" :title="p.label + ' · ' + fmtMoney(p.value) + ' · ' + fmtPlain(p.pct) + '%'">
-                    <span class="calc-seg-lbl" x-show="p.pct > 9" x-text="p.label + ' ' + Math.round(p.pct) + '%'"></span>
-                  </span>
-                </template>
-              </div>
-              <div class="calc-grid" :class="isSpain() ? '' : 'calc-grid--one'">
-                <div class="calc-col">
-                  <div class="an-lrow an-lrow--big"><span>Gross <span class="muted" x-text="calc.currency === 'USD' ? '· ' + fmtMoney(calc.result.gross, 'USD') : ''"></span></span><b class="metric" x-text="fmtMoney(calc.result.gross_eur)"></b></div>
-                  <div class="an-lrow"><span x-text="fmtPlain(calc.result.hours_year) + ' h · ' + calc.result.billable_days + ' days'"></span><b class="metric" x-text="fmtMoney(calc.result.gross_eur / Math.max(1, calc.result.hours_year)) + '/h'"></b></div>
-                  <div class="an-lrow"><span>Expenses</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.expenses)"></b></div>
-                  <template x-if="isSpain()"><div class="calc-es" style="display:contents">
-                  <div class="an-lrow"><span x-text="'RETA · tramo ' + calc.result.figures.reta_tramo + ' · base ' + fmtMoney(calc.result.figures.reta_base) + (calc.result.figures.tarifa_plana ? ' · tarifa plana' : '')"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.reta_annual)"></b></div>
-                  <div class="an-lrow"><span>Hard-to-justify expenses (5 %)</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.hard_to_justify)"></b></div>
-                  <template x-if="calc.result.figures.startup_reduction > 0">
-                    <div class="an-lrow"><span>Start-up reduction</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.startup_reduction)"></b></div>
-                  </template>
-                  <div class="an-lrow"><span>Net yield (the IRPF's base)</span><b class="metric" x-text="fmtMoney(calc.result.figures.taxable)"></b></div>
-                  </div></template>
-                  <template x-if="!isSpain()">
-                    <div class="an-lrow"><span x-text="'Set aside · ' + pct(calc.result.set_aside_share ?? 0, 0)"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.set_aside)"></b></div>
-                  </template>
-                </div>
-                <template x-if="isSpain()">
-                  <div class="calc-col">
-                    <div class="an-lrow"><span x-text="'IRPF · ' + pct(calc.result.figures.irpf_effective) + (calc.result.figures.salary > 0 ? ' on top of the salary' : '')"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.irpf)"></b></div>
-                    <div class="an-lrow an-lrow--sub"><span>of which the 130, four times</span><b class="metric" x-text="'4 × ' + fmtMoney(calcQuarterly())"></b></div>
-                    <div class="an-lrow an-lrow--sub"><span x-text="calc.result.figures.renta < 0 ? 'and the Renta returns' : 'and the Renta takes'"></span><b class="metric" x-text="fmtMoney(Math.abs(calc.result.figures.renta))"></b></div>
-                    <template x-if="calc.result.figures.reintegro > 0">
-                      <div class="an-lrow"><span>Pluriactividad refund · next year</span><b class="metric surplus" x-text="'+' + fmtMoney(calc.result.figures.reintegro)"></b></div>
-                    </template>
+          <template x-if="fwV.dueCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
+          <template x-for="e in fwV.dueCarried" :key="e.key">{{ due_row() }}</template>
+          <template x-if="fwV.dueCarried.length && (fwV.due.length || fwV.spentGroups.length)"><p class="fw-eng" x-text="fwV.year"></p></template>
+          <template x-for="e in fwV.due" :key="e.key">{{ due_row() }}</template>
+          <template x-for="g in fwV.spentGroups" :key="g.key">
+            <div class="fw-item" :data-fw="'spent:' + g.key">
+              <button type="button" class="fw-row fw-gh" :class="{ 'is-just': fwIsJust('spent:' + g.key) }" :aria-expanded="fwOpen['spent:' + g.key] ? 'true' : 'false'" @click="fwToggle('spent:' + g.key)">
+                {{ medal('g.key') }}<span class="fw-t" x-text="fwCatLabel(g.key)"></span><span class="fw-chev">{{ icon('chevron') }}</span><b class="metric" x-text="fmtMoney(g.total)"></b>
+              </button>
+              <div class="fw-fold" :class="{ open: fwOpen['spent:' + g.key] }" :inert="!fwOpen['spent:' + g.key]"><div class="fw-fold-in"><div class="fw-sub">
+                <template x-for="e in g.items" :key="e.key">
+                  <div>
+                    <button type="button" class="fw-line" :class="{ 'is-just': fwIsJust(e.key) }" :data-fw="e.key" :aria-expanded="fwF.key === e.key ? 'true' : 'false'" @click="fwEdit(e)">
+                      <span x-text="e.what"></span><small x-text="fwDay(e.paid_on)"></small><span class="metric" x-text="fmtMoney(e.amount)"></span>
+                    </button>
+                    <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
                   </div>
                 </template>
-              </div>
-            </details>
+              </div></div></div>
+            </div>
+          </template>
+          <template x-if="fwF.key === 'exp:new'"><div>{{ expense_form() }}</div></template>
+          <button type="button" class="fw-add" x-show="fwF.key !== 'exp:new'" @click="fwAdd()">+ Add expense</button>
+        </div>
+
+        {{ mouth('yours', 'Yours', 3) }}
+        <div class="fw-panel fw-c-yours" id="fw-yours" :class="{ on: fwSel === 'yours' }">
+          <template x-for="k in [fwV.coins.key]" :key="k">
+            <div class="fw-coins" aria-hidden="true" x-show="fwV.coins.n">
+              <template x-for="(pile, p) in fwV.coins.piles" :key="p">
+                <span class="fw-pile"><template x-for="c in pile" :key="c"><i :style="'--n:' + c"></i></template></span>
+              </template>
+            </div>
+          </template>
+          <p class="fw-none" x-show="fwV.yours.total <= 0" x-text="fwV.yours.total < 0 ? 'More out than in' : 'Nothing left yet'"></p>
+          <p class="fw-each" x-show="fwV.yours.total > 0"><span x-show="fwV.coins.each !== 100" x-text="fmtMoney(fwV.coins.each) + ' a coin'"></span>
+            <span x-show="fwV.perHour > 0" data-testid="fw-per-hour"><b class="metric" x-text="fmtMoney(fwV.perHour)"></b> per hour</span></p>
+        </div>
+      </div>
+
+      <!-- ── Calculator: behind its button ── -->
+      <div class="fw-foot">
+        <button type="button" class="head-btn fw-calc-btn" :aria-expanded="fwCalc ? 'true' : 'false'" aria-controls="fl-calc-box" @click="fwOpenCalc()" data-testid="fw-calc-btn">{{ icon('calc') }} Calculator <span class="fw-chev">{{ icon('chevron') }}</span></button>
+      </div>
+      <div id="fl-calc-box">
+      <template x-if="fwCalc">
+      <div class="fw-calc">
+        <div class="section-header an-head calc-head" id="fl-calc">
+          <h2>Calculator</h2>
+          <span class="calc-head-btns">
+            <button type="button" class="secondary outline compact an-reset" @click="calcFromYear()">Start from this year</button>
+          </span>
+        </div>
+        <div class="calc" data-testid="fl-calc">
+          <div class="calc-fields">
+            <label class="calc-field" :class="calc.linked === 'hourly' ? 'drives' : calc.linked ? 'follows' : ''">
+              <span class="calc-lbl">Hourly <span class="muted" x-text="calc.currency === 'USD' ? '$' : '€'"></span></span>
+              <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('hourly')" @focus="calcFocus('hourly', $el)" @input="calcTyped('hourly', $event.target.value, 'hourly')" @blur="calcBlur()" aria-label="Hourly rate" class="metric">
+            </label>
+            <span class="calc-link" :class="calc.linked ? 'flow' : ''" aria-hidden="true">⇄</span>
+            <label class="calc-field" :class="calc.linked === 'daily' ? 'drives' : calc.linked ? 'follows' : ''">
+              <span class="calc-lbl">Daily <span class="muted" x-text="calc.currency === 'USD' ? '$' : '€'"></span></span>
+              <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('daily')" @focus="calcFocus('daily', $el)" @input="calcTyped('daily', $event.target.value, 'daily')" @blur="calcBlur()" aria-label="Daily rate" class="metric">
+            </label>
+            <span class="calc-link" :class="calc.linked ? 'flow' : ''" aria-hidden="true">⇄</span>
+            <label class="calc-field calc-field--net" :class="calc.linked === 'net' ? 'drives' : calc.linked ? 'follows' : ''">
+              <span class="calc-lbl">Net a year <span class="muted">€</span></span>
+              <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('net')" @focus="calcFocus('net', $el)" @input="calcTyped('net', $event.target.value, 'net')" @blur="calcBlur()" aria-label="Net yearly" class="metric">
+            </label>
+            <span class="calc-busy" :class="calc.busy ? 'on' : ''" aria-hidden="true"></span>
           </div>
-        </template>
+
+
+          <!-- the assumptions fold into one opener that says what is set -->
+          <details class="calc-fold calc-assumptions" data-testid="calc-assumptions">
+            <summary x-text="calcAssumeLabel()"></summary>
+            <div class="calc-assume">
+              <div class="calc-opts">
+                <div class="calc-a calc-a--cur calc-opt">
+                  <span class="fl-lbl">Currency</span>
+                  <div class="seg-toggle" role="radiogroup" aria-label="Currency">
+                    <button type="button" role="radio" :aria-checked="calc.currency === 'EUR' ? 'true' : 'false'" :class="calc.currency === 'EUR' ? 'on' : ''" @click="calcSetCurrency('EUR')">EUR</button>
+                    <button type="button" role="radio" :aria-checked="calc.currency === 'USD' ? 'true' : 'false'" :class="calc.currency === 'USD' ? 'on' : ''" @click="calcSetCurrency('USD')">USD</button>
+                  </div>
+                </div>
+                <div class="calc-a calc-a--days calc-opt">
+                  <span class="fl-lbl">Days</span>
+                  <div class="seg-toggle" role="radiogroup" aria-label="Billable days">
+                    <button type="button" role="radio" :aria-checked="calc.billable_mode === 'default' ? 'true' : 'false'" :class="calc.billable_mode === 'default' ? 'on' : ''" @click="calcSetBillable('default')">220</button>
+                    <button type="button" role="radio" :aria-checked="calc.billable_mode === 'calendar' ? 'true' : 'false'" :class="calc.billable_mode === 'calendar' ? 'on' : ''" @click="calcSetBillable('calendar')" :title="'Work-week days less holidays and vacation: ' + calcCalendarDays()">the calendar's</button>
+                  </div>
+                </div>
+                <div class="calc-toggles" x-show="isSpain()">
+                  <label class="calc-a calc-a--switch">
+                    <input type="checkbox" role="switch" x-model="calc.tarifa_plana" @change="calcRun(calc.mode, true)"> Tarifa plana
+                  </label>
+                  <label class="calc-a calc-a--switch">
+                    <input type="checkbox" role="switch" x-model="calc.inicio_actividad" @change="calcRun(calc.mode, true)"> Start-up reduction (20 %)
+                  </label>
+                </div>
+              </div>
+              <div class="calc-params" data-testid="calc-params">
+                <label class="calc-p calc-a--r2">
+                  <span class="fl-lbl">Hours a day</span>
+                  <input type="number" x-model="calc.hours_per_day" min="0.25" max="24" step="0.25" @input="calcRun(calc.mode)" class="ctl-num" aria-label="Hours per day">
+                </label>
+                <label class="calc-p calc-a--r2">
+                  <span class="fl-lbl">Billable days</span>
+                  <input type="number" x-model="calc.billable_days" min="0" max="366" step="1" @input="calc.billable_mode = 'custom'; calcRun(calc.mode)" class="ctl-num" aria-label="Billable days">
+                </label>
+                <template x-if="calc.currency === 'USD'">
+                  <label class="calc-p calc-a--fx">
+                    <span class="fl-lbl">$ per €</span>
+                    <input type="number" x-model="calc.fx_rate" min="0.0001" step="0.0001" @input="calcFxTyped()" class="ctl-num" aria-label="Exchange rate">
+                    <small class="calc-p-note muted" x-text="calc.fx_source"></small>
+                  </label>
+                </template>
+                <template x-if="isSpain()"><div class="calc-es" style="display:contents">
+                <label class="calc-p calc-a--r2">
+                  <span class="fl-lbl">Salary €/y</span>
+                  <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('salary_annual')" @focus="calcFocus('salary_annual', $el)" @input="calcTyped('salary_annual', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Salary" title="Salary of the job">
+                </label>
+                <label class="calc-p calc-a--r2">
+                  <span class="fl-lbl">Gestoría €/y</span>
+                  <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('gestoria_annual')" @focus="calcFocus('gestoria_annual', $el)" @input="calcTyped('gestoria_annual', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Gestoría">
+                </label>
+                </div></template>
+                <template x-if="!isSpain()">
+                  <label class="calc-p calc-a--r2">
+                    <span class="fl-lbl">Set aside %</span>
+                    <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('set_aside_pct')" @focus="calcFocus('set_aside_pct', $el)" @input="calcTyped('set_aside_pct', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Set aside" title="Share of every payment put by for the tax office">
+                  </label>
+                </template>
+                <label class="calc-p calc-a--r2">
+                  <span class="fl-lbl">Other €/y</span>
+                  <input type="text" inputmode="decimal" autocomplete="off" :value="calcShow('other_expenses')" @focus="calcFocus('other_expenses', $el)" @input="calcTyped('other_expenses', $event.target.value)" @blur="calcBlur()" class="ctl-num" aria-label="Other expenses" title="Other expenses">
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <template x-if="calc.result">
+            <div class="calc-out">
+              <template x-if="!calc.result.reachable">
+                <p class="deficit">No rate reaches that net.</p>
+              </template>
+              <div class="calc-results">
+                <div class="an-lrow an-lrow--big"><span>Net a year</span><b class="metric" :class="calc.result.net < 0 ? 'deficit' : 'surplus'" x-text="fmtMoney(calc.result.net)" data-testid="calc-net"></b></div>
+                <div class="an-lrow"><span>Net a month</span><b class="metric" x-text="fmtMoney(calc.result.month.net_eur)" data-testid="calc-month"></b></div>
+                <div class="an-lrow"><span>Net per hour</span><b class="metric" x-text="fmtMoney(calc.result.net_per_hour_eur) + '/h'" data-testid="calc-hour"></b></div>
+              </div>
+              <details class="calc-fold calc-breakdown" data-testid="calc-breakdown">
+                <summary><span class="calc-fold-show">Show breakdown</span><span class="calc-fold-hide">Hide breakdown</span></summary>
+                <!-- gross → expenses → RETA → IRPF → net -->
+                <div class="calc-fall" role="img" :aria-label="'Gross ' + fmtMoney(calc.result.figures.gross) + ': expenses ' + fmtMoney(calc.result.figures.expenses) + ', ' + (isSpain() ? 'RETA ' + fmtMoney(calc.result.figures.reta_annual) + ', IRPF ' + fmtMoney(calc.result.figures.irpf) + ', ' : 'set aside ' + fmtMoney(calc.result.figures.set_aside) + ', ') + 'net ' + fmtMoney(calc.result.figures.net)">
+                  <template x-for="p in calcWaterfall()" :key="p.id">
+                    <span class="calc-seg" :class="'calc-seg--' + p.id" :style="'width:' + p.pct + '%'" :title="p.label + ' · ' + fmtMoney(p.value) + ' · ' + fmtPlain(p.pct) + '%'">
+                      <span class="calc-seg-lbl" x-show="p.pct > 9" x-text="p.label + ' ' + Math.round(p.pct) + '%'"></span>
+                    </span>
+                  </template>
+                </div>
+                <div class="calc-grid" :class="isSpain() ? '' : 'calc-grid--one'">
+                  <div class="calc-col">
+                    <div class="an-lrow an-lrow--big"><span>Gross <span class="muted" x-text="calc.currency === 'USD' ? '· ' + fmtMoney(calc.result.gross, 'USD') : ''"></span></span><b class="metric" x-text="fmtMoney(calc.result.gross_eur)"></b></div>
+                    <div class="an-lrow"><span x-text="fmtPlain(calc.result.hours_year) + ' h · ' + calc.result.billable_days + ' days'"></span><b class="metric" x-text="fmtMoney(calc.result.gross_eur / Math.max(1, calc.result.hours_year)) + '/h'"></b></div>
+                    <div class="an-lrow"><span>Expenses</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.expenses)"></b></div>
+                    <template x-if="isSpain()"><div class="calc-es" style="display:contents">
+                    <div class="an-lrow"><span x-text="'RETA · tramo ' + calc.result.figures.reta_tramo + ' · base ' + fmtMoney(calc.result.figures.reta_base) + (calc.result.figures.tarifa_plana ? ' · tarifa plana' : '')"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.reta_annual)"></b></div>
+                    <div class="an-lrow"><span>Hard-to-justify expenses (5 %)</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.hard_to_justify)"></b></div>
+                    <template x-if="calc.result.figures.startup_reduction > 0">
+                      <div class="an-lrow"><span>Start-up reduction</span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.startup_reduction)"></b></div>
+                    </template>
+                    <div class="an-lrow"><span>Net yield (the IRPF's base)</span><b class="metric" x-text="fmtMoney(calc.result.figures.taxable)"></b></div>
+                    </div></template>
+                    <template x-if="!isSpain()">
+                      <div class="an-lrow"><span x-text="'Set aside · ' + pct(calc.result.set_aside_share ?? 0, 0)"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.set_aside)"></b></div>
+                    </template>
+                  </div>
+                  <template x-if="isSpain()">
+                    <div class="calc-col">
+                      <div class="an-lrow"><span x-text="'IRPF · ' + pct(calc.result.figures.irpf_effective) + (calc.result.figures.salary > 0 ? ' on top of the salary' : '')"></span><b class="metric" x-text="'−' + fmtMoney(calc.result.figures.irpf)"></b></div>
+                      <div class="an-lrow an-lrow--sub"><span>of which the 130, four times</span><b class="metric" x-text="'4 × ' + fmtMoney(calcQuarterly())"></b></div>
+                      <div class="an-lrow an-lrow--sub"><span x-text="calc.result.figures.renta < 0 ? 'and the Renta returns' : 'and the Renta takes'"></span><b class="metric" x-text="fmtMoney(Math.abs(calc.result.figures.renta))"></b></div>
+                      <template x-if="calc.result.figures.reintegro > 0">
+                        <div class="an-lrow"><span>Pluriactividad refund · next year</span><b class="metric surplus" x-text="'+' + fmtMoney(calc.result.figures.reintegro)"></b></div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </details>
+            </div>
+          </template>
+        </div>
+      </div>
+      </template>
       </div>
 
       <!-- ── The one line that says it is an estimate: the rules in force, and the adviser, once ── -->

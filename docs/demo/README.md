@@ -78,8 +78,8 @@ The tour, in order (about 26 s):
    to the export buttons.
 6. **Weeks > Freelance**: each week's payout with the account it goes into,
    Confirm, and the weeks already paid out.
-7. **Freelance**: billed this year, per-source totals, paid out vs estimated,
-   then a scroll down to the year to Dec 31, the tax split and the exports.
+7. **Freelance**: what came in this year, split into tax, spent and yours,
+   then a scroll down through what is paid and what is still to pay.
 
 ## 4. Assemble the GIF
 

@@ -80,7 +80,7 @@ def full(client, monkeypatch):
 class TestTheRoundTrip:
     def test_backup_restore_backup_is_identical(self, client, full):
         first = client.get("/api/backup").json()
-        assert first["version"] == 12
+        assert first["version"] == 13
         assert len(first["freelance_projects"]) == 1 and len(first["freelance_tasks"]) == 4
         assert len(first["freelance_projects"][0]["rules"]) == 2
         assert len(first["freelance_machine_spans"]) == 3

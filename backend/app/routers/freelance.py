@@ -1124,6 +1124,7 @@ def _tax_year_out(session: Session, year: int) -> FreelanceTaxYearOut:
         set_aside_share=t.set_aside_share,
         gestoria_annual=t.gestoria_annual,
         other_expenses=t.other_expenses,
+        start_date=t.start_date,
         inherited_from=t.inherited_from,
         is_default=t.is_default,
         fiscal_year=r.year,
@@ -1160,6 +1161,7 @@ def write_tax_year(
     row.set_aside_share = body.set_aside_share
     row.gestoria_annual = body.gestoria_annual
     row.other_expenses = body.other_expenses
+    row.start_date = body.start_date
     session.commit()
     return _tax_year_out(session, year)
 

@@ -19,8 +19,10 @@ from app.models import (
     DayType,
     FreelanceBlock,
     FreelanceBlockTask,
+    FreelanceExpense,
     FreelancePayout,
     FreelanceTask,
+    FreelanceTaxPayment,
     MachineSpan,
     PayoutLeg,
     Plan,
@@ -33,7 +35,7 @@ router = APIRouter(tags=["admin"])
 @router.delete("/api/data", status_code=200)
 def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     """Delete every work-entry row (breaks cascade), every planner draft, every freelance
-    block and payout, and every task with its machine spans and my running time. Settings — the
+    block, payout, expense and tax payment, and every task with its machine spans. Settings — the
     income sources, their projects and the tax years among them — are preserved.
 
     The frontend requires the user to type a confirmation phrase before
@@ -53,6 +55,8 @@ def wipe_all_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(FreelanceTask))
     session.execute(delete(PayoutLeg))  # the legs first, for the same reason
     session.execute(delete(FreelancePayout))
+    session.execute(delete(FreelanceExpense))
+    session.execute(delete(FreelanceTaxPayment))
     session.commit()
     return {
         "deleted_entries": result.rowcount,
@@ -80,6 +84,8 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(Plan))
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
+    session.execute(delete(FreelanceExpense))
+    session.execute(delete(FreelanceTaxPayment))
     session.execute(delete(ClientTimerDay))
     session.execute(delete(MachineSpan))
     session.execute(delete(FreelanceBlockTask))

@@ -32,6 +32,7 @@ SCREENS = [
     ("days", DESKTOP),
     ("analytics", DESKTOP),
     ("freelance", DESKTOP),
+    ("freelance", PHONE),
     ("settings", DESKTOP),
     ("dashboard", PHONE),
     ("days", PHONE),

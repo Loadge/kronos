@@ -332,6 +332,7 @@ CALC_ROWS = """() => [...document.querySelectorAll('[data-testid=fl-calc] .calc-
 def _open_calc(page, base_url, size):
     page.set_viewport_size({"width": size[0], "height": size[1]})
     page.goto(f"{base_url}/#freelance")
+    page.get_by_test_id("fw-calc-btn").click()  # the calculator is behind its button
     page.locator("[data-testid=calc-assumptions] summary").click()  # the assumptions are folded
     page.wait_for_selector("[data-testid=fl-calc] .calc-p")
     settled(page)

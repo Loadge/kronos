@@ -340,22 +340,24 @@ class TestSummary:
         assert f["net"] == 20290.79 and f["reintegro"] == 1562.23
         # net EUR/h: 20290.7908 / 440 = 46.1154
         assert s["projection"]["eur_per_hour_net"] == 46.12
-        # the 130s: fixed costs 600 + 5435.2998 = 6035.2998 a year, 1508.8250 a quarter;
-        # Q1: 10000 - 1508.8250 = 8491.1750, 5% = 424.5588 -> 8066.6163 x 0.2 = 1613.3233;
-        # every quarter bills the same, so each pays the same
+        # the 130s take off what was written down and the RETA since the alta: here nothing,
+        # so neither the 600 of the gestoría nor the RETA above, which are the year's forecast.
+        # Q1: 10000, 5% = 500 -> 9500 x 0.2 = 1900; every quarter bills the same, so each pays
+        # the same (the 5% of 40000 is 2000, exactly its cap): 38000 x 0.2 = 7600 in the year
         q = s["quarters"]
-        assert [x["payment"] for x in q] == [1613.32, 1613.32, 1613.32, 1613.32]
+        assert [x["payment"] for x in q] == [1900.0, 1900.0, 1900.0, 1900.0]
+        assert [x["costs_ytd"] for x in q] == [0.0, 0.0, 0.0, 0.0]
         assert q[0]["gross_eur"] == 10000.0 and q[3]["gross_ytd"] == 40000.0
-        assert q[3]["yield_ytd"] == 32266.47 and q[3]["cumulative"] == 6453.29
+        assert q[3]["yield_ytd"] == 38000.0 and q[3]["cumulative"] == 7600.0
         assert [x["deadline"] for x in q] == [
             "2026-04-20",
             "2026-07-20",
             "2026-10-20",
-            "2027-01-30",
+            "2027-02-01",  # 30 January is a Saturday
         ]
-        assert [x["status"] for x in q] == ["paid", "paid", "paid", "due"]
-        # the four add up to the year's 130 (same base, no startup reduction either way)
-        assert round(sum(x["payment"] for x in q), 2) == 6453.28  # a cent of rounding a quarter
+        # nobody said the first three were paid, and their deadlines went by
+        assert [x["status"] for x in q] == ["late", "late", "late", "due"]
+        assert sum(x["payment"] for x in q) == q[3]["cumulative"]
         assert [m["hours"] for m in s["by_month"]] == [0, 110, 0, 0, 110, 0, 0, 110, 0, 0, 110, 0]
         assert s["by_source"][0]["name"] == "Northwind"
         assert s["by_source"][0]["amount"] == 44000.0
@@ -383,7 +385,7 @@ class TestSummary:
             "week": 108.0,
             "month": 126.0,
         }  # 30% of 480 / 360 / 420
-        assert [x["status"] for x in s["quarters"]] == ["current", "future", "future", "future"]
+        assert [x["status"] for x in s["quarters"]] == ["running", "future", "future", "future"]
 
     def test_projection_from_hours_per_week_and_days_off(self, client):
         eur = _source(client, "Local", 80, "EUR")

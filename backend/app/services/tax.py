@@ -10,7 +10,8 @@ simplificada:
   start-up reduction when it applies. With a salary (pluriactividad) the freelance IRPF is the tax
   on salary + activity minus the tax on the salary alone: the marginal rate on top of the salary.
 - The 130 (pago fraccionado) is 20% of the activity's net yield, paid each quarter; the rest of
-  the IRPF is paid (or returned) in the Renta.
+  the IRPF is paid (or returned) in the Renta. Its yield takes off what was really spent so far:
+  a big purchase a part a year (``written_off``), and the RETA from the day of the alta.
 
 The figures for each year live in `app/data/fiscal_es.json`, a year without a block using the latest
 earlier one. They are planning estimates, not advice. Not modelled: family minimums, the reduction
@@ -27,6 +28,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
+from datetime import date, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ class TaxParams:
     salary_annual: float = 0.0
     tarifa_plana: bool = False
     inicio_actividad: bool = False
+    reta_months: float = 12.0  # months of the year with a cuota (fewer in the year of the alta)
 
     @classmethod
     def from_config(cls, cfg) -> TaxParams:
@@ -70,6 +73,7 @@ class Rules:
     reta_generic_expenses: float
     reta_tramos: Scale
     tarifa_plana_monthly: float
+    tarifa_plana_months: int
     pluriactividad_limit: float
     employee_ss_rate: float
     employee_cc_rate: float
@@ -85,6 +89,9 @@ class Rules:
     startup_reduction: float
     pago_fraccionado: float
     pago_fraccionado_deadlines: tuple[tuple[int, int], ...]  # (month, day) per quarter
+    renta_deadline: tuple[int, int]  # (month, day) of the next year
+    write_off_over: float  # equipment above this is written off in parts
+    write_off_rate: float  # ... at this share of its price a year
 
 
 def _scale(rows: list[list[Any]]) -> Scale:
@@ -112,6 +119,7 @@ def rules_for(year: int, region: str = DEFAULT_REGION) -> Rules:
         reta_generic_expenses=reta["generic_expenses"],
         reta_tramos=_scale(reta["tramos"]),
         tarifa_plana_monthly=reta["tarifa_plana_monthly"],
+        tarifa_plana_months=reta["tarifa_plana_months"],
         pluriactividad_limit=reta["pluriactividad_limit"],
         employee_ss_rate=emp["rate"],
         employee_cc_rate=emp["cc_rate"],
@@ -129,6 +137,9 @@ def rules_for(year: int, region: str = DEFAULT_REGION) -> Rules:
         pago_fraccionado_deadlines=tuple(
             (int(m), int(d)) for m, d in irpf["pago_fraccionado_deadlines"]
         ),
+        renta_deadline=(int(irpf["renta_deadline"][0]), int(irpf["renta_deadline"][1])),
+        write_off_over=irpf["write_off_over"],
+        write_off_rate=irpf["write_off_rate"],
     )
 
 
@@ -215,9 +226,10 @@ def figures(g: float, p: TaxParams, year: int) -> Figures:
     r = rules_for(year)
     expenses = p.gestoria_annual + p.other_expenses
 
-    monthly_yield = max(0.0, g - expenses) * (1 - r.reta_generic_expenses) / 12
+    monthly_yield = max(0.0, g - expenses) * (1 - r.reta_generic_expenses) / max(1.0, p.reta_months)
     tramo, base = reta_tramo(monthly_yield, r)
-    reta = r.tarifa_plana_monthly * 12 if p.tarifa_plana else base * r.reta_rate * 12
+    cuota = r.tarifa_plana_monthly if p.tarifa_plana else base * r.reta_rate
+    reta = cuota * p.reta_months
 
     before = g - expenses - reta
     hard = min(before * r.hard_to_justify_rate, r.hard_to_justify_max) if before > 0 else 0.0
@@ -231,7 +243,7 @@ def figures(g: float, p: TaxParams, year: int) -> Figures:
 
     reintegro = 0.0
     if p.salary_annual > 0 and not p.tarifa_plana:
-        reta_cc = base * r.reta_cc_rate * 12
+        reta_cc = base * r.reta_cc_rate * p.reta_months
         work_cc = min(p.salary_annual, r.employee_base_max) * r.employee_cc_rate
         excess = max(0.0, work_cc + reta_cc - r.pluriactividad_limit)
         reintegro = min(excess * 0.5, reta_cc * 0.5)
@@ -299,62 +311,104 @@ def rate_from_net(net: float, billable: int, p: TaxParams, year: int) -> float |
     return hi
 
 
+def reta_cuota(monthly_yield: float, flat: bool, r: Rules) -> float:
+    """One month's RETA cuota: the tarifa plana, or the minimum base of the yield's tramo x rate."""
+    if flat:
+        return r.tarifa_plana_monthly
+    return reta_tramo(max(0.0, monthly_yield), r)[1] * r.reta_rate
+
+
+def _month_end(d: date) -> date:
+    return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def reta_charges(start: date | None, year: int, r: Rules) -> dict[int, tuple[float, bool]]:
+    """The months of `year` with a RETA charge: month -> (cuotas in it, inside the tarifa plana).
+
+    The month of the alta counts by days (a thirtieth each) and is charged together with the next
+    one, so that one carries more than a cuota. The tarifa plana covers that part of a month and
+    the full months after it. Nothing without a start date, or before it.
+    """
+    if start is None:
+        return {}
+    part = 0.0 if start.day == 1 else min(30, _month_end(start).day - start.day + 1) / 30
+    first = _month_end(start) + timedelta(days=1) if part else start
+    out: dict[int, tuple[float, bool]] = {}
+    for m in range(1, 13):
+        nth = (year - first.year) * 12 + m - first.month  # 0 for the first charge
+        if nth >= 0:
+            out[m] = (1.0 + (part if nth == 0 else 0.0), nth < r.tarifa_plana_months)
+    return out
+
+
+def written_off(amount: float, bought: date, until: date, rate: float) -> float:
+    """How much of `amount` is written off from the day it was bought to the end of `until`, at
+    `rate` of its price a year, by days; never more than the whole of it."""
+    days = (until - bought).days + 1
+    return 0.0 if days <= 0 else min(amount, amount * rate * days / 365)
+
+
+def working_day(d: date) -> date:
+    """`d`, or the Monday after it when it is a weekend: when a tax deadline really falls."""
+    return d + timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d
+
+
 @dataclass(frozen=True)
 class QuarterPayment:
     """One quarter's modelo 130, unrounded.
 
     The 130 is cumulative: 20% of the activity's net yield since 1 January, less what the
-    earlier quarters already paid, never below zero (a bad quarter pays nothing and is not
-    refunded until the Renta).
+    earlier quarters paid, never below zero (a bad quarter pays nothing and is not refunded
+    until the Renta).
     """
 
     quarter: int  # 1..4
     gross_ytd: float  # income since 1 January, to the end of the quarter
-    fixed_ytd: float  # the expenses and the RETA accrued so far (a twelfth a month)
-    yield_ytd: float  # gross - fixed - hard-to-justify expenses, floored at 0
+    costs_ytd: float  # the deductible costs since 1 January
+    yield_ytd: float  # gross - costs - hard-to-justify expenses, floored at 0
     cumulative: float  # 20% of yield_ytd: what the year has owed so far
     payment: float  # cumulative less the earlier quarters' payments, floored at 0
-    deadline_month: int
-    deadline_day: int
+    deadline: date  # the day it is due, moved off a weekend
 
-    @property
-    def deadline_in_next_year(self) -> bool:
-        return self.quarter == 4
+
+Four = tuple[float, float, float, float]
 
 
 def quarter_payments(
-    gross_by_quarter: tuple[float, float, float, float], fixed_annual: float, year: int
+    gross_by_quarter: Four,
+    costs_ytd: Four,
+    year: int,
+    paid: tuple[float | None, ...] = (None, None, None, None),
 ) -> tuple[QuarterPayment, ...]:
-    """The four modelo 130 payments of a year from the gross income of each quarter.
+    """The four modelo 130 payments of a year, from the gross income of each quarter and the
+    deductible costs from 1 January to the end of each.
 
-    `fixed_annual` is what the year costs whatever the income — the deductible expenses and
-    the RETA cuota — accrued at a twelfth a month, so the base of each quarter is the income so
-    far less the costs so far. The 5% hard-to-justify expenses (capped) come off like in
-    `figures`, the start-up reduction does not (it only lowers the Renta).
+    `paid` is what was really paid for each quarter (None: not paid): the quarters after it take
+    that off, not what Kronos had worked out. The 5% hard-to-justify expenses (capped) come off
+    like in `figures`; the start-up reduction does not (it only lowers the Renta).
     """
     r = rules_for(year)
     out: list[QuarterPayment] = []
-    gross_ytd = paid = 0.0
-    for q, g in enumerate(gross_by_quarter, start=1):
+    gross_ytd = earlier = 0.0
+    for q, (g, costs) in enumerate(zip(gross_by_quarter, costs_ytd, strict=True), start=1):
         gross_ytd += g
-        fixed_ytd = fixed_annual * 3 * q / 12
-        before = gross_ytd - fixed_ytd
+        before = gross_ytd - costs
         hard = min(before * r.hard_to_justify_rate, r.hard_to_justify_max) if before > 0 else 0.0
         yield_ytd = max(0.0, before - hard)
         cumulative = yield_ytd * r.pago_fraccionado
-        payment = max(0.0, cumulative - paid)
-        paid += payment
+        payment = max(0.0, cumulative - earlier)
+        really = paid[q - 1]
+        earlier += payment if really is None else really
         month, day = r.pago_fraccionado_deadlines[q - 1]
         out.append(
             QuarterPayment(
                 quarter=q,
                 gross_ytd=gross_ytd,
-                fixed_ytd=fixed_ytd,
+                costs_ytd=costs,
                 yield_ytd=yield_ytd,
                 cumulative=cumulative,
                 payment=payment,
-                deadline_month=month,
-                deadline_day=day,
+                deadline=working_day(date(year + 1 if q == 4 else year, month, day)),
             )
         )
     return tuple(out)

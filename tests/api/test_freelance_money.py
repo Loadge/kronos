@@ -197,9 +197,14 @@ class TestAWeekWithoutPayoutsIsUnchanged:
         got.pop("awaiting_payout")
         got.pop("fx_cost_eur")  # added by accounts: nothing paid, nothing lost
         got.pop("accounts")
+        got.pop("flow")  # added with the expenses; its own tests are in test_flow.py
         assert got == PINNED_SUMMARY
 
 
+# The quarters are the one part that moved since, on purpose: a 130 takes off what was written
+# down (here nothing) in place of a forecast of the RETA. Q1: 244.00 - 5% (12.20) = 231.80,
+# x 0.2 = 46.36. Q2: 381.50 - 5% (19.075) = 362.425, x 0.2 = 72.485, less 46.36 = 26.125.
+# Q3 and Q4 bring nothing more: the same 72.485, already owed.
 PINNED_SUMMARY = {
     "by_month": [
         {
@@ -371,39 +376,39 @@ PINNED_SUMMARY = {
     },
     "quarters": [
         {
-            "cumulative": 0.0,
+            "cumulative": 46.36,
             "deadline": "2026-04-20",
-            "fixed_ytd": 617.64,
+            "costs_ytd": 0.0,
             "from": "2026-01-01",
             "gross_eur": 244.0,
             "gross_ytd": 244.0,
             "hours": 6.0,
             "label": "Q1",
-            "payment": 0.0,
+            "payment": 46.36,
             "quarter": 1,
             "status": "due",
             "to": "2026-03-31",
-            "yield_ytd": 0.0,
+            "yield_ytd": 231.8,
         },
         {
-            "cumulative": 0.0,
+            "cumulative": 72.49,
             "deadline": "2026-07-20",
-            "fixed_ytd": 1235.29,
+            "costs_ytd": 0.0,
             "from": "2026-04-01",
             "gross_eur": 137.5,
             "gross_ytd": 381.5,
             "hours": 2.75,
             "label": "Q2",
-            "payment": 0.0,
+            "payment": 26.12,  # on paper 26.125; in binary a hair below, so down (`round_half_up`)
             "quarter": 2,
-            "status": "current",
+            "status": "running",
             "to": "2026-06-30",
-            "yield_ytd": 0.0,
+            "yield_ytd": 362.43,
         },
         {
-            "cumulative": 0.0,
+            "cumulative": 72.49,
             "deadline": "2026-10-20",
-            "fixed_ytd": 1852.93,
+            "costs_ytd": 0.0,
             "from": "2026-07-01",
             "gross_eur": 0.0,
             "gross_ytd": 381.5,
@@ -413,12 +418,12 @@ PINNED_SUMMARY = {
             "quarter": 3,
             "status": "future",
             "to": "2026-09-30",
-            "yield_ytd": 0.0,
+            "yield_ytd": 362.43,
         },
         {
-            "cumulative": 0.0,
-            "deadline": "2027-01-30",
-            "fixed_ytd": 2470.57,
+            "cumulative": 72.49,
+            "deadline": "2027-02-01",
+            "costs_ytd": 0.0,
             "from": "2026-10-01",
             "gross_eur": 0.0,
             "gross_ytd": 381.5,
@@ -428,7 +433,7 @@ PINNED_SUMMARY = {
             "quarter": 4,
             "status": "future",
             "to": "2026-12-31",
-            "yield_ytd": 0.0,
+            "yield_ytd": 362.43,
         },
     ],
     "set_aside": {"month": 55.0, "week": 0.0, "year": 152.6},
@@ -441,6 +446,7 @@ PINNED_SUMMARY = {
         "other_expenses": 0.0,
         "salary_annual": 0.0,
         "set_aside_share": 0.4,
+        "start_date": None,
         "tarifa_plana": False,
         "year": 2026,
     },

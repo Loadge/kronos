@@ -9,7 +9,7 @@ Drops existing work_entries + breaks rows, freelance blocks, machine spans and t
 it's idempotent (the projects and their rules stay and are found again).
 Preserves the `settings` table; creates two sample income sources only when there are none, and
 with them two accounts (only when there are none), the chains of the sources and payouts saved as
-chains of legs.
+chains of legs, and what the freelance work costs: an alta, some expenses and a paid 130.
 """
 
 from __future__ import annotations
@@ -32,10 +32,13 @@ from app.models import (  # noqa: E402
     Break,
     DayType,
     FreelanceBlock,
+    FreelanceExpense,
     FreelancePayout,
     FreelanceProject,
     FreelanceProjectRule,
     FreelanceTask,
+    FreelanceTaxPayment,
+    FreelanceTaxYear,
     IncomeSource,
     MachineSpan,
     Plan,
@@ -43,8 +46,8 @@ from app.models import (  # noqa: E402
 )
 from app.routers.freelance import _settle_chain  # noqa: E402
 from app.schemas import FreelancePayoutIn, PayoutLegIn  # noqa: E402
-from app.services import chains, currencies, fx  # noqa: E402
-from sqlalchemy import select  # noqa: E402
+from app.services import chains, currencies, flow, fx, tax  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 # Reproducible "realistic" seed — fixed seed so every fresh seed run looks the same.
@@ -383,6 +386,7 @@ def build_freelance(session: Session, today: date | None = None) -> list[Freelan
             _add_sample_payouts(
                 session, [by_name[name] for name, *_ in SAMPLE_SOURCES], blocks, today
             )
+        _add_sample_costs(session, blocks, today)
     return blocks
 
 
@@ -541,6 +545,63 @@ def build_tasks(session: Session, source: IncomeSource | None, today: date) -> l
     return blocks
 
 
+def _month_back(d: date, back: int) -> date:
+    """The first of the month ``back`` months before the one of ``d``."""
+    month = d.year * 12 + d.month - 1 - back
+    return date(month // 12, month % 12 + 1, 1)
+
+
+def _add_sample_costs(session: Session, blocks: list[FreelanceBlock], today: date) -> None:
+    """What the sample work costs, over the same months: an alta on the first of the month the
+    blocks begin in, its RETA (this month's cuota is left for the page to expect), a laptop written
+    off over the years, a monitor, a tool and a gestoría every month (the last bill unpaid), a
+    third of the connection, and the 130 of the last quarter that is over, if there was one.
+    Invented amounts. Someone's own tax years and expenses are left alone."""
+    if session.scalar(select(func.count()).select_from(FreelanceExpense)):
+        return
+    start = _month_back(min((b.date for b in blocks), default=today), 0)
+    if session.scalar(select(func.count()).select_from(FreelanceTaxYear)) == 0:
+        session.add(FreelanceTaxYear(year=start.year, start_date=start, tarifa_plana=True))
+    flat = tax.rules_for(start.year).tarifa_plana_monthly
+    months = [m for m in (_month_back(today, n) for n in (4, 3, 2, 1, 0)) if m >= start]
+
+    def cost(on: date, category: str, what: str, amount: float, paid: bool = True, **more) -> None:
+        if start <= on <= today:
+            session.add(
+                FreelanceExpense(
+                    date=on,
+                    category=category,
+                    what=what,
+                    amount=amount,
+                    paid_on=on if paid else None,
+                    **more,
+                )
+            )
+
+    cost(start + timedelta(days=9), "equipment", "Laptop", 1099.0, spread=True)
+    cost(start + timedelta(days=33), "equipment", "Monitor", 219.0)
+    for first in months:
+        name = first.strftime("%B")
+        cost(first + timedelta(days=2), "internet", name, 39.9, deductible_share=0.3)
+        cost(first + timedelta(days=4), "software", f"Editor, {name}", 19.0)
+        cost(first + timedelta(days=8), "gestoria", name, 55.0, paid=first != months[-1])
+        cost(_month_back(first, -1) - timedelta(days=1), "reta", name, flat)
+    over = [e for e in flow.quarter_ends(today.year - 1) + flow.quarter_ends(today.year)]
+    end = max((e for e in over if start <= e < today - timedelta(days=12)), default=None)
+    if end is not None:
+        begins = _month_back(end, 2)
+        gross = sum(b.amount / (b.fx_rate or 1) for b in blocks if begins <= b.date <= end)
+        session.add(
+            FreelanceTaxPayment(
+                year=end.year,
+                period=f"Q{end.month // 3}",
+                paid_on=end + timedelta(days=12),
+                amount=round(gross * 0.18, 2),
+            )
+        )
+    session.flush()
+
+
 def _add_sample_payouts(
     session: Session, sources: list[IncomeSource], blocks: list[FreelanceBlock], today: date
 ) -> None:
@@ -596,6 +657,8 @@ def main() -> None:
             session.delete(p)
         for p in session.query(FreelancePayout).all():
             session.delete(p)
+        for row in [*session.query(FreelanceExpense), *session.query(FreelanceTaxPayment)]:
+            session.delete(row)
         for s in session.query(MachineSpan).all():
             session.delete(s)
         for b in session.query(FreelanceBlock).all():

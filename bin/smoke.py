@@ -230,8 +230,12 @@ def check_api_freelance_summary(status: int, body: bytes) -> str | None:
     if (err := _check_json(status, body, dict)) is not None:
         return err
     data, _ = _parse_json(body)
-    missing = [k for k in ("total", "quarters", "projection") if k not in data]
-    return f"missing {', '.join(missing)}" if missing else None
+    missing = [k for k in ("total", "quarters", "projection", "flow") if k not in data]
+    if missing:
+        return f"missing {', '.join(missing)}"
+    f = data["flow"]
+    rest = f["in_eur"] - f["tax"]["total"] - f["spent"]["total"] - f["left_eur"]
+    return f"the year's money does not add up, by {rest:.2f}" if abs(rest) > 0.02 else None
 
 
 def check_api_projection(status: int, body: bytes) -> str | None:

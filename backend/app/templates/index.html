@@ -34,10 +34,12 @@
   <script src="/static/app.js?v={{ build }}" defer></script>
   <script src="/static/dial.js?v={{ build }}" defer></script>
   <script src="/static/tape.js?v={{ build }}" defer></script>
+  <script src="/static/flow.js?v={{ build }}" defer></script>
   <script src="/static/vendor/alpine.min.js?v={{ vendor_v }}" defer></script>
 </head>
 <body>
 <noscript><p class="noscript">Kronos needs JavaScript to run.</p></noscript>
+{% include "_icons.html" %}
 <main class="container" x-data="app()" x-cloak>
 
   <header class="app-header">

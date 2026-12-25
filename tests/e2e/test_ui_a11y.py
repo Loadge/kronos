@@ -18,6 +18,7 @@ import pytest
 from axe_playwright_python.sync_playwright import Axe
 
 from .conftest import DEMO_NOW, HASH_OF, settled
+from .test_freelance_flow import flow_full, flow_url, make_page  # noqa: F401  (one of each row)
 
 pytestmark = pytest.mark.e2e
 
@@ -103,6 +104,53 @@ def test_no_new_accessibility_violations(demo_page, demo_url, tab, width, height
     assert not stale, (
         f"{key}: entries in a11y_known.json that axe no longer finds, delete them: {stale}"
     )
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+@pytest.mark.parametrize("state", ["new expense", "tax", "calculator"])
+def test_the_freelance_page_with_something_open(demo_page, demo_url, state, width, height):
+    """A form of the page or its calculator open: nothing beyond what the tab has when it opens."""
+    page = demo_page(width, height)
+    _open(page, demo_url, "freelance")
+    if state == "new expense":
+        if width < 1280:
+            page.get_by_test_id("fw-spent").click()
+        page.get_by_role("button", name="+ Add expense").click()
+        page.locator(".fw-form .fw-more").click()
+        page.locator(".fw-form button[type=submit]").press("Enter")  # with its message
+        page.locator(".fw-form .fw-err").wait_for()
+    elif state == "tax":
+        page.locator("#fw-tax button.fw-t").first.click()
+        page.get_by_test_id("fw-tax-form").wait_for()
+    else:
+        page.get_by_test_id("fw-calc-btn").click()
+        page.get_by_test_id("calc-net").wait_for()
+        page.get_by_test_id("calc-assumptions").locator("summary").click()
+    settled(page)
+    new = sorted(set(_blocking(_scan(page))) - set(_known().get(f"freelance@{width}", [])))
+    assert not new, f"{state}@{width}: {new}"
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_freelance_page_with_a_row_of_each_kind(make_page, flow_full, width, height):  # noqa: F811
+    """The demo has no expense: a year with paid, due, late and running rows, its weeks and a group
+    open, list by list on a phone, and at last an expense open in its form."""
+    page = make_page(flow_full, (width, height), reduced=True)
+    known = set(_known().get(f"freelance@{width}", []))
+    page.get_by_test_id("fw-in").click()
+    for name in ("",) if width >= 1280 else ("tax", "yours", "spent"):
+        if name:
+            page.get_by_test_id(f"fw-{name}").click()
+        if name in ("", "spent"):
+            page.locator(".fw [data-fw='spent:software'] .fw-gh").click()
+        settled(page)
+        new = sorted(set(_blocking(_scan(page))) - known)
+        assert not new, f"{name or 'all'}@{width}: {new}"
+    page.locator(".fw-line").click()
+    page.get_by_test_id("fw-form").wait_for()
+    settled(page)
+    new = sorted(set(_blocking(_scan(page))) - known)
+    assert not new, f"expense@{width}: {new}"
 
 
 def test_the_scan_can_fail(demo_page, demo_url):

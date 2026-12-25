@@ -352,6 +352,20 @@ GONE_FROM_AN_ACCOUNT = {"role"}  # what an account may do is no longer asked of 
 GONE_FROM_THE_CSV = {"sent_amount", "sent_currency", "from_account"}  # columns of dropped fields
 
 
+# The 130s of those databases, by hand. They changed on purpose: a quarter takes off the costs
+# written down (these files have none), not a forecast of the year's RETA, and it is paid only
+# when somebody says so. Income x 0.95 x 0.2, on what came in since 1 January:
+#   Q1  4619.01 x 0.19 =  877.6119
+#   Q2 13211.51 x 0.19 = 2510.1869, less the first = 1632.575
+#   Q3 and (v56) Q4 bring nothing: 0
+#   Q4 (v57) 18798.04 x 0.19 = 3571.6276, less 2510.1869 = 1061.4407
+OLD_QUARTERS = {
+    "v56": ((877.61, 2510.19, 2510.19, 2510.19), (877.61, 1632.58, 0.0, 0.0)),
+    "v57": ((877.61, 2510.19, 2510.19, 3571.63), (877.61, 1632.58, 0.0, 1061.44)),
+}
+QUARTER_AS_IT_WAS = ("quarter", "label", "from", "to", "hours", "gross_eur", "gross_ytd")
+
+
 class TestTheAppAfterTheCloseOfTheChain:
     @staticmethod
     def _answers(engine):
@@ -404,13 +418,24 @@ class TestTheAppAfterTheCloseOfTheChain:
         """`accounts` groups money by the payout's account: a payout that had none now counts under
         the made account of its currency. Everything else in the summary is what it was; the
         accounts that had payouts have them still; the new rows are the made accounts, with the
-        sums worked out by hand from the payouts that had no account."""
+        sums worked out by hand from the payouts that had no account. The quarters keep their
+        dates, hours and income; their tax is another rule's since (``OLD_QUARTERS``)."""
         name = era_at_head["name"]
         now = self._answers(era_at_head["engine"])["summary"]
         old = era_at_head["answers"]["summary"]
-        assert {k: v for k, v in _only_keys_of(old, now).items() if k != "accounts"} == {
-            k: v for k, v in old.items() if k != "accounts"
+        moved = {"accounts", "quarters"}
+        assert {k: v for k, v in _only_keys_of(old, now).items() if k not in moved} == {
+            k: v for k, v in old.items() if k not in moved
         }
+        assert [[q[k] for k in QUARTER_AS_IT_WAS] for q in now["quarters"]] == [
+            [q[k] for k in QUARTER_AS_IT_WAS] for q in old["quarters"]
+        ]
+        cumulative, payments = OLD_QUARTERS[name]
+        assert tuple(q["cumulative"] for q in now["quarters"]) == cumulative
+        assert tuple(q["payment"] for q in now["quarters"]) == payments
+        assert [q["costs_ytd"] for q in now["quarters"]] == [0.0] * 4
+        # read on 11 November: the first three deadlines went by, the fourth quarter runs
+        assert [q["status"] for q in now["quarters"]] == ["late", "late", "late", "running"]
         by_name = {a["name"]: a for a in now["accounts"]}
         for was in old["accounts"]:
             assert by_name[was["name"]] == was

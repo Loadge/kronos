@@ -211,7 +211,7 @@
             <div class="an-lrow an-lrow--big"><span>Billed</span><b class="metric fl-money" x-text="fmtMoney(anFlSummary().eur)"></b></div>
             <div class="an-lrow"><span>Hours</span><b class="metric" x-text="fmtHours(anFlSummary().hours)"></b></div>
             <div class="an-lrow"><span>€ / h gross</span><b class="metric" x-text="anFlSummary().hours ? fmtMoney(anFlSummary().rate) : '—'"></b></div>
-            <div class="an-lrow" :title="'At ' + anFlSummary().year + '\'s projected tax picture'"><span>€ / h after tax</span><b class="metric" x-text="anFlSummary().netRate !== null ? '≈ ' + fmtMoney(anFlSummary().netRate) : '—'"></b></div>
+            <div class="an-lrow" :title="'After the tax and the spending of ' + anFlSummary().year"><span>€ / h yours</span><b class="metric" x-text="anFlSummary().netRate !== null ? '≈ ' + fmtMoney(anFlSummary().netRate) : '—'"></b></div>
             <template x-if="anMore">
               <div class="an-more-rows" id="an-more-rows">
                 <template x-if="payouts.length > 0">

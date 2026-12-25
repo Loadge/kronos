@@ -220,7 +220,7 @@ class TestDryRunAndSafety:
         run("--target", "prod", *span, "--to", f"{YESTERDAY}T10:05")
         (snapshot,) = prod.glob("kronos_backup_*.json")
         before = json.loads(snapshot.read_text("utf-8"))
-        assert before["version"] == 12 and before["freelance_blocks"] == []  # taken before
+        assert before["version"] == 13 and before["freelance_blocks"] == []  # taken before
         assert "freelance_timers" not in before
         int_span = ("task", "span", "add", "cli task A", "--from", f"{YESTERDAY}T11:00")
         run("--target", "int", *int_span, "--to", f"{YESTERDAY}T11:05")

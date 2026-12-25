@@ -25,8 +25,9 @@
           [null, 1928.1]
         ],
         "_tramos": "[upper limit of the monthly net yield (null: no limit), minimum base of that tramo], EUR/month",
-        "tarifa_plana_monthly": 88.64,
-        "_tarifa_plana": "80 EUR + MEI, first 12 months of a first alta (secondary sources: holded.com, taxdown.es)",
+        "tarifa_plana_monthly": 88.56,
+        "tarifa_plana_months": 12,
+        "_tarifa_plana": "80 EUR + MEI (0.90% of the 950.98 minimum base, as the TGSS charges it; some guides quote 88.64), for the rest of the month of a first alta and the 12 full months after it (art. 38 ter LETA)",
         "pluriactividad_limit": 17323.68,
         "_pluriactividad": "Refund of 50% of the common-contingency contributions (employment + RETA) above this limit, capped at 50% of the RETA common-contingency contributions (Orden PJC/297/2026 art. 18.8, as quoted by autonomosyemprendedor.es)"
       },
@@ -66,7 +67,12 @@
         "startup_reduction": 0.2,
         "pago_fraccionado": 0.2,
         "pago_fraccionado_deadlines": [[4, 20], [7, 20], [10, 20], [1, 30]],
-        "_deadlines": "[month, day] the modelo 130 of each quarter is due (art. 110 RIRPF); the fourth falls in January of the next year"
+        "_deadlines": "[month, day] the modelo 130 of each quarter is due (art. 110 RIRPF); the fourth falls in January of the next year",
+        "renta_deadline": [6, 30],
+        "_renta": "[month, day] of the next year the return is due",
+        "write_off_over": 300.0,
+        "write_off_rate": 0.26,
+        "_write_off": "Equipment: at once up to 300 EUR a piece (art. 12.3.e LIS), above it at most 26% a year (simplified table, Orden 27-3-1998)"
       }
     }
   }

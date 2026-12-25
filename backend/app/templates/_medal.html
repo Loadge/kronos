@@ -1,0 +1,9 @@
+{# The enamel medallion (DESIGN.md, "The enamel"): one concept, one colour (`--c`), one icon. Filled is paid, hollow and
+   dashed is still to pay, and a share in between fills it that far. `icon` and `fill` (0 to 1) are Alpine expressions.
+   It is a picture: the button or the row around it carries the words. #}
+{% macro medal(icon, fill='1') -%}
+<span class="medal" aria-hidden="true" :style="'--fill:' + ({{ fill }})"><svg class="ic"><use :href="'#ic-' + ({{ icon }})"/></svg><span class="medal-fill"><svg class="ic"><use :href="'#ic-' + ({{ icon }})"/></svg></span></span>
+{%- endmacro %}
+{% macro icon(name) -%}
+<svg class="ic" aria-hidden="true"><use href="#ic-{{ name }}"/></svg>
+{%- endmacro %}

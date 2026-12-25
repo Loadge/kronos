@@ -3,9 +3,9 @@
 GET  /api/backup   → download a self-contained JSON snapshot
 POST /api/restore  → wipe current entries and reimport from snapshot
 
-The backup format is intentionally simple (version 12):
+The backup format is intentionally simple (version 13):
 {
-  "version": 12,
+  "version": 13,
   "exported_at": "<ISO-8601 UTC>",
   "settings": { "daily_target_hours": 8.0, "cumulative_start_date": "2025-01-01" },
   "entries": [
@@ -28,8 +28,17 @@ The backup format is intentionally simple (version 12):
                          "started_at": "2026-03-02T09:00:00", "submitted_at": null, ... } ],
   "freelance_machine_spans": [ { "task_id": 1, "started_at": "2026-03-02T20:28:00",
                                  "ended_at": "2026-03-02T22:10:00", "label": null } ],
-  "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ]
+  "freelance_client_timer": [ { "source_id": 1, "date": "2026-03-02", "minutes": 98 } ],
+  "freelance_expenses": [ { "date": "2026-03-31", "category": "reta", "what": "March",
+                            "amount": 88.56, "paid_on": "2026-03-31", ... } ],
+  "freelance_tax_payments": [ { "year": 2026, "period": "Q1", "paid_on": "2026-04-17",
+                                "amount": 310.2 } ]
 }
+
+Version 13 adds what the activity cost (``freelance_expenses``), the tax payments that were made
+(``freelance_tax_payments``, one per year and period: twice the same is a 422) and, on a tax year,
+its ``start_date``, the day of the alta. Both lists are data, so every restore wipes them; an older
+file has none, and its tax years have no start date.
 
 Version 12 stops anything from running: there is no ``freelance_timers`` and every machine span
 has its ``ended_at`` (an end typed by hand). A file of version 11 or older may still hold running
@@ -120,10 +129,12 @@ from app.models import (  # Break imported for explicit pre-delete
     ClientTimerDay,
     FreelanceBlock,
     FreelanceBlockTask,
+    FreelanceExpense,
     FreelancePayout,
     FreelanceProject,
     FreelanceProjectRule,
     FreelanceTask,
+    FreelanceTaxPayment,
     FreelanceTaxYear,
     IncomeSource,
     MachineSpan,
@@ -455,8 +466,36 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
             "set_aside_share": t.set_aside_share,
             "gestoria_annual": t.gestoria_annual,
             "other_expenses": t.other_expenses,
+            "start_date": None if t.start_date is None else t.start_date.isoformat(),
         }
         for t in session.scalars(select(FreelanceTaxYear).order_by(FreelanceTaxYear.year))
+    ]
+    freelance_expenses = [
+        {
+            "date": e.date.isoformat(),
+            "category": e.category,
+            "what": e.what,
+            "amount": e.amount,
+            "paid_on": None if e.paid_on is None else e.paid_on.isoformat(),
+            "deductible_share": e.deductible_share,
+            "spread": bool(e.spread),
+        }
+        for e in session.scalars(
+            select(FreelanceExpense).order_by(FreelanceExpense.date, FreelanceExpense.id)
+        )
+    ]
+    freelance_tax_payments = [
+        {
+            "year": p.year,
+            "period": p.period,
+            "paid_on": p.paid_on.isoformat(),
+            "amount": p.amount,
+        }
+        for p in session.scalars(
+            select(FreelanceTaxPayment).order_by(
+                FreelanceTaxPayment.year, FreelanceTaxPayment.period
+            )
+        )
     ]
 
     payload = {
@@ -474,6 +513,8 @@ def download_backup(session: Session = Depends(get_session)) -> Response:
         "freelance_tasks": freelance_tasks,
         "freelance_machine_spans": freelance_machine_spans,
         "freelance_client_timer": freelance_client_timer,
+        "freelance_expenses": freelance_expenses,
+        "freelance_tax_payments": freelance_tax_payments,
     }
 
     filename = f"kronos_backup_{date_.today().isoformat()}.json"
@@ -517,6 +558,8 @@ def restore_backup(
     # The legs go before their payouts, for the same reason as the breaks above.
     session.execute(delete(PayoutLeg))
     session.execute(delete(FreelancePayout))
+    session.execute(delete(FreelanceExpense))
+    session.execute(delete(FreelanceTaxPayment))
     # Sources and tax years are settings-like, but a file with freelance data replaces
     # them (its blocks reference its sources' ids); a file without leaves them alone.
     has_freelance = bool(
@@ -870,8 +913,18 @@ def restore_backup(
                 set_aside_share=t.set_aside_share,
                 gestoria_annual=t.gestoria_annual,
                 other_expenses=t.other_expenses,
+                start_date=t.start_date,
             )
         )
+    for e in payload.freelance_expenses:
+        session.add(FreelanceExpense(**e.model_dump()))
+    periods = [(p.year, p.period) for p in payload.freelance_tax_payments]
+    if len(set(periods)) != len(periods):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "two tax payments in the file for one period"
+        )
+    for p in payload.freelance_tax_payments:
+        session.add(FreelanceTaxPayment(**p.model_dump()))
 
     for entry_in in payload.entries:
         session.add(entry_from_body(entry_in.date, entry_in))

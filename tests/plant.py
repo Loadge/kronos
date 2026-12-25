@@ -14,6 +14,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 TASK_PAY = ["tests/unit/test_task_pay.py", "tests/api/test_task_pay.py"]
+FLOW = "tests/api/test_flow.py"
+COSTS = "tests/api/test_expenses.py"
 
 # name: (file, exact text, the bug that replaces it, tests that must go red)
 PLANTS = {
@@ -72,6 +74,127 @@ PLANTS = {
         "days = [d for d in series if d <= on]",
         "days = [d for d in series if d < on]",
         ["tests/api/test_fx.py", "tests/api/test_fx_currencies.py"],
+    ),
+    # The month of the alta counts by its days, charged with the next one.
+    "alta-day-ignored": (
+        "backend/app/services/tax.py",
+        "part = 0.0 if start.day == 1 else min(30, _month_end(start).day - start.day + 1) / 30",
+        "part = 0.0",
+        ["tests/unit/test_flow.py", f"{FLOW}::TestTheYearOfTheAlta"],
+    ),
+    # The tarifa plana is twelve full months, not thirteen.
+    "flat-year-one-month-more": (
+        "backend/app/services/tax.py",
+        "nth < r.tarifa_plana_months)",
+        "nth <= r.tarifa_plana_months)",
+        ["tests/unit/test_flow.py"],
+    ),
+    # A purchase written off in parts counts its days, not its price.
+    "write-off-whole-price": (
+        "backend/app/services/tax.py",
+        "return 0.0 if days <= 0 else min(amount, amount * rate * days / 365)",
+        "return 0.0 if days <= 0 else amount",
+        ["tests/unit/test_flow.py", f"{FLOW}::TestTheYearOfTheAlta"],
+    ),
+    # ... and the year after counts only its own days.
+    "write-off-counts-last-year-again": (
+        "backend/app/services/flow.py",
+        "until, r.write_off_rate) - before",
+        "until, r.write_off_rate)",
+        [f"{FLOW}::TestTheQuarters"],
+    ),
+    # A 130 takes off what the earlier ones really paid, not what was worked out.
+    "paid-130-not-taken-off": (
+        "backend/app/services/tax.py",
+        "earlier += payment if really is None else really",
+        "earlier += payment",
+        [f"{FLOW}::TestTheQuarters"],
+    ),
+    # A deadline on a weekend is the Monday after.
+    "deadline-on-a-weekend": (
+        "backend/app/services/tax.py",
+        "return d + timedelta(days=7 - d.weekday()) if d.weekday() >= 5 else d",
+        "return d",
+        ["tests/unit/test_flow.py", f"{FLOW}::TestTheYearAskedFor"],
+    ),
+    # The last day of a deadline is still in time.
+    "late-on-the-last-day": (
+        "backend/app/services/flow.py",
+        "deadline is not None and today > deadline",
+        "deadline is not None and today >= deadline",
+        [f"{FLOW}::TestTheYearAskedFor"],
+    ),
+    # A RETA expense covers its month: the cuota is not expected on top of it.
+    "written-reta-expected-again": (
+        "backend/app/services/flow.py",
+        "        if m in written:\n            continue\n",
+        "",
+        [f"{FLOW}::TestTheReta::test_marking_them_paid_in_any_order"],
+    ),
+    # The return is what the 130s leave of the share, not the share again.
+    "return-not-less-the-130s": (
+        "backend/app/services/flow.py",
+        "rest = max(0.0, money(held - in_quarters))",
+        "rest = held",
+        [f"{FLOW}::TestTheYearOfTheAlta"],
+    ),
+    # What last year left unpaid is shown and adds to no total.
+    "carried-in-the-total": (
+        "backend/app/services/flow.py",
+        '"total": y.tax_total,',
+        '"total": money(y.tax_total + sum(i["amount"] for i in carried_tax)),',
+        [f"{FLOW}::TestCarried"],
+    ),
+    # The tramo of the RETA takes off this year's part of what was bought in earlier years.
+    "tramo-without-older-purchases": (
+        "backend/app/services/flow.py",
+        "            older=older,\n",
+        "",
+        [FLOW],
+    ),
+    # The same expense in capitals is the same one, with an accent too.
+    "twin-in-capitals": (
+        "backend/app/routers/freelance_costs.py",
+        "if row.what.casefold() in {what.casefold() for what in alike}:",
+        "if row.what in set(alike):",
+        [COSTS],
+    ),
+    # In another country an expense without a name has no Spanish one.
+    "spanish-names-abroad": (
+        "backend/app/routers/freelance_costs.py",
+        'if get_country(session) == "ES" else LABELS_ABROAD',
+        "if get_country(session) else LABELS_ABROAD",
+        [COSTS],
+    ),
+    # The same expense twice is refused.
+    "expense-twice": (
+        "backend/app/routers/freelance_costs.py",
+        "if row.what.casefold() in {what.casefold() for what in alike}:",
+        "if False:",
+        [f"{COSTS}::TestTheSameTwice::test_the_same_one_is_a_conflict"],
+    ),
+    # A quarter is paid after its last day, not on it.
+    "tax-paid-on-the-last-day": (
+        "backend/app/routers/freelance_costs.py",
+        "if body.paid_on <= end:",
+        "if body.paid_on < end:",
+        [f"{COSTS}::TestPayingATax"],
+    ),
+    # The wipe takes the expenses and the tax payments too.
+    "wipe-keeps-the-expenses": (
+        "backend/app/routers/admin.py",
+        "    session.execute(delete(FreelanceExpense))\n"
+        "    session.execute(delete(FreelanceTaxPayment))\n"
+        "    session.commit()\n",
+        "    session.commit()\n",
+        [f"{COSTS}::TestTheWipe"],
+    ),
+    # The day of the alta is in the backup.
+    "backup-loses-the-alta": (
+        "backend/app/routers/backup.py",
+        "                start_date=t.start_date,\n",
+        "",
+        [f"{COSTS}::TestTheBackup"],
     ),
 }
 

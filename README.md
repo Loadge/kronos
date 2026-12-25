@@ -17,7 +17,7 @@ and every day since you started. If you also freelance, it tells you what those 
 - **Contracts change, history stays right**: every day is measured against the target in force on that date.
 - **Time off, planned**: pencil in vacation and flex days, see the balance they leave, commit them when they happen.
 - **A freelance side, kept apart**: its own rate and currency, never touching your employee balance. The Freelance tab
-  shows billed, hours, net €/h, the quarterly modelo 130 and a rate calculator.
+  splits what came in between tax, expenses and what is yours, and marks what is already paid.
 - **Made for agents**: a CLI that talks to the API, with `--json`, `--dry-run` and a backup before every write to PROD.
 - **Undo for everything**: each change is recorded row by row and can be undone, from the toast or from the terminal.
 - **Printable timesheets**: a month, a year or any range as a clean A4 page.

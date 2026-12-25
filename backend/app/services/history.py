@@ -2,8 +2,8 @@
 
 **What is recorded.** Every row of the data tables (``TRACKED``: days and breaks, drafts,
 settings, templates, accounts, income sources and their chains, freelance blocks, payouts and
-their legs, tax years, and the tasks: projects and their rules, tasks, the blocks they share,
-machine spans and the client's timer days) that a request inserts, updates or
+their legs, tax years, expenses, tax payments, and the tasks: projects and their rules, tasks, the
+blocks they share, machine spans and the client's timer days) that a request inserts, updates or
 deletes, as the database had it before and after. Never the history itself.
 
 **How.** Row by row, where SQLAlchemy writes it, so nothing escapes:
@@ -55,10 +55,12 @@ from app.models import (
     ClientTimerDay,
     FreelanceBlock,
     FreelanceBlockTask,
+    FreelanceExpense,
     FreelancePayout,
     FreelanceProject,
     FreelanceProjectRule,
     FreelanceTask,
+    FreelanceTaxPayment,
     FreelanceTaxYear,
     IncomeSource,
     MachineSpan,
@@ -83,6 +85,8 @@ TRACKED_MODELS = (
     FreelancePayout,
     PayoutLeg,
     FreelanceTaxYear,
+    FreelanceExpense,
+    FreelanceTaxPayment,
     FreelanceProject,
     FreelanceProjectRule,
     FreelanceTask,
@@ -168,6 +172,11 @@ _LABELS: list[tuple[str, str, str]] = [
     ("DELETE", r"/api/freelance/payouts/(?P<i>\d+)", "Deleted a payout"),
     ("PUT", r"/api/freelance/tax-years/(?P<y>\d+)", "Changed the tax inputs of {y}"),
     ("DELETE", r"/api/freelance/tax-years/(?P<y>\d+)", "Removed the tax inputs of {y}"),
+    ("POST", r"/api/freelance/expenses", "Added an expense"),
+    ("PUT", r"/api/freelance/expenses/(?P<i>\d+)", "Changed an expense"),
+    ("DELETE", r"/api/freelance/expenses/(?P<i>\d+)", "Removed an expense"),
+    ("PUT", r"/api/freelance/tax-payments/(?P<y>\d+)/(?P<p>\w+)", "Marked a tax as paid"),
+    ("DELETE", r"/api/freelance/tax-payments/(?P<y>\d+)/(?P<p>\w+)", "Marked a tax as not paid"),
     ("POST", r"/api/freelance/blocks/(?P<i>\d+)/tasks/(?P<t>\d+)", "Shared a block with a task"),
     ("DELETE", r"/api/freelance/blocks/(?P<i>\d+)/tasks/(?P<t>\d+)", "Took a task off a block"),
     ("POST", r"/api/freelance/blocks/(?P<i>\d+)/split", "Split a block"),
@@ -496,6 +505,8 @@ _WHAT: dict[str, tuple[str, Any]] = {
     "freelance_payouts": ("payout", lambda r: f"week of {r.get('week_start')}"),
     "freelance_payout_legs": ("payout leg", lambda r: f"#{r.get('position', '?')}"),
     "freelance_tax_years": ("tax year", lambda r: r.get("year")),
+    "freelance_expenses": ("expense", lambda r: r.get("what")),
+    "freelance_tax_payments": ("tax payment", lambda r: f"{r.get('period')} {r.get('year')}"),
     "freelance_projects": ("project", lambda r: r.get("name")),
     "freelance_project_rules": ("project rule", lambda r: f"from {r.get('valid_from')}"),
     "freelance_tasks": ("task", lambda r: r.get("name")),

@@ -41,7 +41,8 @@ The database is `kronos.db` at **`/app/data/`** inside the container, on the **`
 named volume.
 
 - **From the UI** — Settings → General → *Download backup* writes a portable JSON snapshot
-  (entries, planner drafts, accounts, freelance sources / blocks / payouts / tax years, settings)
+  (entries, planner drafts, accounts, freelance sources / blocks / payouts / expenses / tax years
+  and tax payments, settings)
   that *Restore from file* reads back. CSV import sits next to it, and the CSV exports are
   buttons at the top of the Year tab.
 - **From the API** — `GET /api/backup` and `POST /api/restore`.
@@ -55,7 +56,10 @@ named volume.
 > Restore **wipes existing data first**. SQLite checkpoints the WAL on connection close; for a
 > tighter guarantee, stop the container before copying the file directly.
 
-Backups are **version 12**. Version 12 stops anything from running: there is no `freelance_timers`
+Backups are **version 13**. Version 13 brought what the freelance activity costs
+(`freelance_expenses`) and the tax payments that were made (`freelance_tax_payments`), plus the
+`start_date` of a tax year. All three are data, so a restore wipes them, and a file of version 12
+or older restores without expenses, payments or start date. Version 12 stops anything from running: there is no `freelance_timers`
 and every machine span has its `ended_at`. A file of version 11 or older that still holds running
 time, or a machine span that never ended, restores by the rule of migration 0020: the span ends
 at the moment of the restore, and my running time becomes blocks from its start to then (on the

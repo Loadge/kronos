@@ -66,9 +66,47 @@ it for the history of a decision, not by default). This file keeps only open and
 
 Suggested order (2026-12-14): 32, 37 to 59, 63 and 65 to 74 are archived (57 superseded by 58, the
 live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for
-confirmation; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+confirmation, and 75 (Freelance written again) is on its way there; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
+
+### Phase 75 — Freelance, from what came in to what is yours
+
+**Status (2026-12-25).** Written on the branch `phase-75`, waiting for INT.
+
+**Why.** The Freelance page mixed what had happened with a forecast. It took 12 months of the "RETA" fee (Social
+Security for the self-employed) off a year in which the activity had started late, it had a typed figure for the
+expenses, and nothing on it said what was already paid.
+
+**What.** Four figures: what came in, what to hold for tax, what was spent and what is left. The page is drawn as a
+stream that splits in three, picked by Miguel from a mockup of three. The look is in `DESIGN.md` ("The enamel") and
+the rules of the page are in `UI_GUIDE.md` ("Freelance").
+
+**Decisions:**
+- Expenses are real and written one by one, with their day, their category and whether they are paid. The typed yearly
+  figures (gestoría and other) stay in Settings, and only the Calculator uses them
+- The start date of the activity lives in Settings > Taxes. From that month on, Kronos expects one fee a month (days in
+  proportion for the first one) until it is written down as an expense
+- The share held for tax stays as it was (40% by default). It covers the four 130s, and the rest goes to the return
+- The 130 is worked out from the real expenses, and a quarter that was paid counts with the amount really paid
+- Equipment over €300 is written off a part a year instead of at once, and a switch on the expense changes it
+- A quarter can be marked as paid only once it is over
+- What is yours is drawn as solid only as far as the income has reached the account, so a year billed and not yet
+  collected does not look like money in hand
+- What was not paid by 31 December shows in the next year under its own heading, and does not count twice
+- The projection to 31 December leaves the page and Settings. The API keeps it, since the CLI's check reads it
+
+**Variations covered by tests:** no income, no expenses, no start date, more spent than earned, one and many weeks, two
+sources, a loss in the exchange, late and carried quarters, a paid amount that differs from the estimate, a return that
+gives money back, the same expense twice, a double tap, two rows pressed one after the other, a day that has not come,
+the edges of a year, another country, undo of every write, a server that fails, every width from 320px, backups of
+version 12 and older, and the migration up and down over real data (a local copy).
+
+**Not covered:** invoices with VAT (the page counts what was charged), a second registration after a pause, two devices
+writing at once, and any browser that is not Chromium.
+
+**After PROD:** the start date and the "tarifa plana" are to be set in Settings, and the expenses of 2026 are to be
+entered. Loading them from Actual Budget each time a bank statement is processed is a separate change, outside this repo.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 

@@ -333,13 +333,13 @@ def test_miguels_case_by_hand_in_the_ui(page, money_url):
     page.mouse.click(5, 5)
     expect(tip).to_be_hidden()
 
-    # 6. the Freelance tab carries the year's cost and where the money landed
+    # 6. the Freelance tab carries the year's cost, under its weeks
     _app(page, "d.flYear = 2026; d.go('freelance');")
+    page.get_by_test_id("fw-in").click()
     lost = page.get_by_test_id("fl-fxlost")
-    expect(lost).to_have_text("Difference from billed: €70.19")
-    landed = page.get_by_test_id("fl-landed")
-    assert "where it landed" in landed.inner_text().lower()
-    assert "Deutsche Bank" in landed.inner_text() and "€877.94" in landed.inner_text()
+    expect(lost).to_be_visible()
+    expect(lost).to_have_text("€70.19 less than billed")
+    assert "€877.94" in page.locator("#fw-weeks .fw-row").first.inner_text()
 
 
 # ── no exchange, no FX chip ───────────────────────────────────────────────────
@@ -474,12 +474,13 @@ def test_an_old_coin_payout_asks_for_worth_and_sends_it(page, money_url, stub):
     assert line.get_by_test_id("pay-amount").input_value() == "0.0105"
     expect(line.get_by_label("Worth in euros, Local W40")).to_have_value("650")  # saved as typed
 
-    # the Freelance tab of 2025 lists the coin as the wallet received it
+    # the Freelance tab of 2025 counts the week for what the coin was worth
     _app(page, "d.flYear = 2025; d.go('freelance');")
-    landed = page.get_by_test_id("fl-landed")
-    expect(landed).to_contain_text("Cold wallet")
-    expect(landed).to_contain_text("0.0105 BTC")
-    expect(landed).to_contain_text("= €650.00")
+    page.get_by_test_id("fw-in").click()
+    week = page.locator("#fw-weeks .fw-row")
+    expect(week).to_have_count(1)
+    expect(week).to_contain_text("Week 40")
+    expect(week).to_contain_text("€650.00")
 
 
 # ── the one money formatter ───────────────────────────────────────────────────

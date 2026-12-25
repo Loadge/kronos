@@ -29,6 +29,7 @@ from app.routers import (
     entries,
     export,
     freelance,
+    freelance_costs,
     fx,
     history,
     holidays,
@@ -185,6 +186,7 @@ app.include_router(clock.router)
 app.include_router(fx.router)
 app.include_router(currencies.router)
 app.include_router(freelance.router)
+app.include_router(freelance_costs.router)
 app.include_router(tasks.router)
 app.include_router(history.router)
 

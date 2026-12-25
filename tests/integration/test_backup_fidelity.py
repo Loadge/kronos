@@ -2,14 +2,48 @@
 
 The single strongest guard for the portability promise. Every field that rides in the
 file (entries with breaks and partial-day fractions, planner drafts with notes, the
-target timeline, the profile, the freelance sources / blocks / tax years and the
-projection settings) is exercised, so a field added to the model but forgotten in backup
-*or* restore fails here.
+target timeline, the profile, the freelance sources / blocks / tax years / expenses / tax
+payments and the projection settings) is exercised, so a field added to the model but
+forgotten in backup *or* restore fails here.
 """
 
 from __future__ import annotations
 
 from tests.api.payout_setup import post as _payout
+
+EXPENSES = [
+    {
+        "date": "2026-02-28",
+        "category": "reta",
+        "what": "February",
+        "amount": 120.4,
+        "paid_on": "2026-02-27",
+        "deductible_share": 1.0,
+        "spread": False,
+    },
+    {
+        "date": "2026-03-05",
+        "category": "internet",
+        "what": "Fibre",
+        "amount": 45.9,
+        "paid_on": None,
+        "deductible_share": 0.3,
+        "spread": False,
+    },
+    {
+        "date": "2026-03-09",
+        "category": "software",
+        "what": "Editor, five years",
+        "amount": 250.0,
+        "paid_on": "2026-03-10",
+        "deductible_share": 1.0,
+        "spread": True,
+    },
+]
+TAX_PAYMENTS = {
+    "2025/year": {"paid_on": "2026-06-20", "amount": -80.25},
+    "2026/Q1": {"paid_on": "2026-04-17", "amount": 310.2},
+}
 
 
 def _populate(client):
@@ -104,12 +138,20 @@ def _populate(client):
             "set_aside_share": 0.35,
             "gestoria_annual": 600,
             "other_expenses": 120,
+            "start_date": "2026-01-20",
         },
     )
     client.put(
         "/api/freelance/tax-years/2027",
         json={"year": 2027, "salary_annual": 58000, "tarifa_plana": True},
     )
+    # Expenses: one paid, one shared with the home and not paid, one spread by hand. Two
+    # payments: a 130 and a return that gave money back.
+    for expense in EXPENSES:
+        assert client.post("/api/freelance/expenses", json=expense).status_code == 201
+    for path, payment in TAX_PAYMENTS.items():
+        r = client.put(f"/api/freelance/tax-payments/{path}", json=payment)
+        assert r.status_code == 200, r.text
     client.put("/api/config", json={"freelance_hours_per_week": 6, "freelance_days_off": 5})
 
 
@@ -184,11 +226,17 @@ class TestBackupRoundTripIsIdentity:
     def test_backup_restore_backup_is_identical(self, client):
         _populate(client)
         first = client.get("/api/backup").json()
-        assert first["version"] == 12
+        assert first["version"] == 13
         assert len(first["entries"]) == 4 and len(first["plans"]) == 3
         assert len(first["income_sources"]) == 2 and len(first["freelance_blocks"]) == 3
         assert len(first["freelance_tax_years"]) == 2
         assert len(first["freelance_payouts"]) == 2
+        assert first["freelance_expenses"] == EXPENSES
+        assert first["freelance_tax_payments"] == [
+            {"year": 2025, "period": "year", "paid_on": "2026-06-20", "amount": -80.25},
+            {"year": 2026, "period": "Q1", "paid_on": "2026-04-17", "amount": 310.2},
+        ]
+        assert [t["start_date"] for t in first["freelance_tax_years"]] == ["2026-01-20", None]
 
         _wipe_everything(client)
         assert client.get("/api/entries").json() == []
@@ -197,6 +245,8 @@ class TestBackupRoundTripIsIdentity:
         assert client.get("/api/freelance/blocks").json() == []
         assert client.get("/api/freelance/payouts").json() == []
         assert client.get("/api/freelance/tax-years").json() == []
+        assert client.get("/api/freelance/expenses").json() == []
+        assert client.get("/api/freelance/tax-payments").json() == []
         assert client.get("/api/config").json()["profile_name"] == ""
 
         assert client.post("/api/restore", json=first).status_code == 200
@@ -257,6 +307,8 @@ class TestBackupRoundTripIsIdentity:
             "freelance_tasks",
             "freelance_machine_spans",
             "freelance_client_timer",
+            "freelance_expenses",
+            "freelance_tax_payments",
         }
         assert set(backup["entries"][0]) == {
             "date",
@@ -322,6 +374,22 @@ class TestBackupRoundTripIsIdentity:
             "set_aside_share",
             "gestoria_annual",
             "other_expenses",
+            "start_date",
+        }
+        assert set(backup["freelance_expenses"][0]) == {
+            "date",
+            "category",
+            "what",
+            "amount",
+            "paid_on",
+            "deductible_share",
+            "spread",
+        }
+        assert set(backup["freelance_tax_payments"][0]) == {
+            "year",
+            "period",
+            "paid_on",
+            "amount",
         }
 
     def test_a_version_2_file_leaves_the_freelance_side_alone(self, client):

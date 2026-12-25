@@ -17,6 +17,8 @@ a component.
 - Numbers (hours, money, dates in tables) use the `.metric` class: monospace with tabular figures.
 - Brass is the one accent: the main action, the current thing, a hover. Paid-out freelance money has
   its own teal (`--paid`) and is never brass.
+- On Freelance each idea has one colour: teal for money in, the red of a deficit for tax, `--k-spent` (mauve)
+  for what the work costs and brass for what is yours. The colour goes on the icon, the figure and the stream.
 - Weak information is muted, not smaller than 0.68rem. The labels of the phone's tab bar are the one
   exception, at 0.6rem: six of them have to fit a 320px screen, and each sits under its icon.
 
@@ -81,6 +83,27 @@ In a table the spine is drawn on the first cell (`--spine`), and on a phone on t
 
 What it is not for: a form (the day's entry, the calculator), a chart, or a table whose columns are
 compared down the page more than its rows are read across (the Weeks totals keep their columns).
+
+## The enamel: how an idea and its state look
+
+Miguel asked for colours and custom icons on Freelance (2026-12-25), with less text on the page, and picked
+this from a mockup of three. It is on that page only. If it proves itself there, the other pages can take it.
+
+- **One icon and one colour per idea, everywhere it appears.** The icons are Kronos's own: a sprite of 24px
+  symbols in `_icons.html`, drawn with a 1.6 line in the colour of the text around them (`icon()` in `_medal.html`).
+- **An icon of an idea sits in a medallion** (`medal()`, `.medal`): a round enamel with a rim of brass.
+- **The medallion says the state, so no word has to.** Filled with its colour is paid, a hollow and dashed ring
+  is still to pay, and a group that is paid in part is filled up to that share. A share that is neither nothing
+  nor all of it is drawn between 14 and 84%, so it never looks like either end.
+- **A filled medallion can be pressed** where the payment can be taken back, and a hollow one has its
+  "Mark paid" beside it. The accessible name says both the thing and the state.
+- **The stream says the same**: solid is money that is paid, striped is money that is held for a payment to come.
+  What came in and what is yours follow it too: they are solid as far as the money has reached the account.
+- **A choice is not a state.** Where a category is picked (the expense form) the ring is thin and solid, and the
+  picked one has a thick ring of its colour. A medallion is never filled to say "selected".
+- Icons of tools (options, export, calculator) are plain, with no medallion.
+
+What it is not for: decoration. A page with nothing to pay and nothing to tell apart has no medallion.
 
 ## Motion
 

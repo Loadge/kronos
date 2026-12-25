@@ -14,6 +14,14 @@ import httpx
 import pytest
 
 from .conftest import HASH_OF, settled, steady
+from .test_freelance_flow import (  # noqa: F401  (a server in October: a 130 is late, one due, one running)
+    earn,
+    flow_full,
+    flow_url,
+    make_page,
+    save,
+    wipe_flow,
+)
 from .test_payout_chain_cell import (  # noqa: F401  (a server with an ECB: a payout has a chip)
     OPEN_PAY_ROWS,
     _wipe,
@@ -39,7 +47,8 @@ TABS = ["dashboard", "plan", "log", "days", "analytics", "tasks", "freelance", "
 # Controls whose text must sit in the middle of the box and on a single line.
 CENTRED = (
     ".head-btn, .btn-action, .seg-toggle button, .year-all, .tabs a, .bz-btn, .q-chip, "
-    ".net-banner-retry, .nf-back, .fl-wait-chip, .pay-open, .fx-chip, .tp-btn, .tp-ltr, .tp-chip"
+    ".net-banner-retry, .nf-back, .fl-wait-chip, .pay-open, .fx-chip, .tp-btn, .tp-ltr, .tp-chip, "
+    ".fw-pay, .fw-add, .fw-btns button, .fw-more"
 )
 # A tab is an icon over a label on a phone: it is the label that has to stay on one line
 ONE_LINE = (
@@ -49,7 +58,8 @@ ONE_LINE = (
     ".bz-count, .dr-tick b, .dr-tag-big, .net-banner-retry, .nf-back, .fl-wait-chip, "
     ".pay-open, .wk-src, "
     ".fx-chip, .dial-tile-day, .calc-p .fl-lbl, .q-tip li, "
-    ".tp-btn, .tp-ltr, .tp-chip, .tp-title, .tp-figure, .tp-pays, .tp-tick"
+    ".tp-btn, .tp-ltr, .tp-chip, .tp-title, .tp-figure, .tp-pays, .tp-tick, "
+    ".fw-add, .fw-btns button, .fw-more, .fw-name, .fw-sum, .fw-l, .fw-eng, .fw-row .metric"
 )
 # Desktop and phone: the heads wrap on a phone, which is where labels break.
 VIEWPORTS = [(1280, 900), (375, 800)]
@@ -1515,3 +1525,197 @@ def test_the_tape_audit_can_fail(page, tape_full, width, height):
         content=".tp-in { width: 3000px !important; } .tp-bezel { min-width: 3000px; }"
     )
     assert "h-scroll" in {p[0] for p in _tape_problems(page)}
+
+
+# ── the Freelance page: medallions, mouths and their columns ──────────────────
+
+# The icon in the middle of its medallion, on both layers (hollow and filled); a mouth over the middle
+# of its column (on a phone, of its third of the page); "Mark paid" whole; no text past its box.
+FLOW_MEASURE = """
+() => {
+  const bad = [], seen = { medals: 0, mouths: 0, pays: 0, texts: 0 };
+  const shown = el => el.offsetParent !== null && el.getBoundingClientRect().width > 0 && !el.closest('[inert]');
+  const mid = b => [b.left + b.width / 2, b.top + b.height / 2];
+  const where = el => { const r = el.closest('[data-fw], [data-testid], button'); return r ? (r.dataset.fw || r.dataset.testid || r.innerText.trim()) : ''; };
+  const text = el => { const r = document.createRange(); r.selectNodeContents(el); return r; };
+  for (const m of document.querySelectorAll('.fw .medal')) {
+    if (!shown(m)) continue;
+    seen.medals++;
+    const [x, y] = mid(m.getBoundingClientRect());
+    const icons = m.querySelectorAll('.ic');
+    if (!icons.length) bad.push(['medal-without-icon', where(m)]);
+    for (const i of icons) {
+      const [ix, iy] = mid(i.getBoundingClientRect());
+      if (Math.abs(ix - x) > 1 || Math.abs(iy - y) > 1) bad.push(['icon-off-centre', where(m), (ix - x).toFixed(1), (iy - y).toFixed(1)]);
+    }
+  }
+  const cols = document.querySelector('.fw-cols').getBoundingClientRect();
+  const wide = innerWidth >= 1280;
+  ['tax', 'spent', 'yours'].forEach((k, n) => {
+    const mouth = document.querySelector(`[data-testid=fw-${k}]`);
+    if (!shown(mouth)) { bad.push(['no-mouth', k]); return; }
+    seen.mouths++;
+    const panel = document.getElementById('fw-' + k).getBoundingClientRect();
+    const column = wide ? mid(panel)[0] : cols.left + cols.width * (n + 0.5) / 3;
+    const parts = { medal: mouth.querySelector('.medal').getBoundingClientRect(), name: text(mouth.querySelector('.fw-name')).getBoundingClientRect(),
+                    sum: mouth.querySelector('.odo').getBoundingClientRect() };
+    const left = mouth.querySelector('.fw-left');
+    if (left && shown(left)) parts.left = text(left).getBoundingClientRect();
+    for (const [what, b] of Object.entries(parts)) {
+      // the thirds of a phone have a gap between them, which moves the outer two by a third of it
+      const off = mid(b)[0] - column;
+      if (Math.abs(off) > (wide ? 1.5 : 3)) bad.push(['mouth-off-its-column', k, what, off.toFixed(1)]);
+    }
+    // by its middle: the one under the pointer is drawn a little bigger
+    if (Math.abs(mid(parts.medal)[1] - mid(document.querySelector('[data-testid=fw-tax] .medal').getBoundingClientRect())[1]) > 1) bad.push(['mouths-not-level', k]);
+  });
+  for (const b of document.querySelectorAll('.fw .fw-pay')) {
+    if (!shown(b)) continue;
+    seen.pays++;
+    const lines = new Set([...text(b).getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top)));
+    if (lines.size !== 1) bad.push(['mark-paid-wraps', where(b)]);
+    if (b.getBoundingClientRect().height < 24) bad.push(['mark-paid-short', where(b), b.getBoundingClientRect().height]);
+  }
+  for (const el of document.querySelectorAll('.fw *')) {
+    if (!shown(el) || el.closest('svg, .odo') || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+    seen.texts++;
+    const t = text(el).getBoundingClientRect(), css = getComputedStyle(el);
+    if (css.overflow !== 'visible' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) bad.push(['clipped', where(el), el.innerText.slice(0, 30)]);
+    if (t.left < -0.5 || t.right > innerWidth + 0.5) bad.push(['past-the-page', where(el), el.innerText.slice(0, 30)]);
+  }
+  for (const i of document.querySelectorAll('.fw-form input:not([type=checkbox]):not([type=date])')) {
+    if (shown(i) && i.scrollWidth > i.clientWidth + 1) bad.push(['clipped', i.name, i.value]);
+  }
+  // the amounts of a list end on one edge: its rows, its groups and the lines of an open group
+  for (const list of document.querySelectorAll('.fw-panel, #fw-weeks')) {
+    const edges = [...list.querySelectorAll('.fw-row .metric, .fw-line .metric')].filter(shown).map(e => [text(e).getBoundingClientRect().right, where(e)]);
+    seen.amounts = (seen.amounts || 0) + edges.length;
+    for (const [right, who] of edges) if (Math.abs(right - edges[0][0]) > 1) bad.push(['amounts-ragged', who, (right - edges[0][0]).toFixed(1)]);
+  }
+  // the icon buttons of the head are as tall as the year stepper beside them, and level with it
+  const step = document.querySelector('.page-head .year-step').getBoundingClientRect();
+  for (const b of document.querySelectorAll('.page-head .head-ic')) {
+    const r = b.getBoundingClientRect();
+    seen.icons = (seen.icons || 0) + 1;
+    if (Math.abs(r.height - step.height) > 1) bad.push(['head-icon-height', b.title, r.height, step.height]);
+    if (Math.abs(r.top - step.top) > 1 && r.bottom > step.top && r.top < step.bottom) bad.push(['head-icon-not-level', b.title, r.top, step.top]);
+  }
+  if (document.documentElement.scrollWidth > innerWidth) bad.push(['h-scroll', document.documentElement.scrollWidth]);
+  return { bad, seen };
+}
+"""
+
+
+def _flow_problems(page):
+    got = page.evaluate(FLOW_MEASURE)
+    seen = got["seen"]
+    assert seen["mouths"] == 3 and seen["medals"] >= 4 and seen["icons"] == 2, seen
+    return _problems(page) + got["bad"]
+
+
+def _flow_lists(page):
+    """The lists at the page's width: all three, or on a phone one after the other."""
+    if page.viewport_size["width"] >= 1280:
+        yield "all"
+        return
+    for name in ("tax", "spent", "yours"):
+        page.get_by_test_id(f"fw-{name}").click()
+        settled(page)
+        yield name
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+def test_the_freelance_page_is_centred_and_whole(make_page, flow_full, width, height):  # noqa: F811
+    page = make_page(flow_full, (width, height), reduced=True)
+    page.get_by_test_id("fw-in").click()
+    settled(page)
+    pays = 0
+    for name in _flow_lists(page):
+        if name in ("all", "spent"):  # a group open: its lines are measured with the rows
+            page.locator(".fw [data-fw='spent:software'] .fw-gh").click()
+            page.locator(".fw-line").wait_for()
+            settled(page)
+        assert not (found := _flow_problems(page)), f"{name}\n" + "\n".join(map(str, found))
+        pays += page.locator("#fw-tax .fw-pay:visible, #fw-spent .fw-pay:visible").count()
+    # two carried of 2025 and two 130s; last year's gestoria, the start date and the monitor
+    assert pays == 7
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+@pytest.mark.parametrize("which", ["new", "edit", "tax"])
+def test_the_freelance_page_with_a_form_open(make_page, flow_full, width, height, which):  # noqa: F811
+    page = make_page(flow_full, (width, height), reduced=True)
+    if width < 1280 and which != "tax":
+        page.get_by_test_id("fw-spent").click()
+    if which == "new":
+        page.get_by_role("button", name="+ Add expense").click()
+        page.get_by_role("button", name="+ Deductible").click()
+        page.locator(".fw-form [name=amount]").fill("0")
+        save(page)  # with its message
+        page.locator(".fw-form .fw-err").wait_for()
+    elif which == "edit":
+        page.locator(".fw [data-fw='spent:software'] .fw-gh").click()
+        page.locator(".fw-line").click()
+        page.get_by_role("button", name="+ Deductible").click()
+    else:
+        page.locator(".fw [data-fw='tax:2026-Q3'] button.fw-t").click()
+    page.locator(".fw-form").wait_for()
+    settled(page)
+    assert not (found := _flow_problems(page)), "\n".join(map(str, found))
+
+
+@pytest.mark.parametrize("width,height", VIEWPORTS)
+@pytest.mark.parametrize("weeks", [2, 8], ids=["weeks", "months"])
+def test_the_amounts_of_the_weeks_end_on_one_edge(make_page, flow_url, width, height, weeks):  # noqa: F811
+    """With months too: a head and its open weeks, from seven weeks on."""
+    wipe_flow(flow_url)
+    first = date(2026, 8, 3)
+    earn(flow_url, *((first + timedelta(weeks=i)).isoformat() for i in range(weeks)))
+    page = make_page(flow_url, (width, height), reduced=True)
+    page.get_by_test_id("fw-in").click()
+    if weeks > 6:
+        page.locator("#fw-weeks .fw-gh").first.click()
+    settled(page)
+    assert page.locator("#fw-weeks .fw-row:visible").count() >= 2
+    assert not (found := _flow_problems(page)), "\n".join(map(str, found))
+    wipe_flow(flow_url)
+
+
+@pytest.mark.parametrize("width,height", [*VIEWPORTS, (640, 900), (641, 900), (320, 700)])
+@pytest.mark.parametrize("tab", ["freelance", "year"])
+def test_the_export_menu_stays_inside_the_content(make_page, flow_full, width, height, tab):  # noqa: F811
+    page = make_page(flow_full, (width, height), reduced=True)
+    if tab == "year":
+        page.goto(f"{flow_full}/#year")
+    page.locator(".page-head").get_by_role("button", name="Export").click()
+    menu = page.locator(".exp-pop:visible")
+    menu.wait_for()
+    settled(page)
+    pop, head = menu.bounding_box(), page.locator(".page-head").bounding_box()
+    assert pop["x"] >= head["x"] - 1, (pop, head)
+    assert pop["x"] + pop["width"] <= head["x"] + head["width"] + 1, (pop, head)
+
+
+@pytest.mark.parametrize(
+    "css,kind",
+    [
+        (".fw-gh > .metric { margin-right: 3px; }", "amounts-ragged"),
+        (".page-head .head-btn.head-ic { height: 2.25rem; }", "head-icon-height"),
+        (".medal .ic { margin-left: 4px; }", "icon-off-centre"),
+        (".fw-mouth .medal { margin-left: 12px; }", "mouth-off-its-column"),
+        (".fw button.fw-pay { min-height: 0; height: 20px; }", "mark-paid-short"),
+        (
+            ".fw button.fw-pay { white-space: normal !important; width: 3.4rem !important; }",
+            "mark-paid-wraps",
+        ),
+        (".fw-t > span { display: block; overflow: hidden; height: 6px; }", "clipped"),
+        (".fw-cols { width: 130vw; }", "h-scroll"),
+    ],
+    ids=["edge", "head", "icon", "mouth", "short", "wraps", "clipped", "scroll"],
+)
+def test_the_audit_of_the_freelance_page_can_fail(make_page, flow_full, css, kind):  # noqa: F811
+    page = make_page(flow_full, (1280, 900), reduced=True)
+    settled(page)
+    assert not _flow_problems(page)
+    page.add_style_tag(content=css)
+    assert kind in {b[0] for b in page.evaluate(FLOW_MEASURE)["bad"]}

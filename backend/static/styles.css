@@ -43,6 +43,7 @@
   --k-sick:    #d49b4a;
   --k-holiday: #516b77;
   --k-flex:    #9b82c4;
+  --k-spent:   #b97fb4;  /* what the freelance work costs (the Freelance page) */
 
   --k-task-0:  #9b82c4;  /* the seven colours a task takes by its place in its project (Tasks) */
   --k-task-1:  #36c9b9;
@@ -4122,127 +4123,229 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 .fx-pill.off { border-style: dashed; }
 
 /* ── the Freelance tab ─────────────────────────────────────────── */
-.fl-header { flex-wrap: wrap; }
 .fl-empty { text-align: center; max-width: 34rem; margin: 3rem auto; color: var(--k-muted); }
 .fl-empty-bolt { font-size: 3rem; margin: 0; animation: fl-glow 2.4s ease-in-out infinite; }
 @keyframes fl-glow { 0%, 100% { text-shadow: 0 0 0 transparent; opacity: 0.8; } 50% { text-shadow: 0 0 18px color-mix(in srgb, var(--k-coin) 70%, transparent); opacity: 1; } }
 .fl-empty .btn-action { display: inline-block; text-decoration: none; }
-.fl-hero { align-items: start; }
-.fl-gross { color: var(--k-coin); }
-.fl-aside-chip { color: var(--k-text); border-color: color-mix(in srgb, var(--k-coin) 50%, transparent); }
-.fl-sources { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
-.fl-src-chip {
-  --src: var(--k-coin);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.15rem 0.6rem 0.15rem 0.45rem;
-  border: 1px solid var(--k-border);
-  border-radius: 999px;
-  font-size: 0.78rem;
-}
-.fl-src-chip b { color: var(--k-coin); }
-.fl-months-wrap { width: 100%; }
-.flm { width: 100%; height: auto; display: block; overflow: visible; }
-.flm-bar { fill: var(--k-coin); opacity: 0.85; transform-origin: bottom; transform-box: fill-box; animation: flm-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.04s * var(--i, 0)); }
-.flm-bar.paid { fill: var(--paid); }
-.flm-bar.paid.now { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--paid) 60%, transparent)); }
-.flm-bar.now { opacity: 1; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--k-coin) 60%, transparent)); }
-.flm-plan { fill: color-mix(in srgb, var(--k-coin) 18%, transparent); stroke: var(--k-coin); stroke-width: 1; stroke-dasharray: 3 2; transform-origin: bottom; transform-box: fill-box; animation: flm-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.04s * var(--i, 0) + 0.3s); }
-@keyframes flm-grow { from { transform: scaleY(0); } }
-.flm-val { fill: var(--k-muted); font-size: 8px; font-family: ui-monospace, monospace; text-anchor: middle; }
-.flm-lbl { fill: var(--k-muted); font-size: 9px; letter-spacing: 0.08em; text-anchor: middle; }
-.flm-lbl.now { fill: var(--k-coin); font-weight: 700; }
-.flm-axis { stroke: var(--k-border-strong); stroke-width: 1; }
-.flm-est { fill: color-mix(in srgb, var(--k-coin) 38%, transparent); transform-origin: bottom; transform-box: fill-box; animation: flm-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.04s * var(--i, 0) + 0.15s); }
-.flm-est.now { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--k-coin) 40%, transparent)); }
-@media (prefers-reduced-motion: reduce) { .flm-bar, .flm-est, .flm-plan, .fl-empty-bolt { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fl-empty-bolt { animation: none; } }
 
-/* paid out against estimated: a thin bar and a line under the year's gross, a legend under the bars */
-.fl-splitbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 0.3rem 0 0.5rem; }
-.fl-splitbar i { display: block; height: 100%; }
-.fl-splitbar .p { background: var(--paid); }
-.fl-splitbar .e { background: color-mix(in srgb, var(--k-coin) 38%, transparent); }
-.fl-splitline { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; font-size: 0.9rem; margin-bottom: 0.4rem; }
-.fl-sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 0.35rem; vertical-align: -1px; }
-.fl-sw.paid { background: var(--paid); }
-.fl-splitline .fl-sw.paid + b { color: var(--paid); }
-.fl-sw.est { background: color-mix(in srgb, var(--k-coin) 38%, transparent); }
-.fl-awaiting { margin: 0 0 0.4rem; font-size: 0.8rem; }
-.fl-awaiting a { color: var(--k-muted); font-style: italic; }
-
-/* the year to Dec 31 as a strip under the hero */
-.fl-ystrip { margin-top: 1.25rem; border: 1px solid var(--k-border); border-radius: 8px; background: var(--k-surface); padding: 0.8rem 1.1rem; }
-.fl-ystrip-head { display: flex; align-items: flex-end; gap: 0.5rem 1rem; flex-wrap: wrap; }
-.fl-ystrip-head h3 { margin: 0 0 0.35rem; font-size: 0.95rem; }
-.fl-ystrip .fl-plan-inputs { margin-left: auto; margin-bottom: 0; }
-.fl-ystrip .fl-fall { margin: 0.7rem 0 0.3rem; }
-.fl-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
-.fl-tile { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.72rem; color: var(--k-muted); border-left: 1px solid var(--k-border); padding-left: 0.6rem; min-width: 0; }
-.fl-tile span { line-height: 1.25; }
-.fl-tile b { font-size: 1rem; color: var(--k-text); white-space: nowrap; }
-.fl-tile--net b { font-size: 1.2rem; }
-.fl-ystrip .fl-disclaimer { margin-top: 0.6rem; }
-.fl-quarters { margin-top: 1.5rem; }
-.fl-sub-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
-.fl-sub-head h3 { margin: 0; font-size: 0.95rem; }
-/* the 130 rail: four stations on a line, the running quarter pulsing */
-.fl-rail { list-style: none; margin: 0; padding: 0; display: flex; gap: 0.5rem; position: relative; }
-.fl-rail::before { content: ""; position: absolute; left: 6%; right: 6%; top: 9px; height: 2px; background: var(--k-border); }
-.fl-rail--folded::before { display: none; }
-.fl-q { position: relative; display: flex; flex-direction: column; gap: 0.35rem; padding: 0 0.3rem; font-size: 0.82rem; flex: 1 1 0; min-width: 0; }
-/* the quarters with nothing: one chip, level with the cards */
-.fl-q-none { flex: 0 0 auto; align-self: center; margin: 0; padding: 0 0.3rem; list-style: none; }
-.fl-none-chip { display: inline-block; white-space: nowrap; padding: 0.2rem 0.75rem; border: 1px solid var(--k-border-strong); border-radius: 999px; font-size: 0.78rem; color: var(--k-muted); }
-.fl-q-station { display: block; height: 20px; position: relative; }
-.fl-q-station i {
-  position: absolute;
-  left: 50%;
-  top: 4px;
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  border-radius: 50%;
-  background: var(--k-bg);
-  border: 2px solid var(--k-border-strong);
+/* ── The enamel: Kronos's own icons and the medallion ───────────────────────
+   One concept, one colour (--c), one icon. Filled is paid, hollow and dashed is still to pay, a share in
+   between fills it that far (DESIGN.md, "The enamel"; _icons.html, _medal.html). */
+.ic-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ic { width: 1em; height: 1em; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.medal {
+  --s: 2.25rem;
+  position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
+  width: var(--s); height: var(--s); border-radius: 50%;
+  border: 1.5px dashed var(--c); background: var(--k-bg); color: var(--c); font-size: calc(var(--s) * 0.54);
+  transition: transform var(--k-transition-fast);
 }
-.fl-q--paid .fl-q-station i { background: var(--k-coin); border-color: var(--k-coin); }
-.fl-q--due .fl-q-station i { background: var(--k-deficit); border-color: var(--k-deficit); }
-.fl-q--current .fl-q-station i { border-color: var(--k-coin); animation: fl-pulse 1.8s ease-out infinite; }
-@keyframes fl-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--k-coin) 55%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
-.fl-q-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.05rem; }
-.fl-q-head b { font-size: 0.95rem; }
-.fl-q-head .metric { font-size: 0.7rem; }
-.fl-q-status { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--k-muted); }
-.fl-q--current .fl-q-status { color: var(--k-coin); }
-.fl-q--due .fl-q-status { color: var(--k-deficit); }
-.fl-q-nums { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.1rem; padding: 0.5rem 0.3rem; border: 1px solid var(--k-border); border-radius: 6px; background: var(--k-surface); }
-.fl-q--current .fl-q-nums { border-color: color-mix(in srgb, var(--k-coin) 50%, var(--k-border)); }
-.fl-q--future .fl-q-nums { opacity: 0.7; border-style: dashed; }
-.fl-q-gross { font-size: 0.74rem; color: var(--k-muted); }
-.fl-q-pay { font-size: 0.78rem; }
-.fl-q-pay b { font-size: 1rem; color: var(--k-text); }
-.fl-q-pay.due b { color: var(--k-coin); }
-.fl-q-deadline { font-size: 0.68rem; }
-.fl-130-foot { font-size: 0.8rem; margin: 0.75rem 0 0; }
-.fl-ledger .an-lrow--big b { font-size: 1.15rem; }
-.fl-ledger .an-lrow span:first-child, .calc-grid .an-lrow span:first-child { white-space: normal; }
-.fl-ledger .an-lrow b, .calc-grid .an-lrow b { white-space: nowrap; }
-.fl-plan-inputs { display: flex; gap: 0.75rem 1.5rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
+/* the enamel rises from the foot to the share that is paid */
+.medal-fill {
+  position: absolute; inset: -1.5px; display: grid; place-items: center; border-radius: 50%;
+  border: 2px solid var(--k-metal-ring-hi); color: var(--k-bg);
+  background: radial-gradient(circle at 34% 26%, color-mix(in srgb, var(--c) 62%, #fff), var(--c) 46%, color-mix(in srgb, var(--c) 72%, #000));
+  clip-path: inset(calc((1 - var(--fill, 1)) * 100%) -2px -2px -2px);
+  transition: clip-path 0.5s cubic-bezier(0.3, 0.8, 0.4, 1);
+}
+.is-just .medal::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--c); pointer-events: none;
+  animation: medal-ring 0.6s 0.2s ease-out both;
+}
+@keyframes medal-ring { from { opacity: 0.9; transform: scale(0.8); } to { opacity: 0; transform: scale(1.5); } }
+
+/* a button of the page head that is one of Kronos's icons: its name is in the label and the tooltip */
+.head-btn.head-ic, .page-head-controls .head-btn.head-ic { width: 2rem; height: 2rem; padding: 0; font-size: 1.15rem; color: var(--k-muted); }
+.head-btn.head-ic:hover, .head-btn.head-ic:focus-visible, .head-btn.head-ic[aria-expanded="true"] { color: var(--k-brass); }
+.head-btn.head-ic:active { transform: scale(0.94); }
+@media (min-width: 641px) { .head-ic + .exp-pop { left: auto; right: 0; transform-origin: top right; } }
+
+/* ── the Freelance page: in, cut in three (flow.js) ─────────────────────── */
+.fw { transition: opacity var(--k-transition-fast); }
+.fw.is-loading { opacity: 0.45; }
+.fw button { width: auto; margin: 0; }
+.fw-c-in { --c: var(--paid); }
+.fw-c-tax { --c: var(--k-deficit); }
+.fw-c-spent { --c: var(--k-spent); }
+.fw-c-yours { --c: var(--k-coin); }
+.fw-skel { display: grid; gap: 2rem; }
+.fw .fw-name { color: var(--k-muted); font-size: 0.95rem; font-weight: 400; line-height: 1.3; }
+.fw-chev { display: grid; color: var(--k-muted); font-size: 1.25rem; transition: transform 0.2s; }
+[aria-expanded="true"] > .fw-chev { transform: rotate(180deg); }
+
+/* the money that came in; it opens the weeks */
+.fw-in { margin: 0; }
+.fw-in > button {
+  display: flex; align-items: center; gap: 0.9rem; width: 100%; padding: 0.35rem 0.5rem 0.75rem 0;
+  background: none; border: 0; border-radius: 10px; color: var(--k-text); text-align: left; cursor: pointer; box-shadow: none;
+}
+.fw-in .medal { --s: 3rem; }
+.fw-in > button:hover .medal { transform: scale(1.06); }
+.fw-in > button:hover .fw-chev { color: var(--k-brass); }
+.fw-in-t { display: grid; justify-items: start; }
+.fw-in .fw-sum { font-size: clamp(2.1rem, 9.5vw, 3.4rem); line-height: 1.05; font-weight: 700; color: var(--paid); letter-spacing: -0.03em; white-space: nowrap; }
+.fw-in .fw-chev { margin-left: auto; }
+.fw-note { margin: 0; padding: 0.15rem 0.1rem 0.8rem; color: var(--k-muted); font-size: 0.88rem; }
+.fw-note.deficit { color: var(--k-deficit); }
+
+/* a fold: its height goes with its content */
+.fw-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.24s cubic-bezier(0.3, 0.8, 0.3, 1); }
+.fw-fold.open { grid-template-rows: 1fr; }
+.fw-fold-in { min-height: 0; overflow: hidden; }
+#fw-weeks .fw-fold-in { max-width: 34rem; }
+#fw-weeks > .fw-fold-in::after { content: ''; display: block; height: 0.75rem; }
+
+/* the stream */
+.fw-stream { display: block; width: 100%; height: 150px; margin-bottom: -0.85rem; }
+.fw-s-in { stop-color: var(--paid); }
+.fw-s-tax { stop-color: var(--k-deficit); }
+.fw-s-spent { stop-color: var(--k-spent); }
+.fw-s-yours { stop-color: var(--k-coin); }
+
+/* its three mouths and their lists: one open at a time on a phone, all three from 820px (FW_WIDE) */
+.fw-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 6px; }
+.fw-mouth { grid-row: 1; margin: 0; position: relative; }
+.fw-mouth > button {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.3rem; width: 100%; padding: 0 0.1rem 0.7rem;
+  background: none; border: 0; border-radius: 10px; color: var(--k-text); text-align: center; box-shadow: none; cursor: pointer; opacity: 1;
+}
+.fw-mouth .medal { --s: 2.9rem; }
+.fw-mouth .fw-sum { font-size: clamp(0.92rem, 4vw, 1.6rem); font-weight: 700; line-height: 1.2; color: var(--c); white-space: nowrap; }
+.fw-left { min-height: 1.3em; color: var(--k-muted); font-size: clamp(0.72rem, 2.9vw, 0.88rem); font-weight: 400; line-height: 1.3; }
+.fw-mouth > button::after { content: ""; position: absolute; left: 14%; right: 14%; bottom: 0; height: 3px; border-radius: 3px; background: var(--c); transform: scaleX(0); transition: transform 0.2s; }
+.fw-mouth > button[aria-expanded="true"]::after { transform: none; }
+.fw-mouth > button:not(:disabled):hover .medal { transform: scale(1.06); }
+.fw-mouth > button:not(:disabled):active .medal { transform: scale(0.94); }
+.fw-panel { grid-column: 1 / -1; grid-row: 2; display: none; padding-top: 0.9rem; min-width: 0; width: 100%; max-width: 36rem; justify-self: center; }
+.fw-panel.on { display: block; }
+@media (min-width: 1280px) {
+  .fw-stream { height: 190px; }
+  .fw-cols { gap: 0 30px; }
+  .fw-mouth > button { cursor: default; padding-bottom: 0.35rem; }
+  .fw-mouth > button::after { display: none; }
+  .fw-panel { display: block; }
+  .fw-panel.fw-c-tax { grid-column: 1; }
+  .fw-panel.fw-c-spent { grid-column: 2; }
+  .fw-panel.fw-c-yours { grid-column: 3; }
+}
+
+/* the rows: plates of the ledger with a medallion for a spine */
+.fw-item, .fw-panel > .fw-row, #fw-weeks > .fw-fold-in > .fw-row { margin-bottom: 4px; }
+.fw-row {
+  display: flex; align-items: center; gap: 0.7rem; width: 100%; min-height: 3.75rem; padding: 0.55rem 0.75rem; box-sizing: border-box;
+  background: var(--k-surface); border: 0; border-radius: 10px; color: var(--k-text); text-align: left; font-size: 1rem; box-shadow: none;
+  transition: background var(--k-transition-fast), opacity var(--k-transition-fast);
+}
+.fw .fw-row.fw-gh { width: 100%; cursor: pointer; }
+.fw-gh > .fw-t { flex: 0 1 auto; }
+.fw-gh > .fw-chev { margin-right: auto; font-size: 1.1rem; }
+.fw-row.fw-gh:hover { background: color-mix(in srgb, var(--c) 9%, var(--k-surface)); }
+.fw-row.is-due { background: none; box-shadow: inset 0 0 0 1px var(--k-border); }
+.fw-row.is-busy { opacity: 0.55; }
+.fw-t { flex: 1 1 auto; min-width: 0; display: block; line-height: 1.25; font-weight: 400; overflow-wrap: anywhere; }
+.fw-t small { display: block; color: var(--k-muted); font-size: 0.84rem; }
+.fw-row.is-late .fw-t small { color: var(--k-deficit); font-weight: 600; }
+.fw button.fw-t { margin: -0.35rem 0; padding: 0.35rem 0; background: none; border: 0; color: inherit; text-align: left; font-size: inherit; box-shadow: none; cursor: pointer; }
+.fw button.fw-t:hover { color: var(--k-brass); }
+.fw-r { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+.fw-row .metric { font-size: 0.98rem; font-weight: 700; white-space: nowrap; }
+.fw button.medal-btn { padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; box-shadow: none; cursor: pointer; opacity: 1; line-height: 0; }
+.fw button.medal-btn:disabled { cursor: default; }
+.medal-btn:not(:disabled):hover .medal { transform: scale(1.07); }
+.medal-btn:not(:disabled):active .medal { transform: scale(0.93); }
+.fw button.fw-pay {
+  position: relative; min-height: 2rem; padding: 0 0.8rem; border: 1px solid var(--c); border-radius: 999px; background: none; color: var(--c);
+  font-size: 0.82rem; font-weight: 600; white-space: nowrap; box-shadow: none; cursor: pointer;
+  transition: background var(--k-transition-fast), color var(--k-transition-fast), transform 0.1s;
+}
+.fw-pay::before { content: ""; position: absolute; inset: -7px; }  /* a finger's worth around it */
+.fw button.fw-pay:hover, .fw button.fw-pay:focus-visible { background: var(--c); color: var(--k-bg); }
+.fw button.fw-pay:active { transform: scale(0.95); }
+
+/* a year said once over its rows */
+.fw-eng { display: flex; align-items: center; gap: 0.7rem; margin: 0.5rem 0 0.45rem; color: var(--k-brass); font-size: 0.82rem; letter-spacing: 0.06em; }
+.fw-eng::after { content: ""; flex: 1; height: 1px; background: var(--k-metal-line); }
+
+/* what a group holds, along a line of its colour */
+.fw-sub { margin: 0.1rem 0 0.4rem 1.85rem; padding: 0.1rem 0 0.1rem 0.7rem; border-left: 2px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.fw button.fw-line {
+  display: flex; align-items: baseline; gap: 0.6rem; width: 100%; min-height: 2.4rem; padding: 0.45rem 0.75rem 0.45rem 0.6rem; border: 0; border-radius: 6px;
+  background: none; color: var(--k-text); text-align: left; font-size: 0.92rem; font-weight: 400; box-shadow: none; cursor: pointer;
+  transition: background var(--k-transition-fast);
+}
+.fw button.fw-line:hover, .fw button.fw-line:focus-visible { background: color-mix(in srgb, var(--c) 10%, transparent); }
+.fw-line.is-just { animation: fw-lit 0.9s ease-out; }
+@keyframes fw-lit { from { background: color-mix(in srgb, var(--c) 38%, transparent); } }
+.fw-line > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.fw-line small { color: var(--k-muted); white-space: nowrap; }
+.fw-line .metric { margin-left: auto; white-space: nowrap; }
+
+.fw button.fw-add {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 2.9rem; border: 1px dashed var(--k-border-strong); border-radius: 10px;
+  background: none; color: var(--k-muted); font-size: 0.95rem; font-weight: 400; box-shadow: none; cursor: pointer;
+  transition: color var(--k-transition-fast), border-color var(--k-transition-fast);
+}
+.fw button.fw-add:hover, .fw button.fw-add:focus-visible { color: var(--c); border-color: var(--c); }
+
+/* the form, where the row is */
+.fw-form { margin: 4px 0 8px; padding: 0.8rem; background: var(--k-surface); border-radius: 10px; animation: fw-form-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes fw-form-in { from { opacity: 0; transform: translateY(-6px); } }
+.fw-cats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem 0.25rem; margin-bottom: 0.9rem; }
+.fw .fw-cats button {
+  display: grid; justify-items: center; gap: 0.25rem; width: 100%; padding: 0.25rem 0; background: none; border: 0; border-radius: 8px; box-shadow: none;
+  color: var(--k-muted); font-size: 0.78rem; font-weight: 400; line-height: 1.2; cursor: pointer; white-space: nowrap;
+}
+.fw .fw-cats button[aria-checked="true"], .fw .fw-cats button:hover { color: var(--k-text); }
+.fw-cats .medal { border: 1px solid var(--k-border-strong); }
+.fw-cats button[aria-checked="true"] .medal { border-color: var(--c); box-shadow: 0 0 0 2px var(--c); background: color-mix(in srgb, var(--c) 22%, var(--k-bg)); }
+.fw-cats button:hover .medal { transform: scale(1.06); }
+.fw-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem 0.6rem; align-items: end; }
+.fw-f { display: block; margin: 0; min-width: 0; }
+.fw-f--wide { grid-column: 1 / -1; }
+.fw-l { display: block; margin-bottom: 0.1rem; color: var(--k-muted); font-size: 0.84rem; line-height: 1.3; }
+.fw-f input:not([type="checkbox"]) { width: 100%; height: 2.75rem; margin: 0; padding: 0 0.6rem; font-size: 1rem; }
+.fw-form .fw-f input[name][aria-invalid="true"], .fw-form .fw-f input[name][aria-invalid="true"]:not([type=checkbox]):not([type=radio]):focus { border-bottom-color: var(--k-deficit) !important; background-image: none; }
+.fw-f--switch { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; }
+.fw-f--switch input { margin: 0; }
+.fw-more { justify-self: start; align-self: center; }
+.fw-err { margin: 0.6rem 0 0; color: var(--k-deficit); font-size: 0.88rem; }
+.fw-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
+.fw .fw-btns button, .fw button.fw-more { min-height: 2.5rem; margin: 0; padding: 0 0.85rem; font-size: 0.88rem; line-height: 1.2; }
+.fw-btns .fw-del { margin-left: auto; }
+.fw-none { margin: 0; padding: 1.4rem 0; color: var(--k-muted); text-align: center; }
+
+/* yours: a coin for each 100 (or more, once there are many) */
+.fw-coins { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 0.75rem; min-height: 6.9rem; padding: 0.6rem 0; }
+.fw-pile { display: flex; flex-direction: column-reverse; align-items: center; padding-top: 1rem; }
+.fw-pile i {
+  width: 3.6rem; height: 1.25rem; margin-top: -0.7rem; border-radius: 50%;
+  background: linear-gradient(90deg, var(--k-metal-edge), var(--k-coin) 40%, color-mix(in srgb, var(--k-coin) 45%, #fff) 55%, var(--k-metal-ring-lo));
+  box-shadow: 0 3px 0 var(--k-metal-line), 0 4px 5px #0007;
+  animation: fw-drop 0.35s cubic-bezier(0.3, 1.4, 0.6, 1) both; animation-delay: calc(var(--n) * 45ms);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.fw-pile:hover i { transform: translateY(calc(var(--n) * -0.4px - 1px)); }
+@keyframes fw-drop { from { opacity: 0; transform: translateY(-34px); } }
+.fw-each { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 1rem; margin: 0; color: var(--k-muted); font-size: 0.9rem; }
+
+.fw-foot { display: flex; justify-content: center; padding: 1.8rem 0 0.5rem; }
+.fw .head-btn.fw-calc-btn { height: 2.75rem; padding: 0 1rem; font-size: 0.95rem; color: var(--k-muted); }
+.fw .head-btn.fw-calc-btn:hover, .fw .head-btn.fw-calc-btn:focus-visible { color: var(--k-brass); }
+.fw-calc-btn > .ic { font-size: 1.25rem; }
+.fw-calc { animation: fw-form-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fw .fl-foot { text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+  .medal, .medal-fill, .fw, .fw-fold, .fw-chev, .fw-pay, .fw-row, .fw-mouth > button::after, .fw-pile i { transition: none; }
+  .is-just .medal::after { display: none; }
+  .fw-line.is-just, .fw-form, .fw-pile i, .fw-calc { animation: none; }
+}
+
+.calc-grid .an-lrow span:first-child { white-space: normal; }
+.calc-grid .an-lrow b { white-space: nowrap; }
 .fl-disclaimer { font-size: 0.74rem; margin: 0.75rem 0 0; line-height: 1.45; }
-.fl-disclaimer a { cursor: pointer; }
-/* the year card's line is a few short facts, joined by dots; with none of them there is no line */
-.fl-ystrip .fl-disclaimer > span ~ span::before { content: " · "; }
-.fl-ystrip .fl-disclaimer:not(:has(span)) { display: none; }
 .fl-foot { margin: 1rem 0 0; }
-@media (max-width: 900px) {
-  .fl-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .fl-rail { flex-wrap: wrap; gap: 0.75rem; }
-  .fl-rail::before { display: none; }
-  .fl-q { flex: 1 1 calc(50% - 0.4rem); }
-  .fl-q-none { flex: 1 1 100%; }
-}
-@media (max-width: 520px) { .fl-tiles { grid-template-columns: 1fr 1fr; } }
+@keyframes fl-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--k-coin) 55%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
 
 /* ── the calculator ────────────────────────────────────────────── */
 .calc { border: 1px solid var(--k-border); border-radius: 8px; background: var(--k-surface); padding: 1.1rem 1.25rem; }
@@ -4271,7 +4374,6 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 .calc-a .seg-toggle { align-self: flex-start; margin: 0; }
 .calc-a--switch { flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem; }
 .calc-a--switch input { margin: 0; }
-.fl-plan-inputs .calc-a .ctl-num { width: 5.5rem !important; }
 .calc-params { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem 1.5rem; align-items: center; }
 .calc-p { display: grid; grid-template-columns: 6.6rem 76px auto; column-gap: 8px; align-items: center; justify-content: start; margin: 0; min-width: 0; }
 .calc-p .fl-lbl { justify-content: flex-end; text-align: right; white-space: nowrap; }
@@ -5828,15 +5930,9 @@ button.fl-wait-chip:active { transform: scale(0.95); }
   .days-table--fl .wk-cols, .days-table--fl .wk-line { grid-template-columns: minmax(15rem, 1fr) 3.2rem 5.2rem minmax(15rem, 1fr) 6.6rem 3.8rem 8.2rem; } /* the end holds Confirm and its arrow */
 }
 
-/* the Freelance tab: what the year lost to the exchange, and where the money landed */
-.fl-fxlost { margin: 0.45rem 0 0; padding-left: 0.5rem; border-left: 2px solid var(--k-coin); font-size: 0.82rem; color: var(--k-muted); animation: acct-in 0.35s ease-out; }
-.fl-landed { margin-top: 0.5rem; animation: acct-in 0.35s ease-out; }
-.fl-landed ul { list-style: none; margin: 0.2rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
-.fl-landed li { margin: 0; padding: 0; display: flex; gap: 0.4rem; align-items: baseline; font-size: 0.82rem; }
-.fl-landed-name { color: var(--k-muted); }
 @keyframes acct-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .acct-item .acct-kind, .acct-star, .acct-star svg, .fx-chip, .acct-curlist, .fx-tip, .fl-fxlost, .fl-landed { transition: none; animation: none; transform: none; }
+  .acct-item .acct-kind, .acct-star, .acct-star svg, .fx-chip, .acct-curlist, .fx-tip { transition: none; animation: none; transform: none; }
 }
 
 /* Country and format (Settings > General), and the Simple tax module of the Freelance tab */
@@ -5844,12 +5940,9 @@ button.fl-wait-chip:active { transform: scale(0.95); }
 .locale-hint p { margin: 0; font-size: 0.9rem; }
 .locale-hint-actions { display: flex; gap: 0.5rem; align-items: center; }
 @keyframes locale-hint-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-.fl-aside-line { margin: 0.4rem 0 0; font-size: 1.05rem; }
-.fl-tiles--simple { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .calc-seg--aside { background: color-mix(in srgb, var(--k-sick) 70%, transparent); }
 .calc-seg--aside .calc-seg-lbl { color: var(--k-text); }
 @container (min-width: 5.5rem) { .calc-seg--aside .calc-seg-lbl { display: initial; } }
-@media (max-width: 520px) { .fl-tiles--simple { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .locale-hint { animation: none; } }
 
 /* ================================================================

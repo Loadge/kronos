@@ -97,9 +97,8 @@ HEADS = {
     "freelance": """
 - /children: equal
 - heading "Freelance" [level=2]
-- button /Freelance options/
-- button "Freelance CSV"
-- button "Payouts CSV"
+- button "Freelance options"
+- button "Export"
 """
     + YEAR.format(name="Freelance"),
     "settings": """

@@ -262,6 +262,7 @@ function drTicks(lo) {
 function app() {
   return {
     ...kronosTape(),   // tape.js: the Tasks page
+    ...kronosFlow(),   // flow.js: the Freelance page
     // ---------- nav + global state ---------------------------------------
     tab: 'dashboard',
     error: null,
@@ -379,7 +380,6 @@ function app() {
       { id: 'templates',  group: 'employee',  label: 'Templates',  fields: [] },
       { id: 'sources',    group: 'freelance', label: 'Sources',    fields: [] },
       { id: 'taxes',      group: 'freelance', label: 'Taxes',      fields: [] },
-      { id: 'projection', group: 'freelance', label: 'Projection', fields: ['freelance_hours_per_week', 'freelance_days_off'] },
       { id: 'currency',   group: 'freelance', label: 'Currency',   fields: [] },
       { id: 'locale',     group: 'general',   label: 'Country', fields: ['country', 'number_format'] },
       { id: 'history',    group: 'general',   label: 'History',    fields: [] },
@@ -5230,7 +5230,6 @@ function app() {
         if ('country' in body && body.country !== wasCountry) this._countryMoved(wasCountry);
         if (section) this._setStatus(section, 'saved'); else if (!quiet) this.showToast('Settings saved', 'neutral');
         this.loadDashboard();  // the target or the start date may have moved every number
-        if ('freelance_hours_per_week' in body) this._flStale = true;  // the projection moved
       } catch (e) { this.error = e.message; if (section) this._setStatus(section, 'error'); }
     },
     // The country changed: the holidays follow it (unless a country of their own was picked), and the tax
@@ -5881,17 +5880,6 @@ function app() {
         blockEst: this.lineEur(blocks.map(b => ({ eur: b.amount_eur }))),
         paid, hasPaid: paidLines.length > 0, gap: Math.round((paid - paidEst) * 100) / 100,
       };
-    },
-    // The Freelance hero splits its year only once a payout counts in it.
-    flSplitOn() { return (this.flSummary?.total.paid_out_eur || 0) > 0; },
-    flSplitPct() {
-      const t = this.flSummary?.total;
-      const all = t ? (t.paid_out_eur || 0) + (t.estimated_eur || 0) : 0;
-      return all > 0 ? Math.round(t.paid_out_eur / all * 1000) / 10 : 0;
-    },
-    flAwaitingLabel() {
-      const n = this.flSummary?.awaiting_payout || 0;
-      return `${n} week${n !== 1 ? 's' : ''} awaiting a payout`;
     },
     // From the Freelance tab to the weeks still without a payout: Days > Freelance.
     async openAwaitingInDays() {
@@ -6548,7 +6536,7 @@ function app() {
     _taxBody() {
       const t = this.taxForm;
       return { year: this.taxYear, salary_annual: Number(t.salary_annual) || 0, tarifa_plana: !!t.tarifa_plana, inicio_actividad: !!t.inicio_actividad,
-        set_aside_share: Math.round((Number(t.set_aside_pct) || 0) * 10) / 1000, gestoria_annual: Number(t.gestoria_annual) || 0, other_expenses: Number(t.other_expenses) || 0 };
+        start_date: t.start_date || null, set_aside_share: Math.round((Number(t.set_aside_pct) || 0) * 10) / 1000, gestoria_annual: Number(t.gestoria_annual) || 0, other_expenses: Number(t.other_expenses) || 0 };
     },
     taxDirty() { return !!this.taxForm && JSON.stringify(this._taxBody()) !== this._taxSaved; },
     // Where the shown values come from: the year's own row, an earlier year's, or the defaults.
@@ -6604,13 +6592,21 @@ function app() {
     // freelance — the year (Freelance tab + dashboard card)
     // =====================================================================
     async loadFreelance() {
-      // the projection's inputs are settings: have them before the strip renders
-      await Promise.all([this.loadSources(), this.loadFlSummary(), this.blocks.length ? Promise.resolve() : this.loadDays(), this._settingsSaved ? Promise.resolve() : this.loadSettings()]);
-      if (!this.calc.result && this.flSummary) { this.calcFromYear(false); }
+      // the page's words depend on the country, a setting: have it before they are put together
+      await Promise.all([this.loadSources(), this.blocks.length ? Promise.resolve() : this.loadDays(), this._settingsSaved ? Promise.resolve() : this.loadSettings()]);
+      await this.loadFlSummary();
+      if (this.fwCalc && !this.calc.result && this.flSummary) this.calcFromYear(false);
     },
+    // Two presses on the year's arrows ask twice: only the newest answer is shown.
     async loadFlSummary(year = this.flYear) {
-      try { this.flSummary = await this.api('GET', `/api/freelance/summary?year=${year}`); this._flStale = false; }
-      catch (e) { this.error = e.message; }
+      const seq = this._flSeq = (this._flSeq || 0) + 1;
+      try {
+        const s = await this.api('GET', `/api/freelance/summary?year=${year}`);
+        if (seq !== this._flSeq) return;
+        this.flSummary = s;
+        this.fwV = this._fwBuild();
+        this._flStale = false;
+      } catch (e) { this.error = e.message; }
     },
     setFlYear(y) { this.flYear = y; this.loadFlSummary(y); },
     flYears() {
@@ -6638,7 +6634,6 @@ function app() {
         year: { hours: this.blockHours(year), eur: this.blockEur(year, rYear) },
         setAside: Math.round(this.blockEur(month, rMonth) * share * 100) / 100,
         share,
-        netPerHour: this.flSummary?.projection?.eur_per_hour_net ?? null,
       };
     },
     // Eight tiny bars: the freelance hours of the last eight weeks, this one last.
@@ -6655,72 +6650,9 @@ function app() {
       return weeks.map(w => ({ ...w, pct: Math.round(w.hours / max * 100) }));
     },
 
-    // The twelve months of the year as bars: what was billed (solid) and, after today, the
-    // planned share of the projection (dashed). Built as markup like the other charts.
-    flMonthsSvg() {
-      const s = this.flSummary;
-      if (!s) return '';
-      const W = 420, H = 150, PADL = 8, PADR = 8, PADT = 26, PADB = 20;
-      const today = new Date(this.todayIso() + 'T12:00:00');
-      const year = s.year;
-      const planned = s.projection.planned_gross_eur || 0;
-      // spread the planned gross over the days after today, month by month
-      const dec31 = new Date(year, 11, 31), jan1 = new Date(year, 0, 1);
-      const after = d => Math.max(0, Math.min(d, dec31) - Math.max(today, jan1 - 1)) / 86400000;
-      const daysLeft = today.getFullYear() > year ? 0 : (dec31 - (today < jan1 ? new Date(jan1 - 86400000) : today)) / 86400000;
-      const bars = s.by_month.map(m => {
-        const mEnd = new Date(year, m.month, 0);
-        const share = daysLeft > 0 ? after(mEnd) - after(new Date(year, m.month - 1, 0)) : 0;
-        return { month: m.month, real: m.gross_eur, paid: m.paid_out_eur || 0, hours: m.hours, plan: share > 0 ? planned * share / daysLeft : 0 };
-      });
-      const split = this.flSplitOn();  // paid out solid, estimated lighter; without payouts one bar as always
-      const max = Math.max(1, ...bars.map(b => b.real + b.plan));
-      const bw = (W - PADL - PADR) / 12;
-      const Y = v => PADT + (H - PADT - PADB) * (1 - v / max);
-      const f = n => n.toFixed(1);
-      let out = '';
-      const M = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-      bars.forEach((b, i) => {
-        const x = PADL + i * bw + bw * 0.18, w = bw * 0.64;
-        const isNow = today.getFullYear() === year && today.getMonth() === i;
-        const paid = split ? Math.min(b.paid, b.real) : b.real, est = b.real - paid;
-        const tip = `${new Date(year, i, 1).toLocaleDateString('en-US', { month: 'long' })} · ${this.fmtMoney(b.real)}${split && paid > 0 ? ` · ${this.fmtMoney(paid)} paid out` : ''}`;
-        if (paid > 0) out += `<rect class="flm-bar${split ? ' paid' : ''}${isNow ? ' now' : ''}" x="${f(x)}" y="${f(Y(paid))}" width="${f(w)}" height="${f(Y(0) - Y(paid))}" rx="2" style="--i:${i}"><title>${tip}</title></rect>`;
-        if (est > 0.005) out += `<rect class="flm-est${isNow ? ' now' : ''}" x="${f(x)}" y="${f(Y(b.real))}" width="${f(w)}" height="${f(Y(paid) - Y(b.real))}" rx="2" style="--i:${i}"><title>${tip}</title></rect>`;
-        if (b.plan > 0.5) out += `<rect class="flm-plan" x="${f(x)}" y="${f(Y(b.real + b.plan))}" width="${f(w)}" height="${f(Y(0) - Y(b.plan))}" rx="2" style="--i:${i}"><title>planned · ${this.fmtMoney(b.plan)}</title></rect>`;
-        if (b.real > 0) out += `<text class="flm-val" x="${f(x + w / 2)}" y="${f(Y(b.real + b.plan) - 4)}">${this.fmtMoney0(b.real)}</text>`;
-        out += `<text class="flm-lbl${isNow ? ' now' : ''}" x="${f(x + w / 2)}" y="${H - 6}">${M[i]}</text>`;
-      });
-      out += `<line class="flm-axis" x1="${PADL}" x2="${W - PADR}" y1="${f(Y(0))}" y2="${f(Y(0))}"/>`;
-      return `<svg class="flm" viewBox="0 0 ${W} ${H}" aria-hidden="true">${out}</svg>`;
-    },
-    flQuarterLabel(q) {
-      const f = iso => new Date(iso + 'T12:00:00').toLocaleDateString(this.dateLocale(), { day: 'numeric', month: 'short' });
-      return `${f(q.from)} – ${f(q.to)}`;
-    },
-    flDeadlineLabel(q) {
-      return new Date(q.deadline + 'T12:00:00').toLocaleDateString(this.dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
-    },
-    flQuarterStatus(q) {
-      return { paid: 'filed', due: 'due now', current: 'running', future: 'ahead' }[q.status] || q.status;
-    },
     // Spain's tax module is the one with brackets, the RETA and the quarterly 130; every other country
     // has the Simple one (a share of every payment set aside).
     isSpain() { return (this.settingsForm.country || 'ES') === 'ES'; },
-    // The 130's rail: a card for each quarter with something in it, and one chip ("Q1 · Q2 nothing") where the
-    // first quarter with nothing falls. Nothing is no hours, no income and nothing to pay.
-    flRail() {
-      const qs = this.flSummary?.quarters || [];
-      const nothing = q => !q.hours && !q.gross_eur && !q.payment;
-      const label = qs.filter(nothing).map(q => q.label).join(' · ') + ' nothing';
-      const out = [];
-      let chip = false;
-      for (const q of qs) {
-        if (!nothing(q)) out.push({ key: 'q' + q.quarter, none: false, q });
-        else if (!chip) { chip = true; out.push({ key: 'none', none: true, label }); }
-      }
-      return out;
-    },
     // The foot of the page: the rules the figures follow and the one "check with an adviser".
     flFoot() {
       const f = this.flSummary?.projection?.figures;
@@ -6728,16 +6660,6 @@ function app() {
       const rules = this.isSpain() ? `${f.fiscal_year} rules, ${f.region}` : 'a share of every payment set aside, no brackets';
       return `${rules} · estimate: check with an adviser`;
     },
-    // The projection's two inputs live in the config; editing them here saves them.
-    async flSaveProjection() {
-      const body = { freelance_hours_per_week: Number(this.settingsForm.freelance_hours_per_week) || 0, freelance_days_off: Number(this.settingsForm.freelance_days_off) || 0 };
-      try {
-        await this.api('PUT', '/api/config', body);
-        if (this._settingsSaved) Object.assign(this._settingsSaved, body);
-        await this.loadFlSummary();
-      } catch (e) { this.error = e.message; }
-    },
-
     // The two shortcuts between the Calculator and the Freelance options: change an input,
     // then see what it does to a rate, a day, a year — and back.
     openFreelanceOptions(section = 'taxes') {
@@ -6752,7 +6674,7 @@ function app() {
       this._flStale = true;
       await this.go('freelance');  // loads the year's summary afresh
       this.calcFromYear();  // the calculator starts from the inputs just changed
-      this.$nextTick(() => document.getElementById('fl-calc')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      this.fwOpenCalc(true);
     },
 
     // =====================================================================
@@ -6904,7 +6826,7 @@ function app() {
       if (!this.hasFreelance()) return null;
       const vis = this.anFlVisible();
       const hours = this.blockHours(vis), lines = this.flLines(vis, this.anFlRange()), eur = this.lineEur(lines);
-      const netShare = this.flSummary?.projection?.figures?.net_share ?? null;
+      const netShare = this.flSummary?.flow?.left_share ?? null;  // what the Freelance page calls yours
       return { hours, eur, ...this.lineSplit(lines), blocks: vis.length, rate: hours ? Math.round(eur / hours * 100) / 100 : 0,
         netRate: hours && netShare !== null ? Math.round(eur / hours * netShare * 100) / 100 : null, year: this.flSummary?.year };
     },

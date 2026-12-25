@@ -356,56 +356,8 @@ def _open_freelance_tab(page, base_url: str) -> None:
 
 
 class TestPayoutSplitOnScreens:
-    """Wherever a freelance total is shown it says how much is paid out and how much estimated."""
-
-    def test_the_hero_splits_the_year_and_matches_the_summary(self, page, base_url):
-        _split_fixture(base_url)
-        with httpx.Client(base_url=base_url) as c:
-            total = c.get(f"/api/freelance/summary?year={TODAY.year}").json()["total"]
-        assert total["paid_out_eur"] == 150 and total["estimated_eur"] == 50
-        _open_freelance_tab(page, base_url)
-        split = page.locator("[data-testid='fl-split']")
-        split.wait_for(timeout=5000)
-        text = split.inner_text()
-        # money reads with cents everywhere outside the charts: €150.00, not €150
-        assert f"€{total['paid_out_eur']:,.2f} paid out" in text
-        assert f"€{total['estimated_eur']:,.2f} estimated" in text
-        # the big number stays the gross
-        page.wait_for_function(
-            "() => document.querySelector(\"[data-testid='fl-gross']\").innerText === '€200.00'",
-            timeout=3000,
-        )
-        # the thin bar is 150 of 200
-        width = page.locator(".fl-splitbar .p").evaluate("e => e.style.width")
-        assert width == "75%"
-
-    def test_a_month_bar_with_a_payout_has_both_parts_in_proportion(self, page, base_url):
-        _split_fixture(base_url)
-        _open_freelance_tab(page, base_url)
-        page.wait_for_selector(".flm-est", timeout=5000)
-        paid = page.locator(".flm-bar").first.evaluate("e => e.getBBox().height")
-        est = page.locator(".flm-est").first.evaluate("e => e.getBBox().height")
-        assert est > 0 and abs(paid / est - 3) < 0.05  # 150 against 50
-        # the legend under the number says it once; the chart has no second one
-        assert page.locator(".fl-legend").count() == 0
-        split = page.locator("[data-testid='fl-split']").inner_text()
-        assert "paid out" in split and "estimated" in split
-
-    def test_weeks_still_awaiting_a_payout_link_to_days(self, page, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=LAST_WEDNESDAY.isoformat(), source_id=src, hours=1)
-        other = _source(base_url, "Other", 60)
-        _block(base_url, date=MONDAY.isoformat(), source_id=other, hours=1)
-        _payout(base_url, source_id=other, week_start=MONDAY.isoformat(), amount=70)
-        with httpx.Client(base_url=base_url) as c:
-            n = c.get(f"/api/freelance/summary?year={TODAY.year}").json()["awaiting_payout"]
-        assert n >= 1
-        _open_freelance_tab(page, base_url)
-        link = page.locator("[data-testid='fl-awaiting']")
-        link.wait_for(timeout=5000)
-        assert link.inner_text() == f"{n} week{'s' if n != 1 else ''} awaiting a payout"
-        link.click()
-        page.wait_for_selector("[data-testid='days-freelance']", timeout=5000)
+    """The dashboard, Weeks and Year say how much is paid out and how much estimated. On the
+    Freelance page it is the fill of the medallions (test_freelance_flow)."""
 
     def test_the_dashboard_card_puts_estimated_and_paid_out_side_by_side(self, page, base_url):
         _split_fixture(base_url)
@@ -460,15 +412,6 @@ class TestPayoutSplitOnScreens:
         assert paid_token not in ("", "rgba(0, 0, 0, 0)")
         assert colour("[data-testid='fl-dash-paid-week']") == paid_token
         assert colour("[data-testid='fl-dash-est-week']") != paid_token
-        # the Freelance hero
-        _open_freelance_tab(page, base_url)
-        page.wait_for_selector("[data-testid='fl-split']", timeout=5000)
-        assert colour(".fl-splitline .fl-sw.paid + b") == paid_token
-        assert colour(".fl-splitline .fl-sw.est + b") != paid_token
-        assert (
-            page.locator(".flm-bar.paid").first.evaluate("e => getComputedStyle(e).fill")
-            == paid_token
-        )
         # Days: the tag of a fully paid week, against an estimated one
         _open_days_freelance(page, base_url)
         page.wait_for_selector(".wk-tag", timeout=3000)
@@ -516,6 +459,7 @@ class TestPayoutSplitOnScreens:
     def test_the_payouts_csv_downloads(self, page, base_url):
         _split_fixture(base_url)
         _open_freelance_tab(page, base_url)
+        page.locator(".page-head").get_by_role("button", name="Export").click()
         with page.expect_download() as dl:
             page.locator("[data-testid='payouts-csv']").click()
         path = dl.value.path()
@@ -528,11 +472,7 @@ class TestPayoutSplitOnScreens:
         src = _source(base_url, "Local", 60)
         _block(base_url, date=TODAY.isoformat(), source_id=src, hours=2)
         _open_freelance_tab(page, base_url)
-        page.wait_for_selector(".flm-bar", timeout=5000)
-        assert page.locator("[data-testid='fl-split']").count() == 0
-        assert page.locator(".fl-awaiting").count() == 0
-        assert page.locator(".flm-est").count() == 0
-        assert page.locator(".fl-legend").count() == 0
+        assert "less than billed" not in page.locator(".fw").inner_text()
 
         page.evaluate("Alpine.$data(document.querySelector('main')).go('dashboard')")
         page.locator("[data-testid='freelance-card']").wait_for(timeout=5000)

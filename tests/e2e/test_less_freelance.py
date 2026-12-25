@@ -1,10 +1,10 @@
 """E2E: the Freelance page with less on it.
 
-The Calculator folds its assumptions into one opener ("Assumptions · USD · 220 days · 2.25 h") and
-shows three results, with "Show breakdown" for the rest. The hero has one legend and no line of
-hours, rates and blocks; the year card has no Gross and no "Keeps of each €"; in Modelo 130 the
-quarters with nothing are one chip and the rule is a "?"; "check with an adviser" is said once, at
-the foot. Spain's tax module and the simple one (any other country) are both held to it.
+The Calculator sits behind its button, folds its assumptions into one opener ("Assumptions · USD ·
+220 days · 2.25 h") and shows three results, with "Show breakdown" for the rest. A quarter with
+nothing in it has no 130 to pay and no row; "check with an adviser" is said once, at the foot.
+Spain's tax module and the simple one (any other country) are both held to it. What the page is
+made of (the stream, its three lists and their actions) is in test_freelance_flow.
 
 Figures: the literals below were read from the page before the change (the calculator's API did not
 move): EUR 100/h, 2 h a day, 220 days, nothing else, is 30,225.48 a year in Spain and 30,800.00
@@ -18,6 +18,8 @@ import re
 
 import httpx
 import pytest
+
+from .conftest import settled
 
 pytestmark = pytest.mark.e2e
 
@@ -46,8 +48,6 @@ def _wipe(base_url: str) -> None:
             json={
                 "daily_target_hours": 8,
                 "vacation_budget_days": 0,
-                "freelance_hours_per_week": 0,
-                "freelance_days_off": 0,
                 "country": "ES",
                 "number_format": "en-US",
             },
@@ -89,23 +89,19 @@ def _app(page, js: str):
 
 
 def _open(page, base_url: str, year: int | None = None) -> None:
-    """The Freelance tab, with the summary and the first calculation in. `year`: another year."""
+    """The Freelance tab with its calculator open and the first calculation in; or, with `year`,
+    that year's page and the calculator shut."""
     page.goto(f"{base_url}/#freelance")
+    page.wait_for_selector("[data-testid='fw']", timeout=8000)
+    if year is not None:
+        _app(page, f"d.fwSetYear({year});")
+        page.wait_for_selector(f"[data-testid='fw'][data-year='{year}']", timeout=8000)
+        return
+    page.locator("[data-testid='fw-calc-btn']").click()
     page.wait_for_selector("[data-testid='fl-calc']", timeout=8000)
     page.wait_for_function(
-        "() => { const d = Alpine.$data(document.querySelector('main'));"
-        " return !!d.calc.result && !!d.flSummary; }",
-        timeout=8000,
+        "() => !!Alpine.$data(document.querySelector('main')).calc.result", timeout=8000
     )
-    if year is not None:
-        _app(page, f"d.setFlYear({year});")
-        page.wait_for_function(
-            f"() => Alpine.$data(document.querySelector('main')).flSummary?.year === {year}",
-            timeout=8000,
-        )
-        page.wait_for_selector(
-            "[data-testid='fl-quarters'], [data-testid='fl-aside']", timeout=5000
-        )
 
 
 def _results(page) -> tuple[str, str, str]:
@@ -458,137 +454,27 @@ class TestTheSimpleModeToo:
         assert "check with an adviser" not in page.locator(".calc-out").inner_text()
 
 
-# ── F1 · the hero ─────────────────────────────────────────────────────────────
+# ── what is left of the hero: its one warning ─────────────────────────────────
 
 
-def _paid_fixture(base_url: str) -> int:
-    with httpx.Client(base_url=base_url) as c:
-        acc = c.post("/api/freelance/accounts", json={"name": "Bank EUR", "currency": "EUR"}).json()
+def test_a_block_without_a_rate_still_says_so(page, base_url):
+    """The one warning of the old line of hours and rates is a warning, and stays."""
     src = _source(base_url, "Local", 60)
-    monday = TODAY - datetime.timedelta(days=TODAY.weekday() + 7)
-    _block(base_url, date=(monday + datetime.timedelta(days=2)).isoformat(), source_id=src, hours=2)
-    # this week's block has no payout yet: that part is "estimated"
-    _block(base_url, date=TODAY.isoformat(), source_id=src, hours=1)
-    r = httpx.post(
-        f"{base_url}/api/freelance/payouts",
-        json={
-            "source_id": src,
-            "week_start": monday.isoformat(),
-            "legs": [{"account_id": acc["id"], "amount": 100}],
-        },
-    )
-    assert r.status_code == 201, r.text
-    return src
+    _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
+
+    def answer(route):
+        body = route.fetch().json()
+        body["total"]["missing_fx"] = 2
+        route.fulfill(json=body)
+
+    page.route("**/api/freelance/summary*", answer)
+    _open(page, base_url)
+    note = page.locator(".fw-c-in > .fw-note.deficit")
+    note.wait_for(timeout=5000)
+    assert " ".join(note.inner_text().split()) == "2 without an exchange rate"
 
 
-class TestTheHero:
-    def test_one_legend_and_no_line_of_hours_rates_and_blocks(self, page, base_url):
-        _paid_fixture(base_url)
-        _open(page, base_url)
-        hero = page.locator(".fl-hero")
-        # the legend under the number stays, the second one under the chart is gone
-        split = hero.locator("[data-testid='fl-split']")
-        assert "paid out" in split.inner_text() and "estimated" in split.inner_text()
-        assert page.locator(".fl-legend").count() == 0
-        text = " ".join(hero.inner_text().split())
-        assert text.count("paid out") == 1 and text.count("estimated") == 1
-        # no hours, no gross rate, no net rate, no count of blocks
-        assert page.locator(".fl-hero .hero-cap").count() == 0
-        assert not re.search(r"\bblocks?\b", text), text
-        assert "gross" not in text.replace("set aside", "")
-        assert not re.search(r"/h", text), text
-
-    def test_without_a_payout_there_is_no_legend_at_all(self, page, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
-        _open(page, base_url)
-        assert page.locator(".fl-legend").count() == 0
-        assert page.locator("[data-testid='fl-split']").count() == 0
-        assert page.locator(".fl-hero .hero-cap").count() == 0
-        page.wait_for_function(
-            "() => document.querySelector('[data-testid=fl-gross]').innerText === '€120.00'",
-            timeout=5000,
-        )
-
-    def test_a_block_without_a_rate_still_says_so(self, page, base_url):
-        """The one warning of that line is a warning, and stays."""
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
-
-        def answer(route):
-            body = route.fetch().json()
-            body["total"]["missing_fx"] = 2
-            route.fulfill(json=body)
-
-        page.route("**/api/freelance/summary*", answer)
-        _open(page, base_url)
-        cap = page.locator(".fl-hero .hero-cap")
-        cap.wait_for(timeout=5000)
-        assert " ".join(cap.inner_text().split()) == "2 without an exchange rate"
-
-    def test_the_hero_is_one_column_of_text_on_a_phone(self, browser, base_url):
-        _paid_fixture(base_url)
-        ctx = browser.new_context(viewport={"width": 375, "height": 812})
-        page = ctx.new_page()
-        try:
-            _open(page, base_url)
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            assert page.locator(".fl-legend").count() == 0
-        finally:
-            ctx.close()
-
-
-# ── F2 · the year card ────────────────────────────────────────────────────────
-
-
-def _tile_names(page) -> list[str]:
-    return [
-        t.split("·")[0].split("\n")[0].strip()
-        for t in page.locator(".fl-tile > span").all_inner_texts()
-    ]
-
-
-class TestTheYearCard:
-    def test_spain_loses_gross_and_keeps_of_each_euro(self, page, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
-        _open(page, base_url)
-        names = _tile_names(page)
-        assert names == ["Expenses", "RETA", "IRPF", "Refund", "Net", "Net per hour"], names
-        card = page.locator("[data-testid='fl-projection']").inner_text()
-        assert "Keeps of each" not in card and "Gross" not in card
-        # the total and the bar still say it
-        assert page.locator("[data-testid='fl-gross']").inner_text() == "€120.00"
-        assert page.locator("[data-testid='fl-projection'] .fl-fall .calc-seg").count() >= 2
-
-    def test_the_simple_mode_too(self, page, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
-        _country(base_url, "DE")
-        _open(page, base_url)
-        names = _tile_names(page)
-        assert names == ["Expenses", "Set aside", "Net", "Net per hour"], names
-        assert "Keeps of each" not in page.locator("[data-testid='fl-projection']").inner_text()
-        assert page.locator(".fl-tiles--simple .fl-tile").count() == 4
-
-    def test_the_tiles_fit_on_a_phone(self, browser, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=f"{YEAR}-01-05", source_id=src, hours=2)
-        ctx = browser.new_context(viewport={"width": 375, "height": 812})
-        page = ctx.new_page()
-        try:
-            _open(page, base_url)
-            got = page.evaluate(
-                """() => ({ sideways: document.documentElement.scrollWidth - innerWidth,
-                  clipped: [...document.querySelectorAll('.fl-tile')]
-                    .filter(e => e.scrollWidth > e.clientWidth + 1).length })"""
-            )
-            assert got["sideways"] <= 0 and got["clipped"] == 0, got
-        finally:
-            ctx.close()
-
-
-# ── F3 · Modelo 130 ───────────────────────────────────────────────────────────
+# ── the quarters with a 130 ───────────────────────────────────────────────────
 
 QUARTER_DATES = {1: f"{PAST}-02-05", 2: f"{PAST}-05-06", 3: f"{PAST}-08-05", 4: f"{PAST}-11-05"}
 
@@ -599,104 +485,31 @@ def _quarters_with_money(base_url: str, *quarters: int) -> None:
         _block(base_url, date=QUARTER_DATES[q], source_id=src, hours=3)
 
 
-def _rail(page) -> list[str]:
-    """What the rail says, left to right: "Q3" for a card, the chip's own text for the chip."""
-    return page.evaluate(
-        """() => [...document.querySelectorAll('[data-testid=fl-quarters] > li')].map(li =>
-             li.classList.contains('fl-q-none') ? li.innerText.trim().replace(/\\s+/g, ' ')
-                                                : li.querySelector('.fl-q-head b').innerText)"""
+class TestTheQuartersWithA130:
+    @pytest.mark.parametrize(
+        "quarters",
+        [(1, 2, 3, 4), (3, 4), (1, 3, 4), (1, 3), ()],
+        ids=["all", "first-two-empty", "one-between", "two-apart", "none"],
     )
-
-
-class TestModelo130:
-    def test_no_empty_quarter_no_chip(self, page, base_url):
-        _quarters_with_money(base_url, 1, 2, 3, 4)
+    def test_a_quarter_with_nothing_in_it_has_no_row(self, page, base_url, quarters):
+        if quarters:
+            _quarters_with_money(base_url, *quarters)
+        else:
+            _source(base_url)
         _open(page, base_url, PAST)
-        assert _rail(page) == ["Q1", "Q2", "Q3", "Q4"]
-        assert page.locator(".fl-q-none").count() == 0
+        names = page.locator("#fw-tax .fw-t > span").all_inner_texts()
+        rest = [f"Renta {PAST}"] if quarters else []
+        assert names == [f"Q{q} · form 130" for q in quarters] + rest
 
-    def test_the_first_two_empty_are_one_chip(self, page, base_url):
+    def test_a_row_says_what_and_by_when(self, page, base_url):
         _quarters_with_money(base_url, 3, 4)
         _open(page, base_url, PAST)
-        assert _rail(page) == ["Q1 · Q2 nothing", "Q3", "Q4"]
-
-    def test_an_empty_quarter_between_two_with_money(self, page, base_url):
-        _quarters_with_money(base_url, 1, 3, 4)
-        _open(page, base_url, PAST)
-        assert _rail(page) == ["Q1", "Q2 nothing", "Q3", "Q4"]
-
-    def test_two_apart_are_still_one_chip(self, page, base_url):
-        _quarters_with_money(base_url, 1, 3)
-        _open(page, base_url, PAST)
-        assert _rail(page) == ["Q1", "Q2 · Q4 nothing", "Q3"]
-        assert page.locator(".fl-q-none").count() == 1
-
-    def test_all_four_empty(self, page, base_url):
-        _source(base_url)
-        _open(page, base_url, PAST)
-        assert _rail(page) == ["Q1 · Q2 · Q3 · Q4 nothing"]
-        assert page.locator(".fl-q").count() == 0
-        # the page is whole: the "?" is there, the foot of the 130 is not
-        assert page.locator("[data-testid='fl-130-help']").is_visible()
-
-    def test_the_cards_keep_what_they_said(self, page, base_url):
-        _quarters_with_money(base_url, 3, 4)
-        _open(page, base_url, PAST)
-        card = page.locator(".fl-q", has_text="Q3")
-        text = " ".join(card.inner_text().split())
-        assert "filed" in text.lower() and "3h" in text and "€180.00" in text and "to pay" in text
-        assert "by " in text  # the deadline
+        # 180 euros a quarter: 20 % of 95 % of them
+        third = " ".join(page.locator(f"[data-fw='tax:{PAST}-Q3']").inner_text().split())
+        assert "€34.20" in third and "by Oct 21" in third  # Oct 20 of 2024 was a Sunday
         # the fourth 130 falls in January of the next year
-        assert "Jan 30, 2025" in " ".join(page.locator(".fl-q", has_text="Q4").inner_text().split())
-
-    def test_both_sentences_are_gone_and_the_rule_is_a_question_mark(self, page, base_url):
-        _quarters_with_money(base_url, 1, 2, 3, 4)
-        _open(page, base_url, PAST)
-        body = page.locator("section[aria-label='Freelance']").inner_text()
-        assert "of the net yield since" not in body
-        assert "through the 130" not in body and "in the Renta" not in body
-        help_ = page.locator("[data-testid='fl-130-help']")
-        assert help_.inner_text().strip() == "?"
-        tip = help_.get_attribute("data-tip")
-        assert "\n" not in tip and len(tip) <= 90, tip
-        assert "20 %" in tip and "earlier quarters" in tip
-        assert help_.get_attribute("title") == tip
-        assert help_.get_attribute("aria-label")
-        # it opens by a click and closes by Escape, like the "?" of the Year page
-        help_.click()
-        assert "open" in help_.get_attribute("class")
-        page.keyboard.press("Escape")
-        assert "open" not in help_.get_attribute("class")
-
-    def test_the_simple_mode_has_no_rail_no_chip_no_question_mark(self, page, base_url):
-        _quarters_with_money(base_url, 3)
-        _country(base_url, "DE")
-        _open(page, base_url, PAST)
-        assert page.locator("[data-testid='fl-quarters']").count() == 0
-        assert page.locator(".fl-q-none").count() == 0
-        assert page.locator("[data-testid='fl-130-help']").count() == 0
-        assert page.locator("[data-testid='fl-aside'] .fl-aside-line").is_visible()
-
-    def test_on_a_phone_the_chip_is_whole_and_nothing_scrolls_sideways(self, browser, base_url):
-        _quarters_with_money(base_url, 3, 4)
-        ctx = browser.new_context(viewport={"width": 375, "height": 812})
-        page = ctx.new_page()
-        try:
-            _open(page, base_url, PAST)
-            chip = page.locator(".fl-q-none")
-            box = chip.bounding_box()
-            assert box and box["x"] >= 0 and box["x"] + box["width"] <= 375, box
-            lines = chip.evaluate(
-                "e => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)"
-            )
-            assert lines <= 1.6, lines  # one line of text
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            cards = page.locator(".fl-q").evaluate_all(
-                "els => els.map(e => e.getBoundingClientRect().right)"
-            )
-            assert all(r <= 375 for r in cards), cards
-        finally:
-            ctx.close()
+        fourth = " ".join(page.locator(f"[data-fw='tax:{PAST}-Q4']").inner_text().split())
+        assert "€34.20" in fourth and "Jan 30, 2025" in fourth
 
 
 # ── F5 · the adviser, once ────────────────────────────────────────────────────
@@ -716,13 +529,14 @@ class TestTheAdviserIsSaidOnce:
         foot = page.locator("[data-testid='fl-foot']")
         assert ADVISER in foot.inner_text()
         assert re.search(r"\d{4} rules, ", foot.inner_text())
-        # below the calculator, the last thing on the page
+        settled(page)  # the calculator has finished opening
+        # below it, the last thing on the page
         calc_bottom = page.locator("[data-testid='fl-calc']").bounding_box()
         foot_box = foot.bounding_box()
         assert foot_box["y"] >= calc_bottom["y"] + calc_bottom["height"] - 1
         last = page.evaluate(
-            """() => { const s = document.querySelector('section[aria-label=Freelance] > div');
-                       return s.lastElementChild.getAttribute('data-testid'); }"""
+            """() => document.querySelector('[data-testid=fw]').lastElementChild
+                       .getAttribute('data-testid')"""
         )
         assert last == "fl-foot"
 
@@ -751,16 +565,6 @@ class TestTheAdviserIsSaidOnce:
         foot = page.locator("[data-testid='fl-foot']").inner_text()
         assert "a share of every payment set aside" in foot and ADVISER in foot
         assert "Net = gross" not in text
-
-    def test_the_year_card_keeps_its_inputs_link_without_the_rules_line(self, page, base_url):
-        _source(base_url, "Local", 60)
-        _open(page, base_url)
-        card = page.locator("[data-testid='fl-projection']")
-        assert "default inputs" in card.inner_text()
-        assert "rules," not in card.inner_text()
-        card.get_by_role("link", name="set this year's").click()
-        page.wait_for_url("**/#settings", timeout=3000)
-        page.wait_for_selector("#settings-taxes", timeout=3000)
 
     def test_a_phone_reads_it_once_at_the_foot(self, browser, base_url):
         _source(base_url, "Local", 60)

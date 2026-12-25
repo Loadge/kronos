@@ -749,6 +749,61 @@ class FreelanceTaxYear(Base):
     other_expenses: Mapped[float] = mapped_column(
         Float, nullable=False, default=0.0, server_default="0"
     )
+    # The day of the alta: from here on there is a RETA cuota every month. None: not told.
+    start_date: Mapped[date_ | None] = mapped_column(Date, nullable=True)
+
+
+class FreelanceExpense(Base):
+    """One thing the activity cost: a RETA cuota, a laptop, a month of the gestoría.
+
+    ``date`` is the day it belongs to (the charge, or the day it falls due) and ``paid_on`` the
+    day it left the bank; None while it is still to pay. ``amount`` is in euros, what was charged.
+    For the tax office, ``deductible_share`` of it counts (a home line is not all work), and
+    ``spread`` says it is written off a part every year instead of at once
+    (``tax.written_off``).
+    """
+
+    __tablename__ = "freelance_expenses"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_freelance_expenses_amount"),
+        CheckConstraint(
+            "deductible_share >= 0 AND deductible_share <= 1", name="ck_freelance_expenses_share"
+        ),
+        CheckConstraint(
+            "category IN ('reta', 'equipment', 'software', 'gestoria', 'internet', 'other')",
+            name="ck_freelance_expenses_category",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    date: Mapped[date_] = mapped_column(Date, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    what: Mapped[str] = mapped_column(String(120), nullable=False)
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    paid_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
+    deductible_share: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0, server_default="1"
+    )
+    spread: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+
+
+class FreelanceTaxPayment(Base):
+    """A payment to the tax office that was made: the 130 of a quarter ("Q1" to "Q4"), or the
+    year's return ("year"; negative when it gave money back). A row is there only once it is paid,
+    and its ``amount`` is what was really paid, whatever Kronos had worked out."""
+
+    __tablename__ = "freelance_tax_payments"
+    __table_args__ = (
+        CheckConstraint(
+            "period IN ('Q1', 'Q2', 'Q3', 'Q4', 'year')", name="ck_freelance_tax_payments_period"
+        ),
+        CheckConstraint("period = 'year' OR amount >= 0", name="ck_freelance_tax_payments_amount"),
+    )
+
+    year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    period: Mapped[str] = mapped_column(String(4), primary_key=True)
+    paid_on: Mapped[date_] = mapped_column(Date, nullable=False)
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
 
 
 def _utcnow_naive() -> datetime:

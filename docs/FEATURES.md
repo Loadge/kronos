@@ -71,14 +71,18 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   with presets from *this month* to *all*, and a switch between the cumulative balance, net
   hours per day and per month — freelance hours stacked on the employee's bars — and freelance
   income per month. Whatever range the chart shows drives the rest of the page: the range's
-  totals in a ledger (the freelance side too: billed, hours, €/h gross and after tax), the
+  totals in a ledger (the freelance side too: billed, hours, €/h gross and yours), the
   weekday pattern (Δ and average start → end), the distribution of daily surplus, and the
   records. The yearly table keeps carry-in between years
-- **Freelance tab** (once an income source exists) — *this year, for real*: the gross billed,
-  hours, €/h gross and net, each month as a bar, the **modelo 130** quarter by quarter (20 % of
-  the net yield since 1 January less what earlier quarters paid, with its deadline and status),
-  and the year carried to Dec 31 from the hours you plan to bill a week: gross → expenses → RETA
-  (its tramo) → IRPF → net. Then a **rate calculator**: hourly ⇄ daily ⇄ net yearly, three
+- **Freelance tab** (once an income source exists): the year's money on one screen. What came
+  **in** pours down and splits in three: what to hold for **tax**, what the work **spent** and
+  what is **yours**. A filled medallion is paid and a hollow one is still to pay, and "Mark paid"
+  turns one into the other. Tax lists every **modelo 130** (20 % of the net yield since 1
+  January, less what earlier quarters paid, with its deadline) and the return. Spent lists the
+  expenses you write down (Social Security, equipment, software, accountant, internet), and from
+  the start date of the activity Kronos expects the monthly fee by itself. Equipment over €300
+  is written off a part a year. Income opens week by week.
+  Behind a button, a **rate calculator**: hourly ⇄ daily ⇄ net yearly, three
   linked fields (with a shortcut to the freelance options and back: change an input, see what it
   does), in euros or dollars at the ECB's rate or one you type, every assumption on view
   (billable days — 220 or the calendar's —, hours a day, the salary of the job, expenses, tarifa
@@ -113,7 +117,7 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   one, several, all) with the selection's total
 - **Settings** behind the gear at the right of the header: three groups — **Employee** (Work,
   Leave, Holidays, Profile, Templates), **Freelance** (income sources with their rates and
-  chains, the accounts, taxes per year, the projection, the currency) and **General** (Country
+  chains, the accounts, taxes per year, the currency) and **General** (Country
   and number format, Data) — a section index under the open group
   (two dropdowns on the phone), a card per section. No save buttons: a field saves itself half
   a second after you stop typing, a switch at once, and the card says *saved ✓*

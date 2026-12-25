@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import math
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -93,13 +94,14 @@ def test_full_time_without_salary():
 
 def test_tarifa_plana_replaces_the_tramo_cuota():
     f = tax.figures(GROSS_SIDE, with_(SIDE, tarifa_plana=True), 2026)
-    # 88.64 * 12 = 1063.68; the tramo is still worked out (the page shows what comes after)
-    assert f.reta_annual == pytest.approx(1063.68, abs=1e-9)
+    # 80 + 0.9% of 950.98 (8.56) = 88.56 a month; * 12 = 1062.72; the tramo is still worked
+    # out (the page shows what comes after)
+    assert f.reta_annual == pytest.approx(1062.72, abs=1e-9)
     assert f.reta_tramo == 11
     # no refund estimate under the tarifa plana (its common-contingency part is not published)
     assert f.reintegro == 0
-    # net yield: 39384.1747 - 600 - 1063.68 = 37720.4947; 5% = 1886.0247 -> 35834.4700
-    assert f.taxable == pytest.approx(35834.4700, abs=1e-3)
+    # net yield: 39384.1747 - 600 - 1062.72 = 37721.4547; 5% = 1886.0727 -> 35835.3820
+    assert f.taxable == pytest.approx(35835.3820, abs=1e-3)
 
 
 def test_startup_reduction_takes_20_percent_off_the_taxable_yield_but_not_off_the_130():
@@ -318,7 +320,8 @@ def test_params_are_immutable():
 
 def test_tax_module_is_pure():
     """The point of the module is that nothing web or DB can leak into the maths: it reads its
-    figures from a JSON file next to it and nothing else."""
+    figures from a JSON file next to it and nothing else. `datetime` is for the days it is
+    given (deadlines, write-offs, the alta): it never asks what day it is."""
     src = Path(tax.__file__).read_text(encoding="utf-8")
     imported = set()
     for node in ast.walk(ast.parse(src)):
@@ -327,7 +330,8 @@ def test_tax_module_is_pure():
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
     allowed = {"__future__", "math", "dataclasses", "json", "functools", "pathlib", "typing"}
-    assert imported <= allowed, imported
+    assert imported <= allowed | {"datetime"}, imported
+    assert ".today(" not in src and ".now(" not in src
 
 
 def test_fiscal_file_is_well_formed():
@@ -352,13 +356,15 @@ def test_fiscal_file_is_well_formed():
 
 
 def test_quarter_payments_are_cumulative_and_never_negative():
-    # Fixed costs 2400 a year (200 a month): 600 accrue per quarter.
+    # Costs of 600 in every quarter: 600, 1200, 1800 and 2400 since 1 January.
     # Q1: 4000 - 600 = 3400, 5% = 170 -> 3230 * 0.2 = 646.00, paid 646.00
     # Q2: 4000 + 0 - 1200 = 2800, 5% = 140 -> 2660 * 0.2 = 532.00 < 646 -> pays 0
     # Q3: 4000 + 0 + 9000 - 1800 = 11200, 5% = 560 -> 10640 * 0.2 = 2128.00 -> pays 1482.00
     # Q4: 13000 + 1000 - 2400 = 11600, 5% = 580 -> 11020 * 0.2 = 2204.00 -> pays 76.00
-    qs = tax.quarter_payments((4000, 0, 9000, 1000), 2400, 2026)
+    qs = tax.quarter_payments((4000, 0, 9000, 1000), (600, 1200, 1800, 2400), 2026)
     assert [q.quarter for q in qs] == [1, 2, 3, 4]
+    assert [q.gross_ytd for q in qs] == [4000, 4000, 13000, 14000]
+    assert [q.costs_ytd for q in qs] == [600, 1200, 1800, 2400]
     assert [round(q.payment, 2) for q in qs] == [646.0, 0.0, 1482.0, 76.0]
     assert [round(q.cumulative, 2) for q in qs] == [646.0, 532.0, 2128.0, 2204.0]
     assert qs[1].yield_ytd == pytest.approx(2660)
@@ -373,18 +379,25 @@ def test_quarter_payments_are_cumulative_and_never_negative():
 
 
 def test_quarter_payments_a_loss_year_pays_nothing():
-    qs = tax.quarter_payments((100, 100, 100, 100), 5000, 2026)
+    # 100 of income a quarter against 1250 of costs: 400 - 5000 at the end of the year
+    qs = tax.quarter_payments((100, 100, 100, 100), (1250, 2500, 3750, 5000), 2026)
     assert [q.payment for q in qs] == [0, 0, 0, 0]
     assert all(q.yield_ytd == 0 for q in qs)
 
 
 def test_quarter_payments_cap_the_hard_to_justify_expenses():
-    # 100000 in Q1, no fixed costs: 5% would be 5000, capped at 2000 -> 98000 * 0.2 = 19600
-    (q1, *_rest) = tax.quarter_payments((100000, 0, 0, 0), 0, 2026)
+    # 100000 in Q1, no costs: 5% would be 5000, capped at 2000 -> 98000 * 0.2 = 19600
+    (q1, *_rest) = tax.quarter_payments((100000, 0, 0, 0), (0, 0, 0, 0), 2026)
     assert q1.payment == pytest.approx(19600)
 
 
 def test_quarter_deadlines_come_from_the_fiscal_file():
-    qs = tax.quarter_payments((0, 0, 0, 0), 0, 2026)
-    assert [(q.deadline_month, q.deadline_day) for q in qs] == [(4, 20), (7, 20), (10, 20), (1, 30)]
-    assert [q.deadline_in_next_year for q in qs] == [False, False, False, True]
+    qs = tax.quarter_payments((0, 0, 0, 0), (0, 0, 0, 0), 2026)
+    # 20 April, 20 July (Mondays) and 20 October (a Tuesday) stay; 30 January of the next
+    # year is a Saturday, so the fourth is due on Monday 1 February
+    assert [q.deadline for q in qs] == [
+        date(2026, 4, 20),
+        date(2026, 7, 20),
+        date(2026, 10, 20),
+        date(2027, 2, 1),
+    ]

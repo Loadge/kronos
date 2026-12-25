@@ -525,12 +525,12 @@ class TestTheCsv:
 
 
 class TestTheBackup:
-    def test_the_round_trip_is_identical_and_says_version_12(self, client, desk):
+    def test_the_round_trip_is_identical_and_says_version_13(self, client, desk):
         blk = block(client, desk["n"], "10:00", "11:00", desk["task A"])["id"]
         post(client, f"/blocks/{blk}/tasks/{desk['task B']}")
         post(client, f"/blocks/{blk}/tasks/{desk['task C']}")
         first = client.get("/api/backup").json()
-        assert first["version"] == 12
+        assert first["version"] == 13
         assert first["freelance_blocks"][0]["also_task_ids"] == [desk["task B"], desk["task C"]]
         assert "freelance_timers" not in first and "freelance_timer" not in first
         assert client.post("/api/restore", json=first).status_code == 200

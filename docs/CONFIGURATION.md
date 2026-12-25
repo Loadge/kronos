@@ -27,14 +27,16 @@ in the `settings` key-value table:
 | `holiday_country` · `holiday_region` | *(none)* | Selection remembered for holiday import |
 | `country` · `number_format` | `ES` · `en-US` | The country picks the tax module and the holidays' default; the format is how numbers are written (`en-US` 1,234.56, `es-ES` 1.234,56) |
 | `profile_name` · `profile_employer` · `profile_extra` | *(empty)* | Printed in the timesheet header; blank lines are left out |
-| `freelance_hours_per_week` · `freelance_days_off` | `0` · `0` | The Freelance tab's projection to Dec 31: the hours you plan to bill a week, and the days off a year (spread over it) |
+| `freelance_hours_per_week` · `freelance_days_off` | `0` · `0` | The projection to Dec 31 of `GET /api/freelance/summary`: the hours you plan to bill a week, and the days off a year (spread over it). API only since v75, no page shows it |
 
 The freelance side keeps its own tables, edited from Settings → Freelance or the API: **income
 sources** (name, hourly rate, a currency, one default and the chain of accounts it is usually
-paid through; a source with blocks or payouts is archived, not deleted), the **accounts** (name,
+paid through; a source with blocks or payouts is archived, not deleted), the **expenses** and the
+**tax payments** (written on the Freelance page), the **accounts** (name,
 kind and a currency; an account a payout went through is archived, not deleted, and keeps its
 currency) and the **tax inputs per year** (the gross salary of the job held at the same time,
-tarifa plana, the 20 % start-up reduction, the share of each payment set aside — 40 % by default
+the start date, which is the day of the "alta" (registration) and from which a monthly "RETA" fee is
+expected, tarifa plana, the 20 % start-up reduction, the share of each payment set aside — 40 % by default
 —, gestoría and other deductible expenses). A year without values of its own uses the latest
 earlier year's. The fiscal figures themselves (RETA tramos, IRPF scales, the 130's deadlines)
 live in `backend/app/data/fiscal_es.json`, one block per year; a year without a block uses the

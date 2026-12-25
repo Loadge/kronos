@@ -363,6 +363,7 @@ class ConfigIn(BaseModel):
     freelance_days_off: float | None = Field(default=None, ge=0, le=366)
 
 
+# 13: the expenses, the tax payments and the day of the alta;
 # 12: nothing runs: no running time (``freelance_timers``), every machine span closed;
 # 11: a task's range (``started_at``, ``submitted_at``);
 # 10: shared time (a block's other tasks, several running tasks);
@@ -372,8 +373,8 @@ class ConfigIn(BaseModel):
 # 5: chains of accounts (legs, source chains, positions); 4: freelance payouts;
 # 3: freelance (income sources, hour blocks, tax years);
 # 2: entries carry `fraction`; 1: whole days only
-BACKUP_VERSION = 12
-SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+BACKUP_VERSION = 13
+SUPPORTED_BACKUP_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
 
 
 class PlanIn(BaseModel):
@@ -418,6 +419,9 @@ class RestoreIn(BaseModel):
     freelance_projects: list[FreelanceProjectBackup] = Field(default_factory=list)
     freelance_tasks: list[FreelanceTaskBackup] = Field(default_factory=list)
     freelance_machine_spans: list[MachineSpanBackup] = Field(default_factory=list)
+    # Version 13: what the activity cost and the tax payments made. An older file has none.
+    freelance_expenses: list[ExpenseBackup] = Field(default_factory=list)
+    freelance_tax_payments: list[TaxPaymentBackup] = Field(default_factory=list)
     # Versions 10 and 11: one row per task I am on; a file of version 9 or older has the single
     # ``freelance_timer`` instead. Version 12 writes none. A file that has running time restores
     # it as blocks up to the moment of the restore: nothing runs any more.
@@ -1449,6 +1453,77 @@ class FreelanceTaxYearIn(BaseModel):
     set_aside_share: float = Field(default=0.4, ge=0, le=1)
     gestoria_annual: float = Field(default=0, ge=0)
     other_expenses: float = Field(default=0, ge=0)
+    start_date: date_ | None = None  # the day of the alta: the RETA counts from here
+
+
+ExpenseCategory = Literal["reta", "equipment", "software", "gestoria", "internet", "other"]
+TaxPeriod = Literal["Q1", "Q2", "Q3", "Q4", "year"]
+
+
+class ExpenseIn(BaseModel):
+    """Body for POST / PUT /api/freelance/expenses, in euros.
+
+    ``date`` is the day it was charged or falls due, ``paid_on`` the day it was paid (null: still
+    to pay). Without ``spread`` the rule decides: equipment above 300 euros is written off a part
+    a year. Without ``what`` it is called after its category.
+    """
+
+    date: date_ = Field(..., ge=date_(2000, 1, 1), le=date_(2100, 12, 31))
+    category: ExpenseCategory
+    what: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    amount: float = Field(..., ge=0.01, le=1e9)
+    paid_on: date_ | None = None
+    deductible_share: float = Field(default=1, ge=0, le=1)
+    spread: bool | None = None
+
+
+class ExpenseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    date: date_
+    category: ExpenseCategory
+    what: str
+    amount: float
+    paid_on: date_ | None
+    deductible_share: float
+    spread: bool
+
+
+class ExpenseBackup(BaseModel):
+    date: date_
+    category: ExpenseCategory
+    what: str = Field(..., min_length=1, max_length=120)
+    amount: float = Field(..., gt=0)
+    paid_on: date_ | None = None
+    deductible_share: float = Field(default=1, ge=0, le=1)
+    spread: bool = False
+
+
+class TaxPaymentIn(BaseModel):
+    """Body for PUT /api/freelance/tax-payments/{year}/{period}: what was paid and when. Only the
+    year's return may be negative (it gave money back)."""
+
+    paid_on: date_
+    amount: float = Field(..., ge=-1e9, le=1e9)
+
+
+class TaxPaymentOut(TaxPaymentIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    year: int
+    period: TaxPeriod
+
+
+class TaxPaymentBackup(TaxPaymentIn):
+    year: int = Field(..., ge=2000, le=2100)
+    period: TaxPeriod
+
+    @model_validator(mode="after")
+    def _sign(self):
+        if self.period != "year" and self.amount < 0:
+            raise ValueError("a 130 is never negative")
+        return self
 
 
 class FreelanceTaxYearOut(FreelanceTaxYearIn):

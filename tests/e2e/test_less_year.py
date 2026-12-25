@@ -144,7 +144,7 @@ def _more(page):
 
 EMPLOYEE_FIRST = ["Balance", "Net worked", "Target", "Per work day"]
 EMPLOYEE_MORE = ["Work days", "Off", "Vacation · sick", "Logged days"]
-FREELANCE_FIRST = ["Billed", "Hours", "€ / h gross", "€ / h after tax"]
+FREELANCE_FIRST = ["Billed", "Hours", "€ / h gross", "€ / h yours"]
 FREELANCE_MORE = ["Blocks"]
 
 

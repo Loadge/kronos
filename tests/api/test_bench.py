@@ -299,7 +299,7 @@ class TestTheBackup:
             json={"source_id": desk["north"], "date": DAY, "minutes": 98},
         )
         backup = client.get("/api/backup").json()
-        assert backup["version"] == 12
+        assert backup["version"] == 13
         assert backup["freelance_client_timer"] == [
             {"source_id": desk["north"], "date": DAY, "minutes": 98}
         ]

@@ -165,7 +165,7 @@ def test_the_blue_check_can_fail(make_page):
     "tab,selector",
     [
         ("log", "button.secondary.outline"),
-        ("freelance", ".fl-ystrip a, .fl-awaiting a"),
+        ("freelance", ".fw .fw-add, .fw .fw-calc-btn, .fw button.fw-t"),
         ("days", ".fbar a"),
     ],
 )
@@ -658,31 +658,11 @@ def test_years_headers_align_with_their_columns(make_page, size):
 # ── 10 and 11. Freelance ─────────────────────────────────────────────────────────────────────
 
 
-def test_year_strip_inputs_have_visible_small_caps_labels(make_page):
-    page = make_page(DESKTOP, "freelance")
-    page.wait_for_selector(".fl-plan-inputs .calc-a", timeout=5000)
-    got = page.evaluate(
-        """() => [...document.querySelectorAll('.fl-plan-inputs .calc-a')].map(l => {
-          const lbl = l.querySelector('.fl-lbl'), inp = l.querySelector('input');
-          const lb = lbl.getBoundingClientRect(), ib = inp.getBoundingClientRect();
-          const cs = getComputedStyle(lbl);
-          return { text: lbl.innerText, above: lb.bottom <= ib.top + 1, top: Math.round(lb.top),
-                   caps: cs.textTransform, size: parseFloat(cs.fontSize), shown: lb.width > 0 };
-        })"""
-    )
-    assert [g["text"].lower() for g in got] == ["h / week", "days off"], got
-    assert all(
-        g["above"] and g["shown"] and g["caps"] == "uppercase" and g["size"] >= 10 for g in got
-    )
-    assert got[0]["top"] == got[1]["top"]  # a tidy pair
-    strip = page.get_by_test_id("fl-projection")
-    assert "Nothing planned" not in strip.inner_text()
-
-
 def test_calculator_fields_share_one_grid(make_page):
     """The parameters are rows of a three-column grid (label beside value), under one line of switches:
     the columns line up from row to row, and the switches sit above them."""
     page = make_page(DESKTOP, "freelance")
+    page.get_by_test_id("fw-calc-btn").click()  # the calculator is behind its button
     page.locator("[data-testid=calc-assumptions] summary").click()  # the assumptions are folded
     page.wait_for_selector(".calc-assume", timeout=5000)
     page.locator(".calc-assume .seg-toggle[aria-label=Currency] button", has_text="USD").click()
@@ -708,6 +688,7 @@ def test_calculator_fields_share_one_grid(make_page):
 
 def test_linked_figures_have_presence_and_the_arrow_turns_once(make_page):
     page = make_page(DESKTOP, "freelance", reduced=False)
+    page.get_by_test_id("fw-calc-btn").click()
     page.wait_for_selector("[data-testid=fl-calc] input[aria-label='Hourly rate']", timeout=5000)
     size = page.evaluate(
         "() => parseFloat(getComputedStyle(document.querySelector('.calc-field input')).fontSize)"
@@ -730,6 +711,7 @@ def test_linked_figures_have_presence_and_the_arrow_turns_once(make_page):
 @pytest.mark.usefixtures("es_numbers_demo")
 def test_calculator_inputs_show_the_grouping_of_its_results_until_focused(make_page):
     page = make_page(DESKTOP, "freelance")
+    page.get_by_test_id("fw-calc-btn").click()
     calc = page.locator("[data-testid=fl-calc]")
     hourly = calc.locator("input[aria-label='Hourly rate']")
     net = calc.locator("input[aria-label='Net yearly']")
@@ -953,6 +935,10 @@ def test_profile_inputs_and_work_week_on_a_phone(make_page):
 def test_the_calculator_reads_what_a_spanish_hand_types(page, base_url, typed, value):
     page.goto(base_url)
     page.wait_for_selector("main .page-head", timeout=5000)
+    # the head is drawn before the settings have come, and until then "55.000" is read the English way
+    page.wait_for_function(
+        "() => Alpine.$data(document.querySelector('main')).settingsForm.number_format === 'es-ES'"
+    )
     got = page.evaluate(
         """(t) => { const a = Alpine.$data(document.querySelector('main'));
           a.calcTyped('salary_annual', t, 'hourly'); return a.calc.salary_annual; }""",

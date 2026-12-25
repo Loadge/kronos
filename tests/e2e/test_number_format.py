@@ -261,9 +261,8 @@ def test_the_calculator_reads_55_000_by_the_chosen_format(make_page, put_config)
     ]:
         put_config(number_format=tag)
         page = make_page("freelance")
-        page.locator("[data-testid=calc-assumptions] summary").click(
-            timeout=8000
-        )  # the inputs sit behind the opener
+        page.get_by_test_id("fw-calc-btn").click(timeout=8000)
+        page.locator("[data-testid=calc-assumptions] summary").click()  # behind the opener
         salary = page.locator("[data-testid=fl-calc] input[aria-label=Salary]")
         salary.wait_for(timeout=8000)
         salary.fill(typed)
@@ -296,27 +295,23 @@ def test_the_browser_parses_what_the_server_parses(make_page, case):
 # ── the tax module follows the country ──────────────────────────────────────────────────────
 
 
-def test_germany_hides_the_130_rail_and_shows_the_set_aside_line(make_page, put_config):
+def test_germany_has_no_130_and_holds_one_share(make_page, put_config):
     page = make_page("freelance")
-    page.wait_for_selector("[data-testid=fl-quarters]", timeout=8000)  # Spain: the rail is there
-    assert page.locator("[data-testid=fl-aside]").count() == 0
+    page.locator("#fw-tax .fw-t", has_text="form 130").first.wait_for(
+        timeout=8000
+    )  # Spain has them
     put_config(country="DE")
     try:
         page = make_page("freelance")
-        page.wait_for_selector("[data-testid=fl-aside]", timeout=8000)
-        assert page.locator("[data-testid=fl-quarters]").count() == 0
-        assert page.locator("text=Modelo 130").count() == 0
-        line = page.locator("[data-testid=fl-aside] .fl-aside-line").inner_text()
-        assert re.fullmatch(
-            r"Set aside: €[\d,]+\.\d{2} of €[\d,]+\.\d{2} received this year", line
-        ), line
+        tax = page.locator("#fw-tax .fw-t", has_text="Tax 2026")
+        tax.wait_for(timeout=8000)
+        assert "30% of what came in" in tax.inner_text()
         body = page.locator("section[aria-label=Freelance]").inner_text()
-        for word in ("RETA", "IRPF", "Gestoría", "Tarifa plana", "Renta"):
+        for word in ("130", "RETA", "IRPF", "Gestoría", "Tarifa plana", "Renta"):
             assert word not in body, word
+        page.get_by_test_id("fw-calc-btn").click()
         # the calculator: one extra input, no Spanish ones (behind the opener of the assumptions)
-        page.locator("[data-testid=calc-assumptions] summary").click(
-            timeout=8000
-        )  # the inputs sit behind the opener
+        page.locator("[data-testid=calc-assumptions] summary").click()
         assert page.locator("[data-testid=fl-calc] input[aria-label='Set aside']").is_visible()
         assert page.locator("[data-testid=fl-calc] input[aria-label=Gestoría]").count() == 0
         page.wait_for_function(
@@ -348,17 +343,12 @@ def test_germany_shows_one_tax_input_in_settings(make_page, put_config):
     )
 
 
-def test_spain_keeps_its_rail_and_its_inputs(make_page):
+def test_spain_keeps_its_130s_and_its_inputs(make_page):
     page = make_page("freelance")
-    page.wait_for_selector("[data-testid=fl-quarters]", timeout=8000)
-    # a quarter with nothing is not a card: the cards and the quarters of the chip are the four
-    cards = page.locator("[data-testid=fl-quarters] .fl-q").count()
-    chip = page.locator("[data-testid=fl-quarters] .fl-q-none")
-    assert cards + (chip.inner_text().count("Q") if chip.count() else 0) == 4
-    assert "Modelo 130" in page.locator("section[aria-label=Freelance]").inner_text()
-    page.locator("[data-testid=calc-assumptions] summary").click(
-        timeout=8000
-    )  # the inputs sit behind the opener
+    page.locator("#fw-tax .fw-t", has_text="form 130").first.wait_for(timeout=8000)
+    assert page.locator("#fw-tax .fw-t", has_text="Renta 2026").count() == 1
+    page.get_by_test_id("fw-calc-btn").click()
+    page.locator("[data-testid=calc-assumptions] summary").click()  # behind the opener
     assert page.locator("[data-testid=fl-calc] input[aria-label=Gestoría]").is_visible()
 
 
@@ -469,13 +459,16 @@ def test_the_country_card_and_the_simple_module_fit_at_both_widths(make_page, pu
     assert got["sideways"] <= 0, got
     assert got["lines"] <= 1.6, got  # a section name of the index is one line
     page = make_page("freelance", size=(width, 812))
-    page.wait_for_selector("[data-testid=fl-aside]", timeout=8000)
+    page.locator("#fw-tax .fw-t", has_text="Tax 2026").wait_for(timeout=8000)
+    page.get_by_test_id("fw-calc-btn").click()
+    page.locator("[data-testid=calc-net]").wait_for(timeout=8000)
+    settled(page)
     got = page.evaluate(
         """() => ({ sideways: document.scrollingElement.scrollWidth - innerWidth,
-          clipped: [...document.querySelectorAll('.fl-tile, .calc-field input')].filter(e => e.scrollWidth > e.clientWidth + 1).length,
-          tiles: document.querySelectorAll('.fl-tiles--simple .fl-tile').length })"""
+          clipped: [...document.querySelectorAll('.fw-t > span, .fw-r > b, .fw-sum, .calc-field input')]
+            .filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map(e => e.className) })"""
     )
-    assert got["sideways"] <= 0 and got["clipped"] == 0 and got["tiles"] == 4, got
+    assert got["sideways"] <= 0 and got["clipped"] == [], got
 
 
 def test_the_country_picker_works_offline_from_the_static_list(make_page, put_config):

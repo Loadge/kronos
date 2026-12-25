@@ -2,15 +2,15 @@
 
 Nothing freelance is on the page until an income source exists; then the tab, the dashboard
 card, the Log panel and the Analytics switches appear. The Log panel adds, edits and removes
-a block (with Undo) without touching the employee entry; the Freelance tab shows the year and
-its 130s; the calculator reproduces the side-job anchor of tests/unit/test_tax.py to the cent
-through the browser; Settings has two levels, as dropdowns on the phone.
+a block (with Undo) without touching the employee entry; the Freelance tab shows the year (its own
+tests are in test_freelance_flow); the calculator reproduces the side-job anchor of
+tests/unit/test_tax.py to the cent through the browser; Settings has two levels, as dropdowns on
+the phone.
 """
 
 from __future__ import annotations
 
 import datetime
-import re
 
 import httpx
 import pytest
@@ -32,8 +32,6 @@ def _wipe(base_url: str) -> None:
             json={
                 "daily_target_hours": 8,
                 "vacation_budget_days": 0,
-                "freelance_hours_per_week": 0,
-                "freelance_days_off": 0,
             },
         )
 
@@ -272,7 +270,7 @@ class TestDashboardCard:
 
 
 class TestFreelanceTab:
-    def test_year_quarters_projection_and_the_calculator_anchor(self, page, base_url, request):
+    def test_the_year_its_running_quarter_and_the_calculator_anchor(self, page, base_url, request):
         request.addfinalizer(
             lambda: httpx.put(f"{base_url}/api/config", json={"number_format": "en-US"})
         )
@@ -290,34 +288,19 @@ class TestFreelanceTab:
             "() => document.querySelector('[data-testid=fl-gross]').innerText === '€160.00'",
             timeout=5000,
         )
-        assert page.locator(".fl-hero .hero-cap").count() == 0  # no line of hours and rates
-        # the block is in the running quarter; the other three have nothing and are one chip
-        # (the 130's deadlines, the fourth in January, are held by test_less_freelance)
-        assert page.locator("[data-testid='fl-quarters'] .fl-q").count() == 1
-        assert page.locator(".fl-q--current").count() == 1
-        assert "running" in page.locator(".fl-q--current").inner_text().lower()
+        # the block is in the running quarter: its 130 is there, with nothing to press yet, and the
+        # quarters with nothing in them are not (the deadlines are held by test_less_freelance)
         running = (TODAY.month - 1) // 3 + 1
-        others = " · ".join(f"Q{i}" for i in range(1, 5) if i != running)
-        assert page.locator(".fl-q-none").inner_text().strip() == f"{others} nothing"
-        proj = page.locator("[data-testid='fl-projection']")
-        assert proj.get_attribute("title") == "Set h / week to project"
-        assert "Nothing planned" not in proj.inner_text()  # the hint moved into the title
-        # planning hours a week from the ledger saves the setting and moves the projection
-        proj.locator("input[aria-label='Planned hours a week']").fill("5")
-        proj.locator("input[aria-label='Planned hours a week']").dispatch_event("change")
-        page.wait_for_function(
-            "() => document.querySelector('[data-testid=fl-projection]').title"
-            ".includes('still to bill')",
-            timeout=5000,
-        )
-        with httpx.Client(base_url=base_url) as c:
-            assert c.get("/api/config").json()["freelance_hours_per_week"] == 5
+        names = page.locator("#fw-tax .fw-t > span").all_inner_texts()
+        assert names == [f"Q{running} · form 130", f"Renta {YEAR}"]
+        assert page.locator("#fw-tax .fw-pay").count() == 0
 
         # the calculator: the side-job anchor — $100/h, 2 h a day, 220 days, 55,000 salary,
         # 600 gestoría at 1.1172 -> 19,938.23 net (tests/unit/test_tax.py, by hand). The calculator
         # follows the number format like the rest of the app: in es-ES it writes €19.938,23.
         httpx.put(f"{base_url}/api/config", json={"number_format": "es-ES"}).raise_for_status()
         page.reload()
+        page.locator("[data-testid='fw-calc-btn']").click()  # the calculator is behind its button
         page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
         calc = page.locator("[data-testid='fl-calc']")
         calc.locator(
@@ -455,7 +438,6 @@ class TestSettingsPhone:
             assert [o.inner_text() for o in selects.nth(1).locator("option").all()] == [
                 "Sources",
                 "Taxes",
-                "Projection",
                 "Currency",
             ]
             selects.nth(1).select_option("currency")
@@ -732,8 +714,8 @@ class TestHeadsAndShortcuts:
     def test_calculator_and_options_lead_to_each_other(self, page, base_url):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
-        page.locator(".page-head .head-btn", has_text="Freelance options").click()
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
+        page.locator(".page-head").get_by_role("button", name="Freelance options").click()
         page.wait_for_url("**/#settings", timeout=3000)
         page.wait_for_selector("#settings-taxes", timeout=3000)
         assert "Freelance" in page.locator(".settings-group.open .settings-group-btn").inner_text()
@@ -782,7 +764,9 @@ class TestHeadsAndShortcuts:
         """Freelance options, opened from the Freelance page (by its head button, or by `opener`),
         with everything the page asks for on opening already asked: the settings came back and the
         page has drawn since."""
-        opener = opener or page.locator(".page-head .head-btn", has_text="Freelance options")
+        opener = opener or page.locator(".page-head").get_by_role(
+            "button", name="Freelance options"
+        )
         with page.expect_response(
             lambda r: r.url.endswith("/api/config") and r.request.method == "GET"
         ) as config:
@@ -828,7 +812,7 @@ class TestHeadsAndShortcuts:
     ):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
         _, held = self._hold_tax_years(page, let_through=1)
         self._open_options(page)
         page.locator("#tax-salary").fill("55000")
@@ -844,7 +828,7 @@ class TestHeadsAndShortcuts:
     ):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
         self._open_options(page)
         page.wait_for_selector("#tax-salary", timeout=3000)
         page.locator(".settings-head .head-btn", has_text="calculator").click()
@@ -858,20 +842,21 @@ class TestHeadsAndShortcuts:
         assert page.locator("#tax-salary").input_value() == "56000"
         self._calculator_has(page, base_url, 56000, "56.000")
 
-    @pytest.mark.parametrize("way", ["the head button", "Add one", "set this year's"])
+    @pytest.mark.parametrize("way", ["the head button", "Add one", "Set start date"])
     def test_opening_the_freelance_options_asks_for_the_tax_year_once(self, page, base_url, way):
         """The three ways from the Freelance page to its options: the button of the head, "Add one"
-        (no source yet) and "set this year's" (the year runs on default inputs)."""
+        (no source yet) and "Set start date" (there is income and no day of alta)."""
         if way != "Add one":
-            _source(base_url)
+            src = _source(base_url)
+            _block(base_url, date=TODAY.isoformat(), source_id=src, hours=1)
         page.goto(f"{base_url}/#freelance")
         if way == "the head button":
-            page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+            page.wait_for_selector("[data-testid='fw']", timeout=5000)
             opener, section = None, "taxes"
         elif way == "Add one":
             opener, section = page.locator(".fl-empty a", has_text="Add one"), "sources"
         else:
-            opener, section = page.locator(".fl-disclaimer a", has_text="set this year's"), "taxes"
+            opener, section = page.get_by_role("button", name="Set start date"), "taxes"
         if opener is not None:
             opener.wait_for(timeout=5000)
         asked, _ = self._hold_tax_years(page, let_through=99)
@@ -899,7 +884,7 @@ class TestHeadsAndShortcuts:
                 r = c.put(f"/api/freelance/tax-years/{year}", json={"year": year, **body})
                 assert r.status_code == 200, r.text
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
         _, held = self._hold_tax_years(page, let_through=0)  # this year's answers wait
         self._open_options(page)
         assert held, "the page did not ask for this year on opening the options"
@@ -937,7 +922,7 @@ class TestHeadsAndShortcuts:
             r = c.put(f"/api/freelance/tax-years/{YEAR}", json={"year": YEAR, **body})
             assert r.status_code == 200, r.text
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
         self._open_options(page)
         page.wait_for_function("() => document.getElementById('tax-salary')?.value === '41000'")
         held, sent = [], []
@@ -974,7 +959,7 @@ class TestHeadsAndShortcuts:
     ):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
+        page.wait_for_selector("[data-testid='fw']", timeout=5000)
         self._open_options(page)
         page.locator("#tax-salary").fill("57000")
         with httpx.Client(base_url=base_url) as c:
@@ -999,68 +984,41 @@ class TestUiConsistency:
     def test_exports_live_in_the_head_and_the_calculator_head_is_lean(self, page, base_url):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
+        page.locator("[data-testid='fw-calc-btn']").click()
         page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
         head = page.locator("section .page-head").first
-        # the pills are flex boxes, so their innerText puts the mark and the name on two lines
-        pills = [" ".join(t.split()) for t in head.locator(".head-btn").all_inner_texts()]
-        assert "⚡ Freelance CSV" in pills and "⚡ Payouts CSV" in pills
-        for pill in head.locator("a.head-btn").all():
-            assert pill.get_attribute("download") is not None
-            assert pill.get_attribute("role") == "button"
+        # one Export menu, the same as Year's, and no loose link
+        assert head.get_by_role("button", name="Export").count() == 1
+        assert head.locator("a.head-btn").count() == 0
+        for item in head.locator("[role=menuitem]").all():
+            assert item.get_attribute("download") is not None
         # no Export block at the bottom of the page
         assert page.get_by_role("heading", name="Export").count() == 0
         assert page.locator(".an-export").count() == 0
-        # the Calculator head: only "Start from this year", and the options live in the head
+        # the Calculator head: only "Start from this year", and no hint
         calc_head = page.locator(".calc-head")
         assert [t.strip() for t in calc_head.locator("button").all_inner_texts()] == [
             "Start from this year"
         ]
-        assert "Freelance options" not in calc_head.inner_text()
-        assert page.get_by_text("Freelance options").count() == 1
-
-    def test_the_three_hints_are_gone_and_the_projection_keeps_its_figures(self, page, base_url):
-        src = _source(base_url, "Local", 60)
-        _block(base_url, date=TODAY.isoformat(), source_id=src, hours=2)
-        with httpx.Client(base_url=base_url) as c:
-            r = c.put("/api/config", json={"freelance_hours_per_week": 5})
-            assert r.status_code == 200, r.text
-        page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-calc']", timeout=5000)
-        strip = page.locator("[data-testid='fl-projection']")
-        page.wait_for_function(
-            "() => !!document.querySelector('[data-testid=fl-projection]').title",
-            timeout=5000,
-        )
-        # the hero no longer repeats the year
-        assert "Billed" not in page.locator(".fl-hero .hero-label").inner_text()
-        # the sentence is not visible, its figures are in the title
-        assert "still to bill" not in strip.inner_text()
-        title = strip.get_attribute("title")
-        assert re.fullmatch(r"[\d.]+h still to bill", title), title
-        # the Calculator hint
+        assert calc_head.locator(".an-hint").count() == 0
         assert "hourly ⇄" not in page.locator("section").first.inner_text()
-        assert page.locator(".calc-head .an-hint").count() == 0
 
     def test_page_level_titles_are_the_calculator_title(self, page, base_url):
         _source(base_url)
         page.goto(f"{base_url}/#freelance")
-        page.wait_for_selector("[data-testid='fl-quarters']", timeout=5000)
-        modelo = page.locator(".fl-quarters .an-head > h2")
-        assert "Modelo 130" in modelo.inner_text()
-        assert page.locator(".fl-quarters h3").count() == 0
+        page.locator("[data-testid='fw-calc-btn']").click()
 
         def size(loc):
             return loc.evaluate("e => getComputedStyle(e).fontSize")
 
-        modelo_size = size(modelo)
-        assert modelo_size == size(page.locator(".calc-head > h2"))
+        calc_size = size(page.locator(".calc-head > h2"))
         # Plan: "Upcoming time off" follows the same rule
         page.goto(f"{base_url}/#plan")
         page.wait_for_selector(".plan-ledger", timeout=5000)
         ledger = page.locator(".plan-ledger .an-head > h2")
         assert "Upcoming time off" in ledger.inner_text()
         assert page.locator(".plan-ledger h3").count() == 0
-        assert size(ledger) == modelo_size
+        assert size(ledger) == calc_size
         # and its empty state is one short line
         assert page.locator(".plan-ledger > p.muted").first.inner_text().strip() == (
             "No time off yet."

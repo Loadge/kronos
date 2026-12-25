@@ -54,13 +54,13 @@ These are the terms used in design circles, with what each means in Kronos.
 
 Every tab starts with `<header class="page-head">`. The title is on the left. The controls are in `.page-head-controls`, on the right, in this order from left to right:
 
-1. The page's own buttons, all `.head-btn`: a shortcut ("Freelance options"), the PDF of Weeks, search or the exports. The exports of Year are one "Export" menu (`.head-btn`, `.exp-menu`), not one pill each: its items are "CSV", "JSON", "⚡ Freelance CSV" and "⚡ Payouts CSV", the last two only with an income source. It is a menu button in the WAI-ARIA sense: Enter, Space and the arrows open it, the arrows, Home and End move, Escape closes it and gives the focus back to the button, and a click outside or a choice closes it. Search in Weeks is an icon ("Search notes") that opens its field, also with the / key; the field closes when it is left empty and stays open while it holds text. The one page whose main action is a creation, Tasks, has it here as its primary button, "+ New task" (`btn-action`), after the three controls of its tape: "Zoom out", "Zoom in" and "Now" (`head-btn`).
+1. The page's own buttons, all `.head-btn`: a shortcut ("Freelance options"), the PDF of Weeks, search or the exports. The exports of Year are one "Export" menu (`.head-btn`, `.exp-menu`), not one pill each: its items are "CSV", "JSON", "⚡ Freelance CSV" and "⚡ Payouts CSV", the last two only with an income source. Freelance has the same menu with its two CSV files, and there the shortcut to the options and the menu are icon buttons (`.head-ic`), each with an accessible name and a tooltip ("Freelance options", "Export"). It is a menu button in the WAI-ARIA sense: Enter, Space and the arrows open it, the arrows, Home and End move, Escape closes it and gives the focus back to the button, and a click outside or a choice closes it. Search in Weeks is an icon ("Search notes") that opens its field, also with the / key; the field closes when it is left empty and stays open while it holds text. The one page whose main action is a creation, Tasks, has it here as its primary button, "+ New task" (`btn-action`), after the three controls of its tape: "Zoom out", "Zoom in" and "Now" (`head-btn`).
 2. The Employee/Freelance pill, when the page has both sides (Weeks and Year today). It is one choice for the whole app (`side`, kept in the browser as `kronos.side`): picking Freelance on Year shows Freelance on Weeks, and it is still there after a reload. One partial draws it (`_side_pill.html`), and a page with a single side (Dashboard, Plan, Days, Tasks, Freelance, Settings) does not draw it. With no income source there is no pill and the employee side is shown, whatever is stored. Its knob slides between the two halves (180 ms, off under reduced motion).
 3. The year selector (`.year-step`, plus "All" in Weeks).
 
 On a phone the controls row spans the whole head and wraps, but the year selector stays at the right edge. After the head come the content blocks, each one a card or a section with a title.
 
-Year, after its head: Year at a glance, Balance over time with the Range card, the Weekday pattern and the Daily surplus, the Years table and Records. The legend of Year at a glance names only the colours of the year shown, and the grid has no week numbers. The Range card shows four figures of the side the pill chose (Employee: Balance, Net worked, Target, Per work day; Freelance: Billed, Hours, € / h gross, € / h after tax) and the rest behind "More", which stays open while the range changes. The Years table is drawn from two years of data on. Records show two lines, the longest day and the longest positive streak, and "All records" opens the rest. "Reset zoom" is there only while the chart is zoomed.
+Year, after its head: Year at a glance, Balance over time with the Range card, the Weekday pattern and the Daily surplus, the Years table and Records. The legend of Year at a glance names only the colours of the year shown, and the grid has no week numbers. The Range card shows four figures of the side the pill chose (Employee: Balance, Net worked, Target, Per work day; Freelance: Billed, Hours, € / h gross, € / h yours) and the rest behind "More", which stays open while the range changes. The Years table is drawn from two years of data on. Records show two lines, the longest day and the longest positive streak, and "All records" opens the rest. "Reset zoom" is there only while the chart is zoomed.
 
 Rule 3 is Miguel's decision (2026-11-05): a user who learned where the pill is on one page must find it in the same place on the others. Nielsen's heuristic "consistency and standards" asks for exactly this, and Jakob's law adds that people expect an app to work like the others they already know. Primer's PageHeader follows the same layout, with the actions at the top right.
 
@@ -97,12 +97,27 @@ A phone is not a small desktop, and it is held in one hand. The tabs are a bar a
 - A hint line is the exception. If a label is clear, nothing explains it. When the information is still worth having, it moves to a "?" (`.q-chip`) beside the label or the card title: one short line, action or conclusion first, with an accessible name that carries the same line. In Settings every hint under a setting works this way. A warning stays in the page, in bold ("This cannot be undone."). Task-critical information never lives only in a tooltip.
 - An empty state says "No <things> yet." plus at most one link with a short verb phrase: "No sources yet. Add one". No explanation sentence.
 - Optional fields hide behind one opener, at most one level deep.
-- A sentence that explains a figure or a rule is a "?" chip (`.q-chip`) of one short line, not text on the page: the 130's rule sits on the Modelo 130 title. A warning stays as text.
+- A sentence that explains a figure or a rule is a "?" chip (`.q-chip`) of one short line, not text on the page. A warning stays as text.
 - A group of settings that are set once folds into one opener whose label says what is set (`.calc-fold`, a `<details>`): "Assumptions · USD · 220 days · 2.25 h". The results stay outside it.
 
 # The two marks
 
-👔 marks the employee side and ⚡ the freelance side, and 🧰 the General group of Settings. They go on the pill, on titles and buttons that exist for one side only (the Freelance exports, the Settings navigation, "Balance over time") and on the Dashboard blocks that sit next to each other. They are decoration plus a quick signal, so they are `aria-hidden` and the accessible name stays plain ("Employee", "Freelance"). An icon or emoji is never the only label of a button.
+👔 marks the employee side and ⚡ the freelance side, and 🧰 the General group of Settings. They go on the pill, on titles and buttons that exist for one side only (the Freelance exports, the Settings navigation, "Balance over time") and on the Dashboard blocks that sit next to each other. They are decoration plus a quick signal, so they are `aria-hidden` and the accessible name stays plain ("Employee", "Freelance"). An icon or emoji is never the only label of a button, with three exceptions that carry an accessible name and a tooltip: the search of Weeks, and the options and the export of Freelance.
+
+# Freelance
+
+The Freelance tab (`_tab_freelance.html`, `flow.js`, `.fw-*`) answers four questions and nothing else: what came in, what to hold for tax, what was spent and what is left. A later change that touches it keeps these rules.
+
+- "In" is the one big figure. It opens the weeks behind it, and from 7 weeks on they are grouped by month.
+- Below it the money splits in three: Tax, Spent and Yours. Each one is a "mouth" (medallion, name and figure) over its list. From 1280px the three lists are open (a narrower column has no room for a name beside its amount), and below that one list shows at a time, and its mouth is the button that opens it.
+- The state is drawn, not written (`DESIGN.md`, "The enamel"). The only words about it are a date ("paid Oct 12", "by Feb 1") and, under a total that is paid in part, what is left ("€300.00 to pay").
+- "Mark paid" is there only when the payment can be made. A quarter that is still running shows its deadline instead, because its figure can still move. Every write has an Undo in the toast. A second press on the same spot within half a second is the same press: the next row has come up there, and it must not be paid by a double tap.
+- A figure that is not paid yet is Kronos's estimate, and once it is paid it is what was really paid. The page says "estimate" once, at the foot.
+- What is still to pay goes first, the oldest day on top, and what is paid is grouped by category under it. The amounts of a list end on one right edge, so the arrow of a group goes after its name.
+- An expense is written in the list, in the form that "+ Add expense" opens. Its name, its day and whether it is paid are in view, and the deductible share is behind "+ Deductible".
+- What was left to pay from the year before sits under its own small heading, "From 2025", and does not count in this year's figures.
+- The Calculator is behind its button, at the foot of the page.
+- With a country other than Spain there are no quarters, no "alta" and no deductible share: Tax is one line for the year.
 
 # Tasks
 
@@ -149,7 +164,8 @@ The Tasks tab (`_tab_tape.html`, `tape.js`, `.tp-*`; `#tasks`, key T, after Year
 - 2026-12-08: the list of a task is a ledger (a heading per day, a plate with a spine per block, the hours in brass) and its head is one line; `DESIGN.md` has the style for the other lists.
 - 2026-12-08: on Tasks every line of the list shows its fields on a wide screen, the tape can be thrown, and an end of a block has a wider grip with its own cursor.
 - 2026-12-07: Tasks is a tape written by hand, with no live clock anywhere; motion on that page is only a merge, a submit and a deleted task.
-- 2026-12-14: on Freelance the Calculator shows three results and folds its assumptions and its breakdown into two openers. Quarters of the 130 with nothing in them are one chip, and "check with an adviser" is said once, at the foot.
+- 2026-12-25: Freelance is written again around four figures (in, tax, spent, yours), with an icon and a colour for each and the state drawn in the medallion. The strip "The year to Dec 31", the chart of the months, the source chips, the 130 cards and Settings > Projection are gone. Miguel chose it ("Caudal") from a mockup of three.
+- 2026-12-14: on Freelance the Calculator shows three results and folds its assumptions and its breakdown into two openers, and "check with an adviser" is said once, at the foot.
 - 2026-12-05: the Employee/Freelance pill is one choice for Weeks and Year, kept in the browser; a task can be deleted from its card with the time on it, and a span can be cut in two.
 
 # Look at it

@@ -692,11 +692,11 @@ class TestTheBenchRange:
 
 
 class TestTheBackup:
-    def test_a_version_12_file_is_an_identity(self, client, desk):
+    def test_a_version_13_file_is_an_identity(self, client, desk):
         post(client, "/blocks", block_body(desk, "2026-12-02", "20:00", "21:00", desk["a"]), 201)
         post(client, f"/tasks/{desk['a']}/submit", {"at": "2026-12-03T17:30"})
         first = client.get("/api/backup").json()
-        assert first["version"] == 12
+        assert first["version"] == 13
         tasks = {t["name"]: t for t in first["freelance_tasks"]}
         assert tasks["task A"]["started_at"] == "2026-12-02T19:07:00"
         assert tasks["task A"]["submitted_at"] == "2026-12-03T17:30:00"
@@ -781,9 +781,10 @@ class TestTheBackup:
         assert "not on its day" in r.text
         assert _stable(client.get("/api/backup").json()) == before
 
-    def test_version_13_is_not_supported(self, client):
-        r = client.post("/api/restore", json={"version": 13, "entries": []})
-        assert r.status_code == 422 and "supported: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12" in r.text
+    def test_version_14_is_not_supported(self, client):
+        r = client.post("/api/restore", json={"version": 14, "entries": []})
+        assert r.status_code == 422
+        assert "supported: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13" in r.text
 
 
 # ---------- the migration -----------------------------------------------------------------------
