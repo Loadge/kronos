@@ -2162,6 +2162,7 @@ class TestOnAPhone:
         page.get_by_test_id("fw-spent").click()
         add_form(page, what="Desk lamp", amount="80")
         expect(field(page, "amount")).to_be_focused()
+        settled(page)  # the form has finished opening: until then the button is on the move
         button = page.locator(".fw-form button[type=submit]")
         button.evaluate("e => scrollBy(0, e.getBoundingClientRect().bottom - innerHeight + 8)")
         settled(page)
