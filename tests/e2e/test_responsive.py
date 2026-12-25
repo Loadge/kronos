@@ -4,8 +4,8 @@ Pins down the responsive behaviour actually implemented in
 ``backend/static/styles.css`` (verified there directly, not assumed from a
 prior summary) so a future change that breaks it gets caught:
 
-- ``.app-header``: below ``min-width: 720px`` it is a 2-row CSS grid
-  (brand+toggle on top, full-width ``nav.tabs`` below). At/above 720px it
+- ``.app-header``: below ``min-width: 1280px`` it is a 2-row CSS grid
+  (brand+toggle on top, full-width ``nav.tabs`` below). At/above 1280px it
   becomes a single flex row — brand left, tabs+controls right.
 - ``.log-layout``: single column below ``min-width: 900px``. At/above it, a
   280px calendar sidebar (``.log-col-left`` / ``.log-cal``) sits beside the
@@ -135,6 +135,49 @@ class TestHeaderLayout:
         assert nav_box is not None
         # Stacked: nav's top is at or below the brand's bottom.
         assert nav_box["y"] >= brand_box["y"] + brand_box["height"] - 1
+
+    @pytest.mark.parametrize("width", [641, 720, 767, 768, 900, 1023, 1024, 1279, 1280])
+    def test_the_title_the_tabs_and_the_buttons_never_run_into_each_other(
+        self, page, base_url, width
+    ):
+        with httpx.Client(base_url=base_url) as c:  # the eighth tab, Freelance
+            r = c.post("/api/freelance/sources", json={"name": "Local", "hourly_rate": 60})
+            assert r.status_code == 201, r.text
+        page.set_viewport_size({"width": width, "height": 800})
+        page.goto(f"{base_url}/#dashboard")
+        page.locator(".tab-freelance").wait_for(timeout=5000)
+        page.wait_for_load_state("networkidle")
+        settled(page)
+        m = page.evaluate(
+            """() => {
+              const text = document.createRange();
+              text.selectNodeContents(document.querySelector('.brand h1'));
+              const nav = document.querySelector('nav.tabs');
+              const box = r => ({ l: r.left, r: r.right, t: r.top, b: r.bottom });
+              const of = s => box(document.querySelector(s).getBoundingClientRect());
+              const top = a => Math.round(a.getBoundingClientRect().top);
+              const tops = [...nav.querySelectorAll('a')].map(top);
+              return {
+                boxes: { title: box(text.getBoundingClientRect()), version: of('.brand-ver'),
+                         buttons: of('.header-controls'), tabs: of('nav.tabs') },
+                rows: new Set(tops).size,
+                cut: nav.scrollWidth - nav.clientWidth,
+              };
+            }"""
+        )
+        names = list(m["boxes"])
+        for i, a in enumerate(names):
+            for b in names[i + 1 :]:
+                p, q = m["boxes"][a], m["boxes"][b]
+                apart = (
+                    p["r"] <= q["l"] + 1
+                    or q["r"] <= p["l"] + 1
+                    or p["b"] <= q["t"] + 1
+                    or q["b"] <= p["t"] + 1
+                )
+                assert apart, f"{a} runs into {b} at {width}px: {p} {q}"
+        assert m["rows"] == 1 and m["cut"] <= 1, m
+        assert _no_horizontal_overflow(page), f"the page scrolls sideways at {width}px"
 
     def test_desktop_nav_beside_brand(self, page, base_url):
         page.set_viewport_size({"width": DESKTOP[0], "height": DESKTOP[1]})

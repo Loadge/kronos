@@ -279,22 +279,17 @@ h1, h2, h3, h4 {
   .tabs a:active { transform: none; }
 }
 
-/* Desktop: single flex row — brand left, tabs+toggle right */
+/* Desktop: the tabs keep a row of their own until the title, eight tabs and the buttons fit in one (1280px) */
 @media (min-width: 720px) {
   .app-header {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.5rem;
     border-bottom: 1px solid var(--k-border);
     padding-bottom: 1rem;
     margin-bottom: 1.5rem;
   }
-  .brand { margin-right: auto; }
   .tabs {
-    flex-wrap: wrap;
     box-shadow: none;
     gap: 0.25rem;
+    justify-content: space-between;
   }
   .tabs a {
     flex: none;
@@ -302,6 +297,13 @@ h1, h2, h3, h4 {
     padding: 0.4rem 0.85rem calc(0.4rem + 2px);
     font-size: inherit;
   }
+}
+/* Pico holds the page at 510px here, too narrow for the tabs and the week: it takes the whole width */
+@media (min-width: 641px) and (max-width: 767px) { .container { max-width: none; } }
+/* One flex row: brand left, tabs and buttons right */
+@media (min-width: 1280px) {
+  .app-header { display: flex; align-items: center; gap: 0.5rem; }
+  .brand { margin-right: auto; }
   .header-controls { grid-area: unset; }
 }
 
@@ -2925,7 +2927,7 @@ tbody.today-row > tr:first-child > td:first-child {
 .wk-total .muted { font-weight: 400; }
 .wk-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.5rem;
 }
 .wd {
