@@ -265,6 +265,32 @@ def test_a_field_with_focus_hides_the_bar_and_the_dock_and_blur_brings_them_back
     expect(page.locator(".log-col-rail")).to_be_visible()
 
 
+@pytest.mark.parametrize("how,reduced", [("finger", True), ("mouse", False), ("mouse", True)])
+def test_a_press_where_the_bar_will_be_is_the_buttons(phone, base_url, how, reduced):
+    """The press takes the focus from the field and the bar comes back, but not before it is over,
+    or it would come up under the finger and take it."""
+    page = phone(375, 800, touch=how == "finger", reduced=reduced)
+    _open(page, base_url, "log")
+    page.wait_for_selector(".log-times input[type=time]", timeout=5000)
+    page.get_by_role("button", name="+ Add break").click()
+    page.locator(".break-input-line input[type=number]").first.click()
+    expect(page.locator(".tabs")).to_be_hidden()
+    button = page.locator(".log-adders").get_by_role("button", name="+ Add note")
+    button.evaluate("e => scrollBy(0, e.getBoundingClientRect().bottom - innerHeight + 8)")
+    settled(page)
+    box = button.bounding_box()
+    assert 740 < box["y"] + box["height"] / 2 < 800, box  # where the bar will be
+    at = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    if how == "finger":
+        page.touchscreen.tap(*at)
+    else:
+        page.mouse.click(*at, delay=90)  # as long as a hand keeps the button down
+    expect(page.locator("textarea[aria-label='Notes']")).to_be_visible()
+    # and the bar is there again once nothing is being typed in
+    page.evaluate("document.activeElement.blur()")
+    expect(page.locator(".tabs")).to_be_visible()
+
+
 # ── d. the ink ────────────────────────────────────────────────────────────────
 
 INK = """(phone) => {

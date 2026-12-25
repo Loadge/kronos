@@ -5318,7 +5318,7 @@ html.yd-lock, html.yd-lock body { overflow: hidden; }
 
   /* the keyboard is up: the bar and the dock step aside. Not for a time or date field: those open the
      phone's own picker, and stay focused after it closes, which would keep Create entry out of reach. */
-  body:has(:is(input:is(:not([type]), [type=text], [type=number], [type=search], [type=email], [type=tel], [type=url], [type=password]), textarea):focus) :is(.tabs, .log-col-rail) {
+  body:is(.bar-held, :has(:is(input:is(:not([type]), [type=text], [type=number], [type=search], [type=email], [type=tel], [type=url], [type=password]), textarea):focus)) :is(.tabs, .log-col-rail) {
     transform: translateY(100%);
     opacity: 0;
     visibility: hidden;

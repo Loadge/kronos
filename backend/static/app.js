@@ -525,6 +525,17 @@ function app() {
         else if (t !== HASH_BY_TAB[this.tab]) this._cleanHash();  // an old address (#log, #analytics)
       });
 
+      // On a phone the tab bar and the dock step aside while a field is being typed in. A press somewhere else takes
+      // the focus away before it is over, so they wait for its end: they would come up under the finger and take it.
+      let barBack;
+      const holdBar = on => { clearTimeout(barBack); document.body.classList.toggle('bar-held', on); };
+      window.addEventListener('pointerdown', () => {
+        const bar = document.querySelector('.tabs');
+        if (bar && getComputedStyle(bar).pointerEvents === 'none') holdBar(true);
+      }, true);
+      window.addEventListener('pointerup', () => { clearTimeout(barBack); barBack = setTimeout(() => holdBar(false), 350); }, true);
+      for (const over of ['click', 'pointercancel']) window.addEventListener(over, () => holdBar(false), true);
+
       // The banner: the browser says it is offline, or comes back. A request that never arrives
       // (api() below) shows it too, and the next one that does hides it.
       window.addEventListener('offline', () => { this.offline = true; });
