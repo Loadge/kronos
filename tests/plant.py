@@ -19,6 +19,13 @@ COSTS = "tests/api/test_expenses.py"
 
 # name: (file, exact text, the bug that replaces it, tests that must go red)
 PLANTS = {
+    # The e2e suite split between jobs: a test that no job runs would never fail.
+    "e2e-share-loses-a-test": (
+        "tests/shares.py",
+        "if i % total == index - 1]",
+        "if i % total == index]",
+        ["tests/unit/test_shares.py"],
+    ),
     # Pay per task: a task that reaches its minimum hours exactly is paid.
     "task-minimum-is-reached": (
         "backend/app/services/tasks.py",

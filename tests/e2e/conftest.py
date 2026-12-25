@@ -35,6 +35,8 @@ from playwright.sync_api import Browser
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pytest_playwright_visual_snapshot.plugin import SnapshotPaths
 
+from tests.shares import my_share
+
 # The address of each tab id: the page where days are logged is #days (id "log"), the weekly one
 # is #weeks (id "days"), the year charts are #year (id "analytics"). Tests looping over ids use it.
 HASH_OF = {"log": "days", "days": "weeks", "analytics": "year"}
@@ -218,6 +220,13 @@ def pytest_configure(config):
     """Empty the picture diffs once, before the workers start."""
     if not hasattr(config, "workerinput"):
         shutil.rmtree(config.getini("playwright_visual_snapshot_failures_path"), ignore_errors=True)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep the share of this job when the pipeline splits the suite (`parallel: N`)."""
+    items[:], left = my_share(items, os.environ)
+    if left:
+        config.hook.pytest_deselected(items=left)
 
 
 def _leftovers() -> list[Path]:

@@ -45,6 +45,8 @@ lint:
 e2e:
   extends: [.test-python, .deps-cache]
   stage: test
+  # Two halves (tests/shares.py): Playwright's memory grows with every test it traces.
+  parallel: 2
   script:
     - pip install -q -r requirements-dev.txt
     - playwright install --with-deps chromium
