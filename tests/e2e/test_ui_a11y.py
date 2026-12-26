@@ -120,7 +120,7 @@ def test_the_freelance_page_with_something_open(demo_page, demo_url, state, widt
         page.locator(".fw-form button[type=submit]").press("Enter")  # with its message
         page.locator(".fw-form .fw-err").wait_for()
     elif state == "tax":
-        page.locator("#fw-tax button.fw-t").first.click()
+        page.locator("#fw-tax [data-fw^='tax:'] button.fw-t").first.click()
         page.get_by_test_id("fw-tax-form").wait_for()
     else:
         page.get_by_test_id("fw-calc-btn").click()
@@ -133,7 +133,7 @@ def test_the_freelance_page_with_something_open(demo_page, demo_url, state, widt
 
 @pytest.mark.parametrize("width,height", VIEWPORTS)
 def test_the_freelance_page_with_a_row_of_each_kind(make_page, flow_full, width, height):  # noqa: F811
-    """The demo has no expense: a year with paid, due, late and running rows, its weeks and a group
+    """More than the demo has: a year with paid, due, late and running rows, its weeks and a group
     open, list by list on a phone, and at last an expense open in its form."""
     page = make_page(flow_full, (width, height), reduced=True)
     known = set(_known().get(f"freelance@{width}", []))

@@ -1,95 +1,71 @@
-# Regenerating `docs/demo.gif`
+# Recording the demo: `docs/demo.gif` and `docs/demo.mp4`
 
-The README GIF is produced from a scripted Playwright tour of a **throwaway,
-seeded** Kronos instance. Your real data is never involved.
+One script plays a tour of a **throwaway, seeded** Kronos and writes both files from the same recording. Your real data
+is never involved.
 
-The current GIF was recorded at v58, on 2026-11-17.
+| File | What it is | For |
+|---|---|---|
+| `docs/demo.gif` | 800 x 450, 10 fps | the README |
+| `docs/demo.mp4` | 1920 x 1080, 30 fps, H.264, no sound | a post, a talk, a closer look |
 
-Requires Node 20+, ffmpeg, and the project's Python dependencies.
+The current ones were recorded at v76, on 2026-12-26.
 
-## 1. Seed a disposable database
+## Record it
 
-`seed_demo.py` deletes all work entries, freelance blocks, payouts, income
-sources and accounts before writing, so it refuses to run unless `KRONOS_DATA_DIR` is set.
-Use a directory outside the repo:
+It needs Node 20+, ffmpeg and the project's Python dependencies.
 
 ```sh
-export KRONOS_DATA_DIR=/tmp/kronos-demo
-alembic upgrade head
-python docs/demo/seed_demo.py
+cd docs/demo
+npm install && npx playwright install chromium
+node record_demo.mjs
 ```
 
-The dates are fixed, so the result does not depend on the day you run it:
+The script makes a temporary database, seeds it, serves it on port 8799 (`PORT` changes it) and deletes everything at the
+end. It takes some minutes: a frame costs about a third of a second.
 
-- Work entries from 2025-01-01 to Mon 2026-11-02 (about 22 months), so
-  Year has a real year-over-year comparison and a well-filled "Year at a
-  glance" heatmap. Tue 3 Nov and Wed 4 Nov are left empty: the tour logs
-  Tue 3 Nov live.
+To work on the tour, `TRY=1 node record_demo.mjs` records nothing and leaves one picture per scene in `frames/`. The scenes
+are in `record()`, in order.
+
+## The tour
+
+About 31 seconds:
+
+1. **Dashboard**: the balance, then the week.
+2. **Days**: Tuesday 3 November is empty. The end of the bar is dragged to 18:15, the balance follows, and the entry is saved.
+3. **Plan**: three days of vacation are drafted between the holidays.
+4. **Year**: the year at a glance and the balance over time.
+5. **Weeks**, freelance side: last week is paid out.
+6. **Freelance**: what came in, split into tax, spent and yours. Then one RETA fee and one expense are marked as paid.
+
+## How the frames are made
+
+Time is moved by hand. Before each picture, the page's clock (timers, animation frames, dates) and every CSS animation go
+forward 1/30 of a second, and the script waits for whatever the page asked the server. So the animations you see are the
+real ones, and they play smoothly however slow the machine is.
+
+- The browser's own smooth scroll runs on real time, so the script replaces it with one that runs on the page's clock.
+- The pointer is drawn on the page: a picture of a page does not have one.
+- The browser starts as a returning visitor, so no hint covers the page.
+- Frames are taken at 2x and brought down by ffmpeg, which keeps the text crisp.
+
+The gif uses `dither=none`: on a dark page, dithering is noise that costs megabytes and shows nothing. It keeps
+256 colours, or the gradients of Freelance come out in bands. Scrolls change the whole frame, so they are most of its size.
+
+## The data
+
+`seed_demo.py` deletes all work entries, freelance blocks, payouts, expenses, tax payments, income sources and accounts before
+writing, so it refuses to run unless `KRONOS_DATA_DIR` is set. The recorder sets it by itself.
+
+The dates are fixed and `KRONOS_NOW` freezes the server at Wed 2026-11-04, 10:12, so the result does not depend on the day
+you run it:
+
+- Work entries from 2025-01-01 to Mon 2026-11-02, about 22 months. Tue 3 and Wed 4 November are left empty: the tour logs
+  the Tuesday.
 - A short note on about one work day in eight.
-- Three fictional freelance sources (Lumen Studio, Kestrel Labs in USD, Pine &
-  Quill), 79 blocks from April to the start of November and one weekly payout
-  (Lumen Studio, week of 19 Oct). USD blocks carry a fixed exchange rate, so
-  the seed never calls the network.
+- Three fictional freelance sources (Lumen Studio, Kestrel Labs in USD, Pine & Quill) and 79 blocks since April. The euro
+  weeks are paid out up to 25 October. USD blocks carry a fixed exchange rate, so the seed never calls the network.
+- The start date (1 April 2026) with its monthly RETA, two quarters of form 130 already paid and a few expenses, one of them
+  still to pay.
 
-The tour was made on **Wed 2026-11-04**: the browser's clock is pinned to that
-day (10:12), and `KRONOS_NOW` freezes the server's clock on the same instant,
-so the frames come out the same on any day.
-
-## 2. Serve it on a spare port
-
-```sh
-KRONOS_DATA_DIR=/tmp/kronos-demo KRONOS_NOW=2026-11-04T10:12:00+01:00 python -m uvicorn app.main:app --host 127.0.0.1 --port 8799 --app-dir backend
-```
-
-## 3. Capture the frames
-
-**Re-seed before every capture**: the tour creates the entry for 3 Nov, and a
-second run would find it already there.
-
-```sh
-cd docs/demo && npm install && npx playwright install chromium
-KRONOS_URL=http://127.0.0.1:8799 OUT_DIR=./frames node record_demo.mjs
-```
-
-Capture is frame-driven, not wall-clock-driven: each frame explicitly sets the
-scroll offset, the cursor position, the typed characters, the flash of the
-opened week and the "Saved" toast before screenshotting, so playback is smooth
-no matter how slow the capture machine is. Edit the scene list in
-`record_demo.mjs` to change what the tour shows. The viewport is 1280 x 720
-(the header fits on one row and the Days tab has its three columns).
-
-The browser starts as a returning visitor: the milestone toast, the hint on the
-dial and the question about the number format are marked as seen, so none of them
-covers the page.
-
-The tour, in order (about 26 s):
-
-1. **Dashboard**, the faint version label next to the title (`v58` in the
-   current GIF), then a scroll down to the end of the page.
-2. **Days**: the calendar with its Wk column; the October mini month, then the
-   week number `41`.
-3. **Weeks > Employee**: the app opens that week's `W41` separator; the week
-   flashes.
-4. **Days again**: click Tue 3 Nov, `+ Add note`, type a note, change the end
-   time to 18:15 (the result rail follows: Net 9.25h, target 8h, +1.25h, fill
-   bar), `Create entry`: the page stays in Days, the "Saved" toast shows and the
-   calendar cell takes its colour.
-5. **Year**: the year at a glance, then a scroll down through every chart
-   to the export buttons.
-6. **Weeks > Freelance**: each week's payout with the account it goes into,
-   Confirm, and the weeks already paid out.
-7. **Freelance**: what came in this year, split into tax, spent and yours,
-   then a scroll down through what is paid and what is still to pay.
-
-## 4. Assemble the GIF
-
-```sh
-ffmpeg -y -framerate 15 -i frames/f%05d.png -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:max_colors=96[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" -loop 0 ../demo.gif
-```
-
-`dither=none` matters — on Kronos's dark theme, dithering adds noise that costs
-~2 MB with no visible benefit. The capture is 15 fps; the GIF keeps 10 fps.
-The scrolls change the whole frame, so they dominate the size and the palette
-size barely matters; width and frame rate do (900 px at 10 fps was 4.8 MB,
-800 px at 8 fps 3.5 MB, but the scrolls turn choppy). The current output is
-25.6 s, 256 frames, 800 x 450, 4.7 MB.
+The screenshot tests (`tests/e2e/test_ui_snapshots.py`) use the same data: a change in the seed moves their baselines, so run
+`make snapshots-update` in the same commit.

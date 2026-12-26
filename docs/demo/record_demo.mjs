@@ -1,339 +1,391 @@
 /**
- * Captures the frames for the README demo GIF.
+ * Records the README's demo, twice from the same recording:
+ *   docs/demo.gif   800 px, 10 fps, for the README
+ *   docs/demo.mp4   1920x1080, 30 fps, H.264, for a post or a talk
  *
- * Frame-driven, not wall-clock-driven: every frame explicitly sets the page
- * state (scroll offset, cursor position, typed characters, the flash of the
- * jumped-to week, the toast) and then screenshots, so the result plays back at
- * exactly FPS regardless of how slow the capture machine is.
+ *   cd docs/demo && npm install && npx playwright install chromium && node record_demo.mjs
  *
- *   KRONOS_URL=http://127.0.0.1:8799 OUT_DIR=./frames node record_demo.mjs
+ * It makes a throwaway database with `seed_demo.py`, serves it on a spare port with "now" on Wed 4 Nov 2026 at
+ * 10:12, and throws both away at the end. It needs Python with the project's dependencies, and ffmpeg.
  *
- * The tour assumes the instance seeded by `seed_demo.py` (fixed dates: data to
- * Mon 2 Nov 2026, Tue 3 Nov empty) and pins the browser's clock to Wed 4 Nov
- * 2026, 10:12. The *server* reads its own clock: serve it on 2026-11-04 (or
- * with a TZ where it still is that day), see docs/demo/README.md.
+ * Time is moved by hand, one frame at a time: the page's clock (timers, animation frames, dates) and every CSS
+ * animation go forward 1/30 s, the page answers what it asked the server, and then the frame is taken. The
+ * animations are the real ones and play smoothly however slow the machine is.
  *
- * Then assemble with ffmpeg — see docs/demo/README.md.
+ *   TRY=1   no video: one picture per scene in ./frames, to work on the tour quickly
  */
 
 import { chromium } from 'playwright';
-import { mkdir, rm } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const URL = process.env.KRONOS_URL || 'http://127.0.0.1:8799';
-const OUT_DIR = path.resolve(process.env.OUT_DIR || './frames');
-const FPS = 15;
-// 1280 px: the header fits on one row with the Freelance tab, and the Days tab
-// has its three columns (calendar, form, result rail).
-const VIEWPORT = { width: 1280, height: 720 };
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+const PYTHON = process.env.PYTHON || 'python';
+const PORT = Number(process.env.PORT || 8799);
+const URL = `http://127.0.0.1:${PORT}`;
 const NOW = '2026-11-04T10:12:00+01:00';
+const FPS = 30;
+const DT = 1000 / FPS;
+// 1280 px: the header fits in one row, and Days and Freelance have their three columns
+const VIEWPORT = { width: 1280, height: 720 };
+const TRY = !!process.env.TRY;
+const FRAMES = path.join(HERE, 'frames');
 
-// What the tour logs live: the day the seed leaves empty, and its week.
-const LOG_DAY = '2026-11-03';
-const JUMP_WEEK = '2026-10-05'; // the Monday of W41, opened from the Days calendar (October)
-const NOTE = 'Release prep, then a hotfix';
+const LOG_DAY = '2026-11-03'; // the day the seed leaves empty
+const PAID_WEEK = 'W44'; // the last week that is over, and the only one of its source left to pay
+const DRAFT_DAYS = ['2026-12-28', '2026-12-29', '2026-12-30'];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+// ------------------------------------------------------------------ the app, on a throwaway database
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'kronos-demo-'));
+const env = {
+  ...process.env,
+  KRONOS_DATA_DIR: work,
+  KRONOS_NOW: NOW,
+  KRONOS_FX_URL: '',
+  TZ: 'Europe/Madrid',
+  PYTHONUTF8: '1',
+  PYTHONPATH: path.join(ROOT, 'backend'),
+};
+delete env.DATABASE_URL;
+
+function python(...args) {
+  const r = spawnSync(PYTHON, args, { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`${args.join(' ')}\n${r.stdout}${r.stderr}`);
+}
+
+async function serve() {
+  try {
+    await fetch(URL);
+  } catch {
+    python('-m', 'alembic', 'upgrade', 'head');
+    python(path.join('docs', 'demo', 'seed_demo.py'));
+    const args = ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(PORT), '--no-access-log'];
+    const child = spawn(PYTHON, args, { cwd: path.join(ROOT, 'backend'), env, stdio: 'ignore' });
+    for (let i = 0; i < 300; i++) {
+      try {
+        if ((await fetch(`${URL}/api/version`)).ok) return child;
+      } catch {
+        await sleep(200);
+      }
+    }
+    child.kill();
+    throw new Error('the server did not start');
+  }
+  throw new Error(`port ${PORT} is taken: set PORT`);
+}
+
+// ------------------------------------------------------------------ what the page gets before it loads
 
 const CURSOR_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">' +
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="22" height="22">' +
   '<path d="M3 1.5 L3 16 L6.6 12.6 L9 18 L11.6 16.9 L9.2 11.7 L14 11.5 Z" ' +
   'fill="#fff" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/></svg>';
 
-/** Frames for a duration in seconds. */
-const secs = (s) => Math.round(s * FPS);
+function prepare(svg) {
+  // a returning visitor: no hint covers the page
+  for (const k of ['k-dial-hint', 'k-locale-hint']) localStorage.setItem(k, '1');
 
-/** easeInOutCubic — scrolls that start and stop gently read as "human". */
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  // how many answers the page is waiting for
+  window.__waiting = 0;
+  const fetch_ = window.fetch;
+  window.fetch = async (...a) => {
+    window.__waiting++;
+    try {
+      const r = await fetch_(...a);
+      await r.clone().arrayBuffer();
+      return r;
+    } finally {
+      window.__waiting--;
+    }
+  };
 
-async function main() {
-  await rm(OUT_DIR, { recursive: true, force: true });
-  await mkdir(OUT_DIR, { recursive: true });
+  // the browser's own smooth scroll runs on real time: this one runs on the page's clock
+  const glide = (to) => {
+    const from = window.scrollY, t0 = performance.now(), ms = 420;
+    const step = () => {
+      const t = Math.min(1, (performance.now() - t0) / ms);
+      window.scrollTo(0, from + (to - from) * (1 - (1 - t) ** 3));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    if (Math.abs(to - from) > 1) requestAnimationFrame(step);
+  };
+  const into = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (o) {
+    if (o?.behavior !== 'smooth') return into.call(this, o);
+    const from = window.scrollY;
+    into.call(this, { ...o, behavior: 'instant' });
+    const to = window.scrollY;
+    window.scrollTo(0, from);
+    glide(to);
+  };
+  const scrollTo_ = window.scrollTo.bind(window);
+  window.scrollTo = (a, b) => (a?.behavior === 'smooth' ? glide(a.top ?? window.scrollY) : typeof a === 'object' ? scrollTo_(a) : scrollTo_(a, b));
 
-  const browser = await chromium.launch();
+  // every CSS animation and transition is held, and goes forward with the frames
+  const at = new WeakMap();
+  window.__forward = (dt) => {
+    for (const a of document.getAnimations()) {
+      if (a.playState === 'finished') continue;
+      const t = at.has(a) ? at.get(a) + dt : 0;
+      if (!at.has(a)) a.pause();
+      at.set(a, t);
+      const end = a.effect.getComputedTiming().endTime;
+      if (t >= end) a.finish();
+      else a.currentTime = t;
+    }
+  };
+
+  // the pointer: pictures of a page do not have one
+  window.__pos = { x: 640, y: 420 };
+  window.__pointer = (x, y, down) => {
+    let el = document.getElementById('__pointer');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = '__pointer';
+      el.innerHTML = svg;
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText =
+        'position:fixed;z-index:2147483647;left:0;top:0;margin:-3px 0 0 -3px;pointer-events:none;line-height:0;' +
+        'filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))';
+      document.documentElement.appendChild(el);
+    }
+    window.__pos = { x, y };
+    el.style.transform = `translate(${x}px, ${y}px) scale(${down ? 0.82 : 1})`;
+  };
+}
+
+// ------------------------------------------------------------------ the recording
+
+/** ffmpeg, taking one PNG after the other into a lossless file. */
+function recorder(file) {
+  const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'png', '-i', '-'];
+  const p = spawn('ffmpeg', [...args, '-c:v', 'libx264rgb', '-preset', 'ultrafast', '-qp', '0', file], {
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+  const closed = new Promise((ok, no) => p.on('close', (c) => (c === 0 ? ok() : no(new Error(`ffmpeg: ${c}`)))));
+  return {
+    add: (png) => new Promise((ok) => (p.stdin.write(png) ? ok() : p.stdin.once('drain', ok))),
+    end: () => (p.stdin.end(), closed),
+  };
+}
+
+function encode(master, name, args) {
+  const out = path.join(ROOT, 'docs', name);
+  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', master, ...args, out], { stdio: 'inherit' });
+  if (r.status !== 0) throw new Error(`ffmpeg failed on ${name}`);
+  console.log(`docs/${name}: ${(fs.statSync(out).size / 1e6).toFixed(1)} MB`);
+}
+
+async function record(browser, master) {
   const context = await browser.newContext({
     viewport: VIEWPORT,
-    deviceScaleFactor: 2, // capture at 2x, downscale in ffmpeg for crisp text
+    deviceScaleFactor: 2, // taken at 2x and brought down by ffmpeg: crisp text
     colorScheme: 'dark',
-    reducedMotion: 'reduce', // no half-finished CSS transitions between frames
+    reducedMotion: 'no-preference',
     locale: 'en-GB', // 24 h time fields
     timezoneId: 'Europe/Madrid',
   });
-  // The milestone toast ("365 days logged!"), the hint on the dial and the question about the
-  // number format belong to a first visit; this viewer has seen them.
-  await context.addInitScript(() => {
-    localStorage.setItem('k-milestone-seen', '100000');
-    localStorage.setItem('k-dial-hint', '1');
-    localStorage.setItem('k-locale-hint', '1');
-  });
+  await context.addInitScript(prepare, CURSOR_SVG);
   const page = await context.newPage();
-  await page.clock.setFixedTime(new Date(NOW)); // the browser's "today" never moves
-
+  page.on('pageerror', (e) => console.error('page error:', e.message));
+  await page.clock.install({ time: new Date(NOW) });
   await page.goto(`${URL}/#dashboard`, { waitUntil: 'networkidle' });
-  await installCursor(page);
-  await page.waitForTimeout(1200); // let Chart.js finish its entry animation
+  await page.evaluate(() => document.fonts.ready);
+  await page.clock.pauseAt(new Date(Date.parse(NOW) + 60_000));
 
-  let frame = 0;
-  const shoot = async () => {
-    await page.screenshot({
-      path: path.join(OUT_DIR, `f${String(frame++).padStart(5, '0')}.png`),
-      animations: 'disabled',
-    });
-  };
+  const video = TRY ? null : recorder(master);
+  let frames = 0;
 
-  /** Hold the current state for `duration` seconds. */
-  const hold = async (duration) => {
-    for (let i = 0; i < secs(duration); i++) await shoot();
-  };
-
-  /** Scroll from the current offset to `targetY` over `duration` seconds. */
-  const scrollTo = async (targetY, duration) => {
-    const fromY = await page.evaluate(() => window.scrollY);
-    const n = secs(duration);
-    for (let i = 1; i <= n; i++) {
-      const y = fromY + (targetY - fromY) * ease(i / n);
-      await page.evaluate((v) => window.scrollTo(0, v), y);
-      await shoot();
+  /** The page has every answer it asked for. */
+  const answered = async () => {
+    for (let quiet = 0; quiet < 2; ) {
+      quiet = (await page.evaluate(() => window.__waiting)) === 0 ? quiet + 1 : 0;
+      if (quiet < 2) await sleep(4);
     }
   };
-
-  /** Glide the fake cursor to a point. */
-  const glideTo = async (to, duration) => {
-    const from = await page.evaluate(() => window.__cursorPos);
-    const n = secs(duration);
-    for (let i = 1; i <= n; i++) {
-      const k = ease(i / n);
-      await setCursor(page, from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
-      await shoot();
-    }
+  let owed = 0;
+  /** One frame: 1/30 s of the page's time. */
+  const frame = async () => {
+    owed += DT;
+    const ms = Math.floor(owed);
+    owed -= ms;
+    await page.clock.runFor(ms);
+    await answered();
+    await page.evaluate((dt) => window.__forward(dt), DT);
+    if (video) await video.add(await page.screenshot({ animations: 'allow' }));
+    frames++;
+  };
+  const hold = async (s) => {
+    for (let i = 0; i < Math.round(s * FPS); i++) await frame();
+  };
+  const scene = async (name) => {
+    console.log(`${(frames / FPS).toFixed(1).padStart(5)} s  ${name}`);
+    if (TRY) await page.screenshot({ path: path.join(FRAMES, `${name}.png`) });
   };
 
-  const centre = async (locator) => {
-    const box = await locator.boundingBox();
-    if (!box) throw new Error('element has no bounding box');
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
-  };
-
-  /** Glide the fake cursor to an element, then click it (at `at` inside it, if given). */
-  const moveAndClick = async (locator, duration, at = null) => {
-    const c = await centre(locator);
-    const to = at ? { x: c.box.x + at.x, y: c.box.y + at.y } : { x: c.x, y: c.y };
-    await glideTo(to, duration);
-    await setCursor(page, to.x, to.y, true);
-    await shoot();
-    if (at) await locator.click({ position: at });
-    else await locator.click();
-    await setCursor(page, to.x, to.y, false);
-  };
-
-  /** Back to the top of the page while the cursor glides to a header tab, then click it. */
-  const scrollTopAndClick = async (locator, duration) => {
-    const fromY = await page.evaluate(() => window.scrollY);
-    const c = await centre(locator);
-    const to = { x: c.x, y: c.y + fromY }; // where the tab is once the page is at the top
-    const from = await page.evaluate(() => window.__cursorPos);
-    const n = secs(duration);
+  const point = (x, y, down = false) => page.evaluate(([a, b, d]) => window.__pointer(a, b, d), [x, y, down]);
+  /** The pointer goes to a place, as a hand does; `scroll` moves the page at the same time. */
+  const go = async (x, y, s, { down = false, scroll = null } = {}) => {
+    const from = await page.evaluate(() => ({ ...window.__pos, top: window.scrollY }));
+    const n = Math.max(1, Math.round(s * FPS));
     for (let i = 1; i <= n; i++) {
       const k = ease(i / n);
-      await page.evaluate((v) => window.scrollTo(0, v), fromY * (1 - k));
-      await setCursor(page, from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
-      await shoot();
-    }
-    await setCursor(page, to.x, to.y, true);
-    await shoot();
-    await locator.click();
-    await setCursor(page, to.x, to.y, false);
-  };
-
-  /** Type text, `perFrame` characters per frame, so the typing can be read. */
-  const typeText = async (text, perFrame = 1) => {
-    for (let i = 0; i < text.length; i += perFrame) {
-      await page.keyboard.type(text.slice(i, i + perFrame));
-      await shoot();
+      const px = from.x + (x - from.x) * k, py = from.y + (y - from.y) * k;
+      if (scroll !== null) await page.evaluate((v) => window.scrollTo(0, v), from.top + (scroll - from.top) * k);
+      await page.mouse.move(px, py);
+      await point(px, py, down);
+      await frame();
     }
   };
-
-  /** Scroll down to the end of the page (the bottom edge, whatever its height), then hold. */
-  const scrollToEnd = async (duration, holdFor = 0.5) => {
-    const maxY = await page.evaluate(
-      () => document.documentElement.scrollHeight - window.innerHeight
-    );
-    console.log(`scroll to end: ${Math.round(maxY)} px`);
-    await scrollTo(maxY, duration);
-    await hold(holdFor);
+  const middle = async (locator) => {
+    const b = await locator.boundingBox();
+    if (!b) throw new Error(`not on the page: ${locator}`);
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const press = async ({ x, y }) => {
+    await page.mouse.down();
+    await point(x, y, true);
+    await frame();
+    await frame();
+    await page.mouse.up();
+    await point(x, y);
+    await frame();
+  };
+  /** The pointer goes to a control and presses it; the page scrolls on the way when it is out of sight. */
+  const click = async (locator, s = 0.5) => {
+    const at = await middle(locator);
+    const { top, end } = await page.evaluate(() => ({
+      top: window.scrollY,
+      end: document.documentElement.scrollHeight - window.innerHeight,
+    }));
+    let to = null;
+    if (at.y > VIEWPORT.height - 60 || at.y < 60) {
+      to = Math.round(Math.min(end, Math.max(0, top + at.y - VIEWPORT.height * 0.6)));
+      at.y -= to - top;
+      s += 0.4;
+    }
+    await go(at.x, at.y, s, { scroll: to });
+    await press(at);
+  };
+  /** Scroll so that `y` of the page is at the top, the pointer resting where it is. */
+  const scroll = async (y, s) => {
+    const p = await page.evaluate(() => window.__pos);
+    await go(p.x, p.y, s, { scroll: y });
+  };
+  const bottom = () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  /** To a tab, from wherever the page is: it goes back to the top on the way. */
+  const tab = async (name, s = 0.6) => {
+    const at = await middle(page.getByRole('tab', { name, exact: true }));
+    const top = await page.evaluate(() => window.scrollY);
+    await go(at.x, at.y + top, s, { scroll: 0 });
+    await press({ x: at.x, y: at.y + top });
   };
 
-  /** The Alpine state of the page (to hold things the app times by the wall clock). */
-  const app = (fn, arg) => page.evaluate(fn, arg);
-
-  const tab = (name) => page.getByRole('tab', { name, exact: true }).first();
-
-  // -- Scene 1 -- Dashboard, with the faint version label next to the title ------
-  await setCursor(page, 292, 80); // resting by the version label
-  await hold(0.5);
-  await scrollToEnd(1.3, 0.4); // the rest of the Dashboard
-
-  // -- Scene 2 -- Days: the calendar with its week-number column --------------
-  await scrollTopAndClick(tab('Days'), 0.7);
-  await page.waitForTimeout(800);
-  await scrollTo(190, 0.4); // strip out of the way: calendar, form and result rail in one view
-  await hold(0.1);
-
-  // -- Scene 3 -- a week number -> Weeks > Employee, on that week's separator -
-  // The app jumps there by itself (instantly, under reduced motion) and flashes the week
-  // for two seconds of wall clock. Both are replayed here frame by frame.
-  await moveAndClick(page.locator('.plan-mini', { hasText: 'Oct' }), 0.4); // a full month
-  await hold(0.2);
-  const wk = page.locator('.log-cal-wk', { hasText: /^41$/ });
-  await moveAndClick(wk, 0.5);
-  await page.waitForTimeout(1400); // the Weeks tab renders and the app's own jump settles
-  const landedY = await page.evaluate(() => window.scrollY);
-  await app(() => {
-    const data = window.Alpine.$data(document.querySelector('main'));
-    data.daysFlashWeek = ''; // the app's own flash is over; ours is driven per frame below
-  });
-  await page.addStyleTag({
-    content: `tbody.week-flash > tr > td {
-      animation: none !important;
-      background-color: color-mix(in srgb, var(--k-brass) var(--kpct, 0%), transparent) !important;
-    }`,
-  });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await setCursor(page, 640, 360);
-  await shoot();
-  await scrollTo(landedY, 0.7);
-  const flashFrames = secs(0.9);
-  for (let i = 0; i < flashFrames; i++) {
-    const pct = i < 3 ? (28 * (i + 1)) / 3 : 28 * (1 - (i - 3) / (flashFrames - 3));
-    // set again on every frame: the app's own two-second timer must not clear it first
-    await page.evaluate(
-      ([p, w]) => {
-        window.Alpine.$data(document.querySelector('main')).daysFlashWeek = w;
-        document.documentElement.style.setProperty('--kpct', `${p}%`);
-      },
-      [pct, JUMP_WEEK]
-    );
-    await shoot();
-  }
-  await page.evaluate(() => document.documentElement.style.setProperty('--kpct', '0%'));
-  await app(() => {
-    window.Alpine.$data(document.querySelector('main')).daysFlashWeek = '';
-  });
-
-  // -- Scene 4 -- back in Days: a day, a note, the result rail, Create entry --
-  await scrollTopAndClick(tab('Days'), 0.5);
-  await page.waitForTimeout(800);
-  await scrollTo(190, 0.4);
-  const month = await page.evaluate(() => {
-    const d = window.Alpine.$data(document.querySelector('main'));
-    return `${d.calYear}-${d.calMonth}`;
-  });
-  if (month !== '2026-10') {
-    // the Days tab kept October on the calendar: back to November from the year strip
-    await moveAndClick(page.locator('.plan-mini', { hasText: 'Nov' }), 0.4);
-  }
-  await moveAndClick(page.locator(`.log-cal-day[aria-label="${LOG_DAY}"]`), 0.5);
-  await page.waitForTimeout(500);
-  await hold(0.1);
-
-  await moveAndClick(page.getByRole('button', { name: '+ Add note' }), 0.4);
-  await page.waitForTimeout(300);
-  if (!(await page.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'))) {
-    await page.locator('.log-notes textarea').click();
-  }
-  await typeText(NOTE, 3);
-  await hold(0.2);
-
-  // The end time moves; the rail (Net / Target / delta and its fill bar) follows live.
-  const endInput = page.locator('.log-times .grid input[type="time"]').nth(1);
-  await moveAndClick(endInput, 0.4, { x: 12, y: 18 });
-  await typeText('18', 1); // 18:00
-  await hold(0.5);
-  await typeText('15', 1); // 18:15
-  await hold(0.8);
-
-  await moveAndClick(page.getByRole('button', { name: 'Create entry' }), 0.5);
-  await page.waitForTimeout(450); // the POST answers, the toast shows, the cell colours
-  await app(() => {
-    const d = window.Alpine.$data(document.querySelector('main'));
-    clearTimeout(d._toastTimer); // keep the toast up as long as the tour wants it
-  });
+  // -- 1. Dashboard: the balance, and the week
+  await point(640, 420);
+  await page.mouse.move(640, 420);
+  await hold(1.2);
+  await scene('1-dashboard');
+  await scroll(await bottom(), 0.9);
   await hold(1.0);
-  await app(() => {
-    window.Alpine.$data(document.querySelector('main')).toast.show = false;
-  });
+  await scene('1-dashboard-end');
 
-  // -- Scene 5 -- Year: the year at a glance, then every chart ---------------
-  await scrollTopAndClick(tab('Year'), 0.6);
-  await page.waitForTimeout(1500); // analytics fetches + charts settle
-  await hold(0.7);
-  await scrollToEnd(2.0, 0.5); // down through every chart
+  // -- 2. Days: yesterday is empty; the bar is pulled to 18:15, and the entry is saved
+  await tab('Days');
+  await hold(0.4);
+  await click(page.locator(`.log-cal-day[aria-label="${LOG_DAY}"]`), 0.6);
+  await hold(0.5);
+  await scene('2-days');
+  const grip = await middle(page.locator('.dr-grip--end'));
+  await go(grip.x, grip.y, 0.6);
+  await page.mouse.down();
+  await point(grip.x, grip.y, true);
+  await frame();
+  await go(grip.x + 34, grip.y, 0.9, { down: true });
+  await hold(0.2);
+  await page.mouse.up();
+  await point(grip.x + 34, grip.y);
+  await hold(0.4);
+  await scene('2-days-dragged');
+  await click(page.getByRole('button', { name: 'Create entry' }), 0.6);
+  await hold(1.4);
+  await scene('2-days-saved');
 
-  // -- Scene 6 -- Weeks > Freelance: each week's payout through its chain -----
-  await scrollTopAndClick(tab('Weeks'), 0.6);
-  await page.waitForTimeout(800);
-  const weeksOf = page.getByRole('radiogroup', { name: 'Weeks of' });
-  await moveAndClick(weeksOf.getByRole('radio', { name: /Freelance/ }), 0.5);
-  await page.locator('.days-table--fl tr.wk-row').first().waitFor();
-  await page.waitForLoadState('networkidle'); // every row's preview has answered
+  // -- 3. Plan: three days off between the holidays, hollow until they come
+  await tab('Plan');
+  await hold(0.4);
+  await click(page.getByLabel('Next month'), 0.5);
+  await hold(0.2);
+  for (const d of DRAFT_DAYS) await click(page.locator(`[data-pdate='${d}']`), 0.3);
+  await hold(1.0);
+  await scene('3-plan');
+
+  // -- 4. Year
+  await tab('Year');
+  await hold(1.4);
+  await scene('4-year');
+
+  // -- 5. Weeks: the last week is paid out
+  await tab('Weeks');
+  await hold(0.3);
+  await click(page.locator('.side-pill').getByRole('radio', { name: 'Freelance' }), 0.5);
+  await hold(0.4);
+  const week = page.locator('tbody', { has: page.locator('.wk-main', { hasText: PAID_WEEK }) });
+  await click(week.getByTestId('pay-open').first(), 0.6);
   await hold(0.6);
-  const firstWeek = page.locator('.days-table--fl tr.wk-row').first();
-  await scrollTo((await firstWeek.boundingBox()).y + (await page.evaluate(() => window.scrollY)) - 260, 0.8);
-  await hold(1.6); // the chain of accounts, the amounts and Confirm
+  await scene('5-weeks');
+  await click(week.getByTestId('pay-confirm').first(), 0.6);
+  await hold(1.8);
+  await scene('5-weeks-paid');
 
-  // -- Scene 7 -- Freelance: sources, blocks and a payout ---------------------
-  await scrollTopAndClick(tab('Freelance'), 0.6);
-  await page.waitForTimeout(1500);
-  await hold(0.7);
-  await scrollToEnd(1.5, 0.7);
+  // -- 6. Freelance: what came in, in three; two things to pay are paid
+  await tab('Freelance');
+  await hold(1.3);
+  await scene('6-freelance');
+  await scroll(await page.evaluate(() => document.querySelector('#fw-tax').getBoundingClientRect().top - 330), 0.9);
+  await hold(0.6);
+  await scene('6-freelance-lists');
+  await click(page.locator('#fw-tax .fw-pay').first(), 0.5);
+  await hold(1.0);
+  await click(page.locator('#fw-spent .fw-pay').first(), 0.5);
+  await hold(2.2);
+  await scene('6-freelance-paid');
 
+  await video?.end();
+  await context.close();
+  console.log(`${frames} frames, ${(frames / FPS).toFixed(1)} s`);
+}
+
+if (TRY) {
+  fs.rmSync(FRAMES, { recursive: true, force: true });
+  fs.mkdirSync(FRAMES, { recursive: true });
+}
+const server = await serve();
+const browser = await chromium.launch();
+try {
+  const master = path.join(work, 'demo.mkv');
+  await record(browser, master);
+  if (!TRY) {
+    // `dither=none`: on a dark page dithering is noise that costs megabytes and shows nothing
+    // and with fewer than 256 colours the gradients of Freelance come out in bands
+    const palette = '[a]palettegen=stats_mode=full:max_colors=256[p];[b][p]paletteuse=dither=none:diff_mode=rectangle';
+    encode(master, 'demo.gif', ['-vf', `fps=10,scale=800:-1:flags=lanczos,split[a][b];${palette}`, '-loop', '0']);
+    encode(master, 'demo.mp4', [
+      ...['-vf', 'scale=1920:1080:flags=lanczos,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '16'],
+      ...['-profile:v', 'high', '-movflags', '+faststart', '-map_metadata', '-1', '-an'],
+    ]);
+  }
+} finally {
   await browser.close();
-  console.log(`captured ${frame} frames (${(frame / FPS).toFixed(1)}s @ ${FPS}fps) -> ${OUT_DIR}`);
+  server.kill();
+  await sleep(500);
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }
-
-/** Inject a fake cursor — headless screenshots never contain the real pointer. */
-async function installCursor(page) {
-  await page.addStyleTag({
-    content: `
-      #__cursor {
-        position: fixed; z-index: 2147483647; top: 0; left: 0;
-        width: 20px; height: 20px; margin: -3px 0 0 -3px;
-        pointer-events: none; will-change: transform;
-      }
-      #__cursor > i {
-        display: block; width: 100%; height: 100%;
-        background: center/contain no-repeat url("data:image/svg+xml,${encodeURIComponent(CURSOR_SVG)}");
-        filter: drop-shadow(0 1px 2px rgba(0,0,0,.6));
-        transition: transform .12s ease-out;
-      }
-      #__cursor.down > i { transform: scale(.85); }
-      #__cursor::after {
-        content: ''; position: absolute; inset: -12px;
-        border-radius: 50%; background: rgba(255,255,255,.28);
-        transform: scale(0); transition: transform .18s ease-out;
-      }
-      #__cursor.down::after { transform: scale(1); }
-    `,
-  });
-  await page.evaluate(() => {
-    const el = document.createElement('div');
-    el.id = '__cursor';
-    el.appendChild(document.createElement('i'));
-    document.body.appendChild(el);
-    window.__cursorPos = { x: 0, y: 0 };
-    // Paint synchronously so a screenshot taken right after never lags a frame.
-    window.__cursorPaint = (x, y, down) => {
-      window.__cursorPos = { x, y };
-      el.style.transform = `translate(${x}px, ${y}px)`;
-      el.classList.toggle('down', !!down);
-    };
-  });
-}
-
-async function setCursor(page, x, y, down = false) {
-  await page.evaluate(([px, py, d]) => window.__cursorPaint(px, py, d), [x, y, down]);
-  await page.mouse.move(x, y);
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});

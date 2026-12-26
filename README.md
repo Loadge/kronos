@@ -8,7 +8,9 @@ and every day since you started. If you also freelance, it tells you what those 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![Tests](https://img.shields.io/badge/tests-pytest%20%2B%20Playwright-brightgreen.svg)](docs/DEVELOPMENT.md#tests)
 
-![A tour of Kronos: Dashboard, Days, Weeks, Year and Freelance](docs/demo.gif)
+[![A tour of Kronos: the balance, a day logged by dragging its bar, vacation drafted, a week paid out, and what a freelance year leaves](docs/demo.gif)](docs/demo.mp4)
+
+<sub>The same tour in full quality: [`docs/demo.mp4`](docs/demo.mp4)</sub>
 
 ## Why
 
@@ -16,8 +18,9 @@ and every day since you started. If you also freelance, it tells you what those 
 - **A day in seconds**: clock in and out, day templates, bulk leave and public holidays imported by country and region.
 - **Contracts change, history stays right**: every day is measured against the target in force on that date.
 - **Time off, planned**: pencil in vacation and flex days, see the balance they leave, commit them when they happen.
-- **A freelance side, kept apart**: its own rate and currency, never touching your employee balance. The Freelance tab
-  splits what came in between tax, expenses and what is yours, and marks what is already paid.
+- **A freelance side, kept apart**: its own rate and currency, never touching your employee balance.
+- **What is really yours**: Freelance splits what came in into tax, expenses and the rest. Each quarter, each monthly
+  "autónomo" fee (Spain) and each expense has its date, and one click marks it as paid.
 - **Made for agents**: a CLI that talks to the API, with `--json`, `--dry-run` and a backup before every write to PROD.
 - **Undo for everything**: each change is recorded row by row and can be undone, from the toast or from the terminal.
 - **Printable timesheets**: a month, a year or any range as a clean A4 page.

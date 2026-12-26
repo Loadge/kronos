@@ -215,7 +215,7 @@ def test_a_money_figure_of_the_freelance_tab_reads_in_the_chosen_format(make_pag
     page = make_page("freelance")
     page.wait_for_selector("[data-testid=fl-gross] .odo", timeout=8000)
     en = _text(page, "[data-testid=fl-gross] .odo")
-    assert en == "€9,062.49", en
+    assert en == "€9,060.99", en
     put_config(number_format="es-ES")
     page = make_page("freelance")
     page.wait_for_selector("[data-testid=fl-gross] .odo", timeout=8000)
@@ -225,7 +225,7 @@ def test_a_money_figure_of_the_freelance_tab_reads_in_the_chosen_format(make_pag
         timeout=5000,
     )
     es = _text(page, "[data-testid=fl-gross] .odo")
-    assert es == "€9.062,49", es
+    assert es == "€9.060,99", es
 
 
 def test_the_odometer_and_the_dial_roll_with_a_decimal_comma(make_page, put_config):
@@ -295,7 +295,28 @@ def test_the_browser_parses_what_the_server_parses(make_page, case):
 # ── the tax module follows the country ──────────────────────────────────────────────────────
 
 
-def test_germany_has_no_130_and_holds_one_share(make_page, put_config):
+@pytest.fixture
+def no_costs(demo_url):
+    """The demo without its Spanish year: no start date, expenses or 130s of its own. All back at the end."""
+    with httpx.Client(base_url=f"{demo_url}/api/freelance") as c:
+        year = c.get("/tax-years/2026").raise_for_status().json()
+        costs = c.get("/expenses?year=2026").raise_for_status().json()
+        paid = c.get("/tax-payments?year=2026").raise_for_status().json()
+        assert costs and paid and year["start_date"], "the demo has them"
+        for row in costs:
+            c.delete(f"/expenses/{row['id']}").raise_for_status()
+        for row in paid:
+            c.delete(f"/tax-payments/2026/{row['period']}").raise_for_status()
+        c.delete("/tax-years/2026").raise_for_status()
+        yield
+        c.put("/tax-years/2026", json=year).raise_for_status()
+        for row in costs:
+            c.post("/expenses", json=row).raise_for_status()
+        for row in paid:
+            c.put(f"/tax-payments/2026/{row['period']}", json=row).raise_for_status()
+
+
+def test_germany_has_no_130_and_holds_one_share(make_page, put_config, no_costs):
     page = make_page("freelance")
     page.locator("#fw-tax .fw-t", has_text="form 130").first.wait_for(
         timeout=8000
@@ -328,7 +349,7 @@ def test_germany_has_no_130_and_holds_one_share(make_page, put_config):
         put_config(country="ES")
 
 
-def test_germany_shows_one_tax_input_in_settings(make_page, put_config):
+def test_germany_shows_one_tax_input_in_settings(make_page, put_config, no_costs):
     put_config(country="DE")
     page = make_page("settings")
     page.locator(".settings-group-btn", has_text="Freelance").click()

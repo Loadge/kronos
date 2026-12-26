@@ -3,8 +3,9 @@
 Unlike `backend/seed.py` (90 days), this covers 2025-01-01 → 2026-11-02 so the
 Analytics tab has a full year-over-year comparison and a well-filled
 "Year at a glance" heatmap showing every day type. It also seeds a few fictional
-freelance income sources, their hour blocks and one weekly payout for the
-Freelance tab.
+freelance income sources, their hour blocks, the payouts of the weeks that are
+over (the last one is left to pay out) and what the work costs: the Freelance tab
+opens with something paid and something to pay in each of its lists.
 
 The dates are fixed (the tour was made on 2026-11-04 and Tue 3 Nov is left empty
 for the "Create entry" scene), so the data does not depend on the day it runs.
@@ -36,7 +37,10 @@ from app.models import (  # noqa: E402
     Break,
     DayType,
     FreelanceBlock,
+    FreelanceExpense,
     FreelancePayout,
+    FreelanceTaxPayment,
+    FreelanceTaxYear,
     IncomeSource,
     PayoutLeg,
     WorkEntry,
@@ -184,7 +188,12 @@ FL_NOTES = {
 }
 # The ECB's USD-per-EUR, fixed per month so the demo never calls the network.
 FX = {4: 1.09, 5: 1.08, 6: 1.09, 7: 1.10, 8: 1.09, 9: 1.08, 10: 1.07, 11: 1.07}
-PAYOUT_WEEK = date(2026, 10, 19)  # Monday; one payout, for Lumen Studio
+LAST_PAID = date(2026, 10, 19)  # Monday; every week up to it is paid out, the next one is not
+# The 130s that were paid: what the page works out for each of those quarters.
+Q_PAID = (
+    ("Q2", date(2026, 7, 15), 640.24),
+    ("Q3", date(2026, 10, 14), 637.08),
+)
 # Where each source is usually paid through, by account name (the accounts are backend/seed.py's).
 CHAINS = {
     "Lumen Studio": ("Deutsche Bank",),
@@ -198,8 +207,8 @@ def _minutes(start: str, end: str) -> int:
     return (eh * 60 + em) - (sh * 60 + sm)
 
 
-def build_freelance(session) -> tuple[int, int]:
-    """Three fictional sources, a rhythm of evening and weekend blocks, one weekly payout."""
+def build_freelance(session) -> tuple[int, int, int]:
+    """Three fictional sources, a rhythm of evening and weekend blocks, and the payouts."""
     rng = random.Random(2026)
     sources = {}
     for name, rate, currency, default in SOURCES:
@@ -241,7 +250,7 @@ def build_freelance(session) -> tuple[int, int]:
         week_no = (monday - FL_START).days // 7
         # Summer holiday and the Christmas-ish lull are outside the range; skip one August week.
         if not date(2026, 8, 3) <= monday <= date(2026, 8, 9):
-            # Lumen Studio: two evenings a week, with times (always, so the payout week has blocks)
+            # Lumen Studio: two evenings a week, with times (always, so every week has blocks)
             block(
                 monday + timedelta(days=1),
                 "Lumen Studio",
@@ -264,23 +273,53 @@ def build_freelance(session) -> tuple[int, int]:
     blocks = [b for b in blocks if b.date <= LAST_DAY]
     session.add_all(blocks)
 
-    # One weekly payout: what Lumen Studio actually paid for the week of 19 Oct (the estimate,
-    # rounded to a whole euro), saved as the API saves it: one typed leg, into its usual account.
-    # It is a euro payout into a euro account, so no rate is involved.
-    estimate = sum(
-        b.amount
-        for b in blocks
-        if b.source_id == sources["Lumen Studio"].id
-        and PAYOUT_WEEK <= b.date <= PAYOUT_WEEK + timedelta(days=6)
-    )
-    add_chain_payout(
-        session,
-        sources["Lumen Studio"],
-        PAYOUT_WEEK,
-        [(accounts["Deutsche Bank"], float(round(estimate)))],
-        note="invoice paid",
-    )
-    return len(sources), len(blocks)
+    # What the euro clients paid for each week that is over, up to LAST_PAID: the estimate, to the
+    # euro, saved as the API saves it (one typed leg, into the usual account; no rate is involved).
+    # Kestrel Labs pays in dollars and has not paid yet.
+    weeks: dict[tuple[str, date], float] = {}
+    names = {src.id: name for name, src in sources.items()}
+    for b in blocks:
+        key = (names[b.source_id], b.date - timedelta(days=b.date.weekday()))
+        weeks[key] = weeks.get(key, 0.0) + b.amount
+    n_payouts = 0
+    for (name, week), estimate in sorted(weeks.items(), key=lambda w: (w[0][1], w[0][0])):
+        if week <= LAST_PAID and sources[name].currency == "EUR":
+            leg = (accounts["Deutsche Bank"], float(round(estimate)))
+            add_chain_payout(session, sources[name], week, [leg], note="invoice paid")
+            n_payouts += 1
+    add_costs(session)
+    return len(sources), len(blocks), n_payouts
+
+
+def add_costs(session) -> None:
+    """The alta, its monthly RETA (November's is left for the page to expect), the two 130s of the
+    quarters that are over, and a few expenses, one of them still to pay. Invented amounts."""
+    session.add(FreelanceTaxYear(year=2026, start_date=date(2026, 4, 1), tarifa_plana=True))
+
+    def cost(day: date, category: str, what: str, amount: float, paid: bool = True, **more):
+        session.add(
+            FreelanceExpense(
+                date=day,
+                category=category,
+                what=what,
+                amount=amount,
+                paid_on=day if paid else None,
+                **more,
+            )
+        )
+
+    for month in range(4, 11):
+        last = date(2026, month + 1, 1) - timedelta(days=1)
+        cost(last, "reta", last.strftime("%B"), 88.56)
+    cost(date(2026, 4, 14), "equipment", "Laptop", 1099.0, spread=True)
+    cost(date(2026, 9, 3), "equipment", "Monitor", 219.0)
+    cost(date(2026, 5, 6), "software", "Editor", 89.0)
+    cost(date(2026, 11, 6), "software", "Backups", 48.0, paid=False)
+    for month in (7, 10):
+        cost(date(2026, month, 8), "gestoria", f"Q{month // 3}", 90.0)
+    for period, day, amount in Q_PAID:
+        session.add(FreelanceTaxPayment(year=2026, period=period, paid_on=day, amount=amount))
+    session.flush()
 
 
 def main() -> None:
@@ -295,7 +334,16 @@ def main() -> None:
     with SessionLocal() as session:
         # Children first: legs, payouts and blocks reference the sources and the accounts (a
         # source takes its chain with it).
-        for model in (PayoutLeg, FreelancePayout, FreelanceBlock, IncomeSource, Account):
+        for model in (
+            FreelanceExpense,
+            FreelanceTaxPayment,
+            FreelanceTaxYear,
+            PayoutLeg,
+            FreelancePayout,
+            FreelanceBlock,
+            IncomeSource,
+            Account,
+        ):
             for existing in session.query(model).all():
                 session.delete(existing)
         for existing in session.query(WorkEntry).all():
@@ -305,7 +353,7 @@ def main() -> None:
         entries = build_entries()
         add_notes(entries)
         session.add_all(entries)
-        n_sources, n_blocks = build_freelance(session)
+        n_sources, n_blocks, n_payouts = build_freelance(session)
         session.commit()
 
         counts = {t.value: sum(1 for e in entries if e.day_type == t.value) for t in DayType}
@@ -314,7 +362,7 @@ def main() -> None:
         f"seeded {len(entries)} entries into {DATA_DIR} "
         f"({entries[0].date} to {entries[-1].date}): "
         + ", ".join(f"{n} {k}" for k, n in counts.items() if n)
-        + f"; {n_sources} freelance sources, {n_blocks} blocks, 1 payout"
+        + f"; {n_sources} freelance sources, {n_blocks} blocks, {n_payouts} payouts"
     )
 
 

@@ -153,6 +153,7 @@ kronos/
 │   ├── BUILD_PHASES.md   # open phases (the roadmap)
 │   ├── BUILD_PHASES_ARCHIVE.md  # completed phases: what was decided and why
 │   ├── demo.gif          # the README GIF
+│   ├── demo.mp4          # the same recording in full quality
 │   └── demo/             # scripted Playwright recorder that produces it
 ├── bin/                  # kronos.py (the CLI) · smoke.py (post-deploy checks) · kctl.py (disposable instance) · snapshots.py (screenshot baselines) · review_sandbox.sh (all checks, or serve on :8799)
 ├── UI_GUIDE.md           # the rules of the interface (DESIGN.md has the look)
