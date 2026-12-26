@@ -23,14 +23,16 @@ COPY requirements-dev.txt ./
 RUN pip install -r requirements-dev.txt
 COPY . .
 # Any non-zero pytest exit fails the build — including 5 ("collected nothing").
-RUN pytest -q && touch /tmp/tests-passed
+# /tmp is memory, so the tests write nothing to disk; the marker stays out of it, because what
+# is written to a tmpfs is gone when the step ends.
+RUN --mount=type=tmpfs,target=/tmp,size=512m pytest -q && touch /tests-passed
 
 # ---------- runtime: slim final image ---------------------------------------
 FROM base AS runtime
 
 # The gate. BuildKit skips stages the target doesn't reference, so without this
 # COPY the test stage above never runs when building --target runtime.
-COPY --from=test /tmp/tests-passed /tmp/tests-passed
+COPY --from=test /tests-passed /tmp/tests-passed
 
 # Non-root user for defense-in-depth.
 RUN useradd --create-home --uid 1000 --shell /bin/bash kronos

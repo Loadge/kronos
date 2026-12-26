@@ -14,6 +14,8 @@ quote-style = "double"
 testpaths = ["tests"]
 pythonpath = ["backend"]
 addopts = "-ra --strict-markers --ignore=tests/e2e"
+# A test that passes deletes its folder: in the image build and in CI, /tmp is memory.
+tmp_path_retention_policy = "failed"
 playwright_visual_snapshots_path = "tests/e2e/__snapshots__"
 playwright_visual_snapshot_failures_path = ".artifacts/snapshot_failures"
 filterwarnings = [
