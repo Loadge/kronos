@@ -195,6 +195,25 @@ def test_a_week_of_payouts_is_teal_and_solid_once_paid_and_brass_and_striped_whi
     assert paid["width"].startswith("3px") and estimated["width"].startswith("3px")
 
 
+@pytest.mark.parametrize("mode", ["Freelance", "Employee"])
+@pytest.mark.parametrize("width", [1280, 375])
+def test_the_spine_of_a_row_is_the_same_under_the_pointer(page, ledger_url, mode, width):
+    """A hover that wrote the whole `background` took the width of the spine with it: a paid week
+    went teal from side to side, and on a phone the spine of a day was gone."""
+    open_weeks(page, ledger_url, mode, width)
+    rows = page.locator(".days-table--fl .wk-main" if mode == "Freelance" else "tr.day-row")
+    look = """tr => [tr, tr.querySelector('td')].filter(Boolean).map(e => { const s = getComputedStyle(e);
+      return s.backgroundImage === 'none' ? null : [s.backgroundImage, s.backgroundSize, s.backgroundRepeat]; })"""
+    assert rows.count() >= 2
+    for i in range(rows.count()):
+        page.mouse.move(0, 0)
+        before = rows.nth(i).evaluate(look)
+        assert any(before), "no spine to look at"
+        rows.nth(i).hover()
+        assert rows.nth(i).evaluate("e => e.matches(':hover')")
+        assert rows.nth(i).evaluate(look) == before
+
+
 def test_a_block_has_the_spine_of_its_source_dashed_while_it_is_a_plan(page, ledger_url):
     open_weeks(page, ledger_url, "Freelance")
     rows = page.evaluate(ROWS, ".days-table--fl tr.blk")

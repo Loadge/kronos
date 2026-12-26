@@ -3156,7 +3156,6 @@ tbody.today-row > tr:first-child > td:first-child {
 @media (min-width: 901px) and (max-width: 1279px) { .days-table td, .days-table th { padding-left: 0.45rem; padding-right: 0.45rem; } }
 .days-table td.dow { color: var(--k-muted); font-size: 0.72rem; font-variant: small-caps; letter-spacing: 0.08em; }
 .days-table tr.day-row { cursor: pointer; transition: background var(--k-transition-fast); }
-.days-table tr.day-row:hover { background: color-mix(in srgb, var(--k-brass) 7%, transparent); }
 .days-table tr.day-row:hover td:first-child { box-shadow: inset 2px 0 0 var(--k-brass); }
 /* Days off are quieter than work days through the muted text colour, not through opacity: opacity
    takes every text under 4.5:1. Surplus, deficit and the pills keep their own colours. */
@@ -3848,7 +3847,7 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 .wk-now { font-size: 0.64rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--k-brass); border: 1px solid var(--k-brass); border-radius: 2px; padding: 0 0.35rem; white-space: nowrap; }
 .wk-split { font-size: 0.7rem; color: var(--k-muted); border-left: 2px solid var(--k-coin); padding-left: 0.4rem; white-space: nowrap; }
 .wk-main { cursor: pointer; transition: background var(--k-transition-fast); }
-.wk-main:hover { background: color-mix(in srgb, var(--k-brass) 6%, transparent); }
+.wk-main:hover { background-color: color-mix(in srgb, var(--k-brass) 6%, transparent); }
 .wk-sum { font-weight: 600; }
 .wk-tail { grid-area: tail; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .wk-status:empty { display: none; }
@@ -6413,7 +6412,7 @@ body.dragging-acct .slot.over {
 .days-table tr.day-row td { background-color: var(--k-surface); background-clip: padding-box; border-bottom: 3px solid var(--k-bg); }
 .days-table tr.day-row td:first-child { background-image: linear-gradient(var(--spine), var(--spine)); background-size: 3px 100%; background-repeat: no-repeat; box-shadow: none; }
 .days-table tr.day-row.is-plan td:first-child { background-image: repeating-linear-gradient(180deg, var(--spine) 0 5px, transparent 5px 9px); }
-.days-table tr.day-row:hover { background: transparent; }
+.days-table tr.day-row:hover { background-color: transparent; }
 .days-table tr.day-row:hover td { background-color: color-mix(in srgb, var(--k-brass) 9%, var(--k-surface)); }
 .days-table tr.day-row:hover td:first-child { box-shadow: none; }
 .days-table--fl tr.day-row.is-plan td.fl-money { color: var(--k-muted); }
