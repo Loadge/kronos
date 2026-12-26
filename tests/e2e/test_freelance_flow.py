@@ -1901,7 +1901,9 @@ class TestTheKeyboard:
         expect(page.get_by_test_id("fw-tax-form")).to_be_visible()
         press(page.locator(".fw-form").get_by_role("button", name="Cancel"))
         expect(form(page)).to_have_count(0)
-        expect(row(page, "tax:2026-Q3").locator(".fw-t")).to_be_focused()  # it comes back to its row
+        expect(
+            row(page, "tax:2026-Q3").locator(".fw-t")
+        ).to_be_focused()  # it comes back to its row
         press(row(page, f"exp:{ids['due']}").locator(".fw-pay"))
         # what was paid went to its group: the focus goes there, not to the top of the page
         expect(row(page, "spent:gestoria").locator(".fw-gh")).to_be_focused()
