@@ -713,8 +713,9 @@ function app() {
       if (!on) return;
       const move = () => { // fractional: six columns of a phone are 53.3px wide
         const nav = ink.parentElement.getBoundingClientRect(), r = on.getBoundingClientRect();
-        ink.style.setProperty('--ink-x', (r.left - nav.left + ink.parentElement.scrollLeft) + 'px');
-        ink.style.setProperty('--ink-w', r.width + 'px');
+        const w = parseFloat(getComputedStyle(on).width);  // a pressed tab is drawn smaller, around its centre
+        ink.style.setProperty('--ink-x', (r.left + (r.width - w) / 2 - nav.left + ink.parentElement.scrollLeft) + 'px');
+        ink.style.setProperty('--ink-w', w + 'px');
       };
       if (slide && ink.dataset.placed === '1') { move(); return; }
       ink.style.transition = 'none';

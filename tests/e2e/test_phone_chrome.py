@@ -352,6 +352,21 @@ def test_the_ink_sits_on_the_active_tab_and_follows_a_click_and_a_resize(
 
 
 @pytest.mark.parametrize("width,height,touch", [(1280, 900, False), (375, 800, True)])
+def test_the_ink_is_as_wide_as_the_tab_and_not_as_the_pressed_one(
+    phone, base_url, width, height, touch
+):
+    """A tab shrinks under the finger. The line placed at that moment stayed short afterwards."""
+    page = phone(width, height, touch=touch)
+    _open(page, base_url, "analytics")
+    _wait_ink(page, width <= 640)
+    pressed = "transform: scale(0.8) !important; transition: none !important"
+    page.add_style_tag(content=f".tabs [aria-selected=true] {{ {pressed}; }}")
+    page.evaluate("Alpine.$data(document.querySelector('main'))._tabsInk(false)")
+    page.locator("style").last.evaluate("e => e.remove()")
+    _wait_ink(page, width <= 640)
+
+
+@pytest.mark.parametrize("width,height,touch", [(1280, 900, False), (375, 800, True)])
 def test_with_settings_open_the_ink_is_gone(phone, base_url, width, height, touch):
     page = phone(width, height, touch=touch)
     _open(page, base_url, "dashboard")
