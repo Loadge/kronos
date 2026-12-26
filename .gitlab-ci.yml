@@ -15,21 +15,20 @@ include:
 
 stages: [test, int, prod, mirror]
 
-# pip's downloads and Playwright's browser survive between jobs until the requirements change.
+# pip's downloads survive between jobs until the requirements change.
 .deps-cache:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-    PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.cache/ms-playwright"
   cache:
     key:
       files: [requirements.txt, requirements-dev.txt]
-    paths: [.cache/pip, .cache/ms-playwright]
+    paths: [.cache/pip]
 
 unit:
   extends: [.test-python, .deps-cache]
   stage: test
   cache:
-    policy: pull  # e2e is the one that writes it: this job has no browser to keep
+    policy: pull  # e2e is the one that writes it
 
 # `make lint` without make (the slim image has none); ruff at the spec requirements-dev.txt declares.
 lint:
@@ -45,11 +44,13 @@ lint:
 e2e:
   extends: [.test-python, .deps-cache]
   stage: test
+  # The browser comes in the image, so no job installs it. Its version is the one requirements-dev.txt
+  # pins, and tests/e2e/snapshots.Dockerfile uses the same image: the three move together.
+  image: mcr.microsoft.com/playwright/python:v1.62.0-noble
   # Two halves (tests/shares.py): Playwright's memory grows with every test it traces.
   parallel: 2
   script:
     - pip install -q -r requirements-dev.txt
-    - playwright install --with-deps chromium
     # Each worker starts its own server and database (the fixtures are per session), so tests
     # in different workers never share data.
     - pytest tests/e2e -q -n 5 -p no:cacheprovider --tracing retain-on-failure --screenshot only-on-failure --output .artifacts/test-results

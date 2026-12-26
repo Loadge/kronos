@@ -9,6 +9,7 @@ pillow>=10
 pytest-playwright>=0.5
 # Pinned: Playwright brings its own Chromium, and a new browser moves pixels. Bumping it means
 # running `make snapshots-update` and reviewing the new baselines in the same commit.
+# The image in .gitlab-ci.yml and tests/e2e/snapshots.Dockerfile carries the same version.
 playwright==1.62.0
 pytest-playwright-visual-snapshot==0.5.1
 axe-playwright-python==0.1.8
