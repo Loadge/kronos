@@ -171,6 +171,7 @@ The Tasks tab (`_tab_tape.html`, `tape.js`, `.tp-*`; `#tasks`, key T, after Year
 - 2026-12-08: on Tasks every line of the list shows its fields on a wide screen, the tape can be thrown, and an end of a block has a wider grip with its own cursor.
 - 2026-12-07: Tasks is a tape written by hand, with no live clock anywhere; motion on that page is only a merge, a submit and a deleted task.
 - 2026-12-26: the RETA goes from Spent to Tax on Freelance, because it is paid to the state (Miguel).
+- 2026-12-26: a `var(--name)` with no fallback must name something that exists (`test_ui_rules.py`): the toast had asked for a colour that was not there, so the page was read through it.
 - 2026-12-25: Freelance is written again around four figures (in, tax, spent, yours), with an icon and a colour for each and the state drawn in the medallion. The strip "The year to Dec 31", the chart of the months, the source chips, the 130 cards and Settings > Projection are gone. Miguel chose it ("Caudal") from a mockup of three.
 - 2026-12-14: on Freelance the Calculator shows three results and folds its assumptions and its breakdown into two openers, and "check with an adviser" is said once, at the foot.
 - 2026-12-05: the Employee/Freelance pill is one choice for Weeks and Year, kept in the browser; a task can be deleted from its card with the time on it, and a span can be cut in two.

@@ -160,3 +160,24 @@ def test_every_kind_of_day_has_its_own_icon_and_colour():
     icons = _read(ICONS)
     bodies = [re.search(rf'<symbol id="ic-{k}".*?</symbol>', icons, re.S).group(0) for k in KINDS]
     assert len({b.split(">", 1)[1] for b in bodies}) == len(KINDS)
+
+
+def test_every_colour_and_size_that_is_asked_for_by_name_exists():
+    """`background: var(--k-card)` with no `--k-card` is no background at all, and nothing says so:
+    the toast let the page be read through it. A `var()` with a fallback may be set elsewhere."""
+    static = ROOT / "backend" / "static"
+    pages = (ROOT / "backend" / "app" / "templates").rglob("*.html")
+    source = {
+        p.name: re.sub(r"/\*.*?\*/", "", _read(p), flags=re.S)
+        for p in [*static.glob("*.css"), *static.glob("*.js"), *pages]
+    }
+    text = "\n".join(source.values())
+    known = set(re.findall(r"""(--[a-zA-Z][\w-]*)['"]?\s*:""", text))
+    known |= set(re.findall(r"""setProperty\(\s*['"](--[\w-]+)""", text))
+    asked = {
+        (name, var)
+        for name, s in source.items()
+        for var in re.findall(r"var\(\s*(--[\w-]+)\s*\)", s)
+    }
+    assert len(asked) > 40, "the check reads the style sheet"
+    assert sorted((n, v) for n, v in asked if v not in known) == []
