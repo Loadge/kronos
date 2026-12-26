@@ -80,6 +80,10 @@ def _spent(flow: dict) -> list[tuple[str, float, bool]]:
     return [(i["what"], i["amount"], i["expected"]) for i in flow["spent"]["items"]]
 
 
+def _fees(flow: dict) -> list[tuple[str, float, bool]]:
+    return [(i["what"], i["amount"], i["expected"]) for i in flow["tax"]["fees"]]
+
+
 def _payments(client, today: str, year=2026) -> list[float]:
     return [q["payment"] for q in _summary(client, today, year)["quarters"]]
 
@@ -104,10 +108,11 @@ class TestTheYearOfTheAlta:
         s = _summary(client, DEC25)
         f = s["flow"]
         assert f["in_eur"] == 4000.0 and f["landed_eur"] == 0.0
-        assert _spent(f) == [("November", 94.46, True), ("December", 88.56, True)]
-        assert (f["spent"]["total"], f["spent"]["paid"]) == (183.02, 0.0)
+        assert _fees(f) == [("November", 94.46, True), ("December", 88.56, True)]
+        assert (f["spent"]["total"], f["spent"]["items"]) == (0.0, [])
         assert _tax(f) == [("Q4", 725.23, "running"), ("year", 874.77, "running")]
-        assert (f["tax"]["total"], f["tax"]["paid"]) == (1600.0, 0.0)
+        # the RETA goes on top of the share held: 1600 + 183.02
+        assert (f["tax"]["total"], f["tax"]["paid"]) == (1783.02, 0.0)
         assert f["left_eur"] == 2216.98
         # 2216.98 / 4000 = 0.554245; and over 4 hours, 554.245
         assert f["left_share"] == 0.5542
@@ -120,20 +125,20 @@ class TestTheYearOfTheAlta:
 
     def test_a_laptop_is_spent_whole_and_deducted_by_days(self, client, anchor):
         # 60 days (2 November to 31 December) x 0.26 / 365 x 1200 = 51.2877
-        # (4000 - 183.02 - 51.2877) x 0.19 = 715.4815; left 4000 - 1600 - 1383.02 = 1016.98
+        # (4000 - 183.02 - 51.2877) x 0.19 = 715.4815; left 4000 - 1783.02 - 1200 = 1016.98
         _spend(client, "2026-11-02", 1200.0, "equipment", what="Laptop")
         s = _summary(client, DEC25)
         f = s["flow"]
         assert s["quarters"][3]["costs_ytd"] == 234.31  # 183.02 + 51.2877 = 234.3077
         assert _tax(f) == [("Q4", 715.48, "running"), ("year", 884.52, "running")]
-        assert (f["spent"]["total"], f["left_eur"]) == (1383.02, 1016.98)
+        assert (f["spent"]["total"], f["left_eur"]) == (1200.0, 1016.98)
 
     def test_a_130_counts_for_what_was_paid(self, client, anchor):
         _pay(client, "2026/Q4", "2027-01-15", 700.0)
         f = _flow(client, "2027-01-20")
         assert _tax(f) == [("Q4", 700.0, "paid"), ("year", 900.0, "due")]
         assert f["tax"]["items"][0]["estimate"] == 725.23  # what was worked out is still told
-        assert (f["tax"]["total"], f["tax"]["paid"]) == (1600.0, 700.0)
+        assert (f["tax"]["total"], f["tax"]["paid"]) == (1783.02, 700.0)
         assert f["left_eur"] == 2216.98
 
     def test_once_the_return_is_paid_the_tax_is_what_was_paid(self, client, anchor):
@@ -141,14 +146,14 @@ class TestTheYearOfTheAlta:
         _pay(client, "2026/year", "2027-06-20", 650.0)
         f = _flow(client, "2027-06-21")
         assert _tax(f) == [("Q4", 700.0, "paid"), ("year", 650.0, "paid")]
-        assert (f["tax"]["total"], f["tax"]["paid"]) == (1350.0, 1350.0)
+        assert (f["tax"]["total"], f["tax"]["paid"]) == (1533.02, 1350.0)
         assert f["left_eur"] == 2466.98  # 4000 - 1350 - 183.02
 
     def test_a_return_that_gives_money_back(self, client, anchor):
         _pay(client, "2026/Q4", "2027-01-15", 700.0)
         _pay(client, "2026/year", "2027-06-20", -120.0)
         f = _flow(client, "2027-06-21")
-        assert (f["tax"]["total"], f["tax"]["paid"]) == (580.0, 580.0)
+        assert (f["tax"]["total"], f["tax"]["paid"]) == (763.02, 580.0)
         assert f["left_eur"] == 3236.98  # 4000 - 580 - 183.02
 
     def test_the_forecast_of_the_year_has_only_the_months_since_the_alta(self, client, anchor):
@@ -176,25 +181,26 @@ class TestTheReta:
     def test_the_day_of_the_alta(self, client, start, rows):
         _inputs(client, tarifa_plana=True, start_date=start)
         f = _flow(client, DEC25)
-        assert _spent(f) == rows
-        assert f["spent"]["total"] == pytest.approx(sum(a for _, a, _ in rows))
+        assert _fees(f) == rows
+        assert f["tax"]["total"] == pytest.approx(sum(a for _, a, _ in rows))
+        assert f["spent"] == {"total": 0.0, "paid": 0.0, "items": [], "carried": []}
 
     def test_an_alta_in_december_is_charged_in_january(self, client):
         # 10 to 31 December is 22 days: 88.56 x (1 + 22/30) = 153.504. The day is told once, in
         # 2026: the next year inherits it
         _inputs(client, tarifa_plana=True, start_date="2026-12-10")
         f = _flow(client, "2027-01-15", 2027)
-        (row,) = f["spent"]["items"]
+        (row,) = f["tax"]["fees"]
         assert (row["what"], row["date"], row["amount"]) == ("January", "2027-01-31", 153.5)
         assert row["id"] is None and row["paid_on"] is None and row["category"] == "reta"
-        assert f["spent"]["carried"] == []
+        assert f["tax"]["fees_carried"] == []
 
     def test_no_day_is_no_surprise(self, client):
         """An income and no alta: no cuota, and the 130 is on the income alone."""
         _income(client, _source(client), ("2026-11-10", 4))
         s = _summary(client, DEC25)
         assert s["tax_inputs"]["start_date"] is None
-        assert s["flow"]["spent"]["items"] == []
+        assert s["flow"]["tax"]["fees"] == []
         assert _payments(client, DEC25) == [0.0, 0.0, 0.0, 760.0]  # 4000 x 0.19
 
     def test_after_twelve_full_months_the_tramos_cuota(self, client, anchor):
@@ -202,8 +208,8 @@ class TestTheReta:
         # October are flat (885.60), November and December are not (761.76): 1647.36
         _income(client, anchor, ("2027-02-10", 12), ("2027-08-10", 12))
         f = _flow(client, "2027-12-20", 2027)
-        assert [a for _, a, _ in _spent(f)] == [88.56] * 10 + [380.88] * 2
-        assert f["spent"]["total"] == 1647.36
+        assert [a for _, a, _ in _fees(f)] == [88.56] * 10 + [380.88] * 2
+        assert f["tax"]["total"] == 11247.36  # and 24000 x 0.4
 
     @pytest.mark.parametrize("order", [("November", "December"), ("December", "November")])
     def test_marking_them_paid_in_any_order(self, client, anchor, order):
@@ -212,22 +218,22 @@ class TestTheReta:
             day, amount = saved[what]
             _spend(client, day, amount, "reta", what=what, paid_on=day)
             f = _flow(client, DEC25)
-            assert sorted(_spent(f)) == sorted((w, saved[w][1], w not in order[:i]) for w in saved)
-            assert f["spent"]["total"] == 183.02
+            assert sorted(_fees(f)) == sorted((w, saved[w][1], w not in order[:i]) for w in saved)
+            assert (f["tax"]["total"], f["spent"]["total"]) == (1783.02, 0.0)
             assert _tax(f)[0] == ("Q4", 725.23, "running")
-        assert f["spent"]["paid"] == 183.02
+        assert f["tax"]["paid"] == 183.02
 
     def test_one_covers_its_month_whatever_it_was(self, client, anchor):
         first = _spend(client, "2026-11-05", 10.0, "reta", what="A part")
         f = _flow(client, DEC25)
-        assert _spent(f) == [("A part", 10.0, False), ("December", 88.56, True)]
-        assert f["spent"]["total"] == 98.56
+        assert _fees(f) == [("A part", 10.0, False), ("December", 88.56, True)]
+        assert f["tax"]["total"] == 1698.56
         # a second one in the month adds up, and the cuota comes back when both are gone
         second = _spend(client, "2026-11-30", 84.46, "reta", what="The rest")
-        assert _flow(client, DEC25)["spent"]["total"] == 183.02
+        assert _flow(client, DEC25)["tax"]["total"] == 1783.02
         for row in (first, second):
             assert client.delete(f"/api/freelance/expenses/{row}").status_code == 204
-        assert _spent(_flow(client, DEC25)) == [
+        assert _fees(_flow(client, DEC25)) == [
             ("November", 94.46, True),
             ("December", 88.56, True),
         ]
@@ -241,7 +247,7 @@ class TestTheReta:
         _income(client, _source(client), ("2026-02-10", 12))
         _spend(client, "2025-07-01", 10000.0, "equipment", what="Workshop", paid_on="2025-07-01")
         f = _flow(client, "2026-12-31")
-        assert {a for _, a, _ in _spent(f)} == {226.47}
+        assert {a for _, a, _ in _fees(f)} == {226.47}
 
 
 # ---------- which year, and when it is looked at ---------------------------------------------
@@ -264,7 +270,7 @@ class TestTheYearAskedFor:
     ):
         f = _flow(client, today)
         assert _tax(f) == [("Q4", 725.23, q4), ("year", 874.77, returned)]
-        assert (f["spent"]["total"], f["left_eur"]) == (183.02, 2216.98)
+        assert (f["tax"]["total"], f["left_eur"]) == (1783.02, 2216.98)
 
     def test_early_in_the_year_only_what_has_begun(self, client):
         """The alta in January, looked at in May: two quarters, five cuotas."""
@@ -279,7 +285,7 @@ class TestTheYearAskedFor:
             ("year", 890.48, "running"),  # 1600 - 709.52
         ]
         assert [q["status"] for q in s["quarters"]] == ["late", "running", "future", "future"]
-        assert s["flow"]["spent"]["total"] == 442.8
+        assert s["flow"]["tax"]["total"] == 2042.8  # 1600 + 442.80
 
     def test_a_year_to_come_is_empty(self, client, anchor):
         s = _summary(client, DEC25, 2027)
@@ -289,12 +295,13 @@ class TestTheYearAskedFor:
         assert f["tax"]["items"] == [] and f["spent"]["items"] == []
         # what 2026 leaves unpaid is not carried before 2027 begins
         assert f["tax"]["carried"] == [] and f["spent"]["carried"] == []
+        assert f["tax"]["fees"] == [] and f["tax"]["fees_carried"] == []
 
     def test_an_expense_of_a_year_to_come_is_already_its_own(self, client, anchor):
         _spend(client, "2027-01-10", 100.0, "software", what="Licence")
         f = _flow(client, DEC25, 2027)
         assert (f["spent"]["total"], f["left_eur"]) == (100.0, -100.0)
-        assert _flow(client, DEC25)["spent"]["total"] == 183.02
+        assert _flow(client, DEC25)["spent"]["total"] == 0.0
 
     def test_an_expense_later_this_year_counts_in_it_now(self, client):
         _income(client, _source(client), ("2026-11-10", 4))
@@ -313,7 +320,8 @@ class TestNoIncome:
         f = s["flow"]
         assert (f["in_eur"], f["spent"]["total"], f["left_eur"]) == (0.0, 100.5, -100.5)
         assert (f["left_share"], f["left_per_hour"]) == (0.0, 0.0)
-        assert f["tax"] == {"total": 0.0, "paid": 0.0, "items": [], "carried": []}
+        empty = dict.fromkeys(("items", "carried", "fees", "fees_carried"), [])
+        assert f["tax"] == {"total": 0.0, "paid": 0.0, **empty}
         assert [q["payment"] for q in s["quarters"]] == [0.0] * 4
         assert [q["yield_ytd"] for q in s["quarters"]] == [0.0] * 4
 
@@ -444,6 +452,16 @@ class TestAnotherCountry:
         assert _spent(f) == [("Equipment", 1200.0, False)]
         assert f["left_eur"] == 1600.0  # 4000 - 1200 - 1200
 
+    def test_the_social_security_written_down_is_tax_too(self, client):
+        _income(client, _source(client), ("2026-11-10", 4))
+        _inputs(client, set_aside_share=0.3)
+        _spend(client, "2026-11-30", 250.0, "reta", what="November", paid_on="2026-11-30")
+        f = _flow(client, DEC25)
+        assert _fees(f) == [("November", 250.0, False)]
+        # 1200 held and 250 on top; 4000 - 1450
+        assert (f["tax"]["total"], f["tax"]["paid"], f["spent"]["total"]) == (1450.0, 250.0, 0.0)
+        assert f["left_eur"] == 2550.0
+
     def test_due_when_the_year_is_over_and_never_late(self, client):
         _income(client, _source(client), ("2026-11-10", 4))
         _inputs(client, set_aside_share=0.3)
@@ -481,12 +499,13 @@ class TestCarried:
             (2026, "year", 883.32, "due", "2027-06-30"),
         ]
         # the two cuotas nobody wrote down, and the bill to pay; not the one that is paid
-        carried = {(c["what"], c["amount"]) for c in f["spent"]["carried"]}
-        assert carried == {("November", 94.46), ("December", 88.56), ("Accounts", 60.0)}
+        fees = {(c["what"], c["amount"]) for c in f["tax"]["fees_carried"]}
+        assert fees == {("November", 94.46), ("December", 88.56)}
+        assert [(c["what"], c["amount"]) for c in f["spent"]["carried"]] == [("Accounts", 60.0)]
         # 2027 itself: no income, and January's cuota
-        assert (f["tax"]["total"], f["tax"]["paid"]) == (0.0, 0.0)
-        assert _spent(f) == [("January", 88.56, True)]
-        assert (f["spent"]["total"], f["left_eur"]) == (88.56, -88.56)
+        assert (f["tax"]["total"], f["tax"]["paid"]) == (88.56, 0.0)
+        assert _fees(f) == [("January", 88.56, True)]
+        assert (f["spent"]["total"], f["left_eur"]) == (0.0, -88.56)
 
     def test_paid_it_is_carried_no_more(self, client, anchor):
         for day, amount in (("2026-11-30", 94.46), ("2026-12-31", 88.56)):
@@ -497,6 +516,7 @@ class TestCarried:
         # what is left of the 1600 held is the return
         assert [(i["period"], i["amount"]) for i in f["tax"]["carried"]] == [("year", 900.0)]
         assert [c["id"] for c in f["spent"]["carried"]] == [bill]
+        assert f["tax"]["fees_carried"] == []
 
         body = {"date": "2026-12-15", "category": "gestoria", "amount": 60.0}
         r = client.put(f"/api/freelance/expenses/{bill}", json={**body, "paid_on": "2027-01-19"})
@@ -504,7 +524,8 @@ class TestCarried:
         _pay(client, "2026/year", "2027-06-20", 650.0)
         f = _flow(client, "2027-06-21", 2027)
         assert f["tax"]["carried"] == [] and f["spent"]["carried"] == []
-        assert f["tax"]["total"] == 0.0
+        # 2027 itself: six cuotas so far, 531.36
+        assert (f["tax"]["total"], len(f["tax"]["fees"])) == (531.36, 6)
 
     def test_not_the_first_three_quarters(self, client):
         source = _source(client)

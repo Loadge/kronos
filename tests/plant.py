@@ -148,9 +148,16 @@ PLANTS = {
     # What last year left unpaid is shown and adds to no total.
     "carried-in-the-total": (
         "backend/app/services/flow.py",
-        '"total": y.tax_total,',
-        '"total": money(y.tax_total + sum(i["amount"] for i in carried_tax)),',
+        '"total": held,',
+        '"total": money(held + sum(i["amount"] for i in carried_tax)),',
         [f"{FLOW}::TestCarried"],
+    ),
+    # The RETA goes to the state: it is in Tax, and it is not a cost of the work.
+    "reta-is-spending": (
+        "backend/app/services/flow.py",
+        '(fees if c.category == "reta" else rest)',
+        '(fees if c.category == "RETA" else rest)',
+        [f"{FLOW}::TestTheReta", f"{FLOW}::TestCarried"],
     ),
     # The tramo of the RETA takes off this year's part of what was bought in earlier years.
     "tramo-without-older-purchases": (

@@ -6,10 +6,10 @@ spent, and what is left. The Freelance page is this and nothing else.
 * **Tax**: the share of the income set aside. In Spain it is cut into the 130 of each quarter that
   has begun and the year's return, which is the rest of it; elsewhere the return is all of it. A
   payment that was made counts for what was really paid, and once the return is paid the tax of the
-  year is what was paid, not the share.
-* **Spent**: the expenses of the year, paid or not, and the RETA cuotas that are due by today and
-  nobody has written down (``expected``): one for every month since the alta without a RETA expense
-  dated in it.
+  year is what was paid, not the share. The RETA is tax too (``fees``), on top of that share: the
+  cuotas written down, and those due by today that nobody has (``expected``), one for every month
+  since the alta without a RETA expense dated in it. Abroad it is the social security.
+* **Spent**: the other expenses of the year, paid or not.
 * **Left**: in, less tax, less spent.
 
 What last year left unpaid (its fourth 130, its return, an expense) falls due in this one, so it
@@ -299,6 +299,18 @@ def weeks_in(lines, names: dict[int, str], today: date) -> list[dict]:
     return out
 
 
+def split_fees(costs: Iterable[Cost]) -> tuple[list[Cost], list[Cost]]:
+    """What goes to the state (the RETA) and what the work cost."""
+    fees, rest = [], []
+    for c in costs:
+        (fees if c.category == "reta" else rest).append(c)
+    return fees, rest
+
+
+def total_of(costs: Iterable[Cost]) -> float:
+    return money(sum(money(c.amount) for c in costs))
+
+
 def year_flow(
     session: Session,
     year: int,
@@ -315,8 +327,10 @@ def year_flow(
     income = money(sum(0.0 if ln.eur is None else money(ln.eur) for ln in lines))
     landed = money(sum(money(ln.eur) for ln in lines if ln.paid and ln.eur is not None))
     minutes = sum(ln.minutes for ln in lines)
-    spent = money(sum(money(c.amount) for c in y.costs))
-    left = money(income - y.tax_total - spent)
+    fees, costs = split_fees(y.costs)
+    held = money(y.tax_total + total_of(fees))
+    spent = total_of(costs)
+    left = money(income - held - spent)
 
     carried_tax: list[dict] = []
     carried_costs: list[Cost] = []
@@ -328,20 +342,23 @@ def year_flow(
             if i["paid_on"] is None and i["amount"] > 0 and i["period"] in ("Q4", "year")
         ]
         carried_costs = [c for c in last.costs if c.paid_on is None]
+    carried_fees, carried_costs = split_fees(carried_costs)
     return {
         "in_eur": income,
         "landed_eur": landed,
         "weeks": weeks_in(lines, names, today),
         "tax": {
-            "total": y.tax_total,
-            "paid": y.tax_paid,
+            "total": held,
+            "paid": money(y.tax_paid + total_of(c for c in fees if c.paid_on is not None)),
             "items": y.tax_items,
             "carried": carried_tax,
+            "fees": [c.out() for c in fees],
+            "fees_carried": [c.out() for c in carried_fees],
         },
         "spent": {
             "total": spent,
-            "paid": money(sum(money(c.amount) for c in y.costs if c.paid_on is not None)),
-            "items": [c.out() for c in y.costs],
+            "paid": total_of(c for c in costs if c.paid_on is not None),
+            "items": [c.out() for c in costs],
             "carried": [c.out() for c in carried_costs],
         },
         "left_eur": left,

@@ -7,7 +7,7 @@
 <form class="fw-form" @submit.prevent="fwSave()" @keydown.escape.stop="fwCloseForm()" :aria-label="fwF.id === null ? 'New expense' : 'Expense'" data-testid="fw-form" novalidate>
   <div class="fw-cats" role="radiogroup" aria-label="Category">
     <template x-for="c in fwCats()" :key="c">
-      <button type="button" role="radio" :aria-checked="fwF.category === c ? 'true' : 'false'" @click="fwF.category = c" :data-first="fwF.category === c ? '' : null">{{ medal('c', '0') }}<span x-text="fwCatLabel(c)"></span></button>
+      <button type="button" role="radio" :class="c === 'reta' ? 'fw-c-tax' : 'fw-c-spent'" :aria-checked="fwF.category === c ? 'true' : 'false'" @click="fwF.category = c" :data-first="fwF.category === c ? '' : null">{{ medal('c', '0') }}<span x-text="fwCatLabel(c)"></span></button>
     </template>
   </div>
   <div class="fw-fields">
@@ -78,6 +78,25 @@
       <button type="button" class="fw-pay" :disabled="fwBusy === e.key" :aria-label="'Mark paid: ' + fwExpenseName(e)" @click="fwPay(e, $event)">Mark paid</button></span>
   </div>
   <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
+</div>
+{% endmacro %}
+
+{# what is paid of a category, folded: `g` in scope #}
+{% macro paid_group() %}
+<div class="fw-item" :data-fw="g.id">
+  <button type="button" class="fw-row fw-gh" :class="{ 'is-just': fwIsJust(g.id) }" :aria-expanded="fwOpen[g.id] ? 'true' : 'false'" @click="fwToggle(g.id)">
+    {{ medal('g.key') }}<span class="fw-t" x-text="fwCatLabel(g.key)"></span><span class="fw-chev">{{ icon('chevron') }}</span><b class="metric" x-text="fmtMoney(g.total)"></b>
+  </button>
+  <div class="fw-fold" :class="{ open: fwOpen[g.id] }" :inert="!fwOpen[g.id]"><div class="fw-fold-in"><div class="fw-sub">
+    <template x-for="e in g.items" :key="e.key">
+      <div>
+        <button type="button" class="fw-line" :class="{ 'is-just': fwIsJust(e.key) }" :data-fw="e.key" :aria-expanded="fwF.key === e.key ? 'true' : 'false'" @click="fwEdit(e)">
+          <span x-text="e.what"></span><small x-text="fwDay(e.paid_on)"></small><span class="metric" x-text="fmtMoney(e.amount)"></span>
+        </button>
+        <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
+      </div>
+    </template>
+  </div></div></div>
 </div>
 {% endmacro %}
 
@@ -178,15 +197,6 @@
       <div class="fw-cols">
         {{ mouth('tax', 'Tax', 1) }}
         <div class="fw-panel fw-c-tax" id="fw-tax" :class="{ on: fwSel === 'tax' }">
-          <template x-if="fwV.taxCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
-          <template x-for="i in fwV.taxCarried" :key="i.key">{{ tax_row() }}</template>
-          <template x-if="fwV.taxCarried.length && fwV.taxes.length"><p class="fw-eng" x-text="fwV.year"></p></template>
-          <template x-for="i in fwV.taxes" :key="i.key">{{ tax_row() }}</template>
-          <p class="fw-none" x-show="!fwV.taxes.length && !fwV.taxCarried.length">Nothing to hold</p>
-        </div>
-
-        {{ mouth('spent', 'Spent', 2) }}
-        <div class="fw-panel fw-c-spent" id="fw-spent" :class="{ on: fwSel === 'spent' }">
           <template x-if="fwV.askStart">
             <div class="fw-row is-due" data-testid="fw-ask-start">
               {{ medal("'reta'", '0') }}
@@ -194,26 +204,26 @@
               <button type="button" class="fw-pay" @click="fwAskStart()">Set start date</button>
             </div>
           </template>
+          <template x-if="fwV.taxCarried.length || fwV.feesCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
+          <template x-for="e in fwV.feesCarried" :key="e.key">{{ due_row() }}</template>
+          <template x-for="i in fwV.taxCarried" :key="i.key">{{ tax_row() }}</template>
+          <template x-if="(fwV.taxCarried.length || fwV.feesCarried.length) && (fwV.taxes.length || fwV.fees.length || fwV.feeGroups.length)"><p class="fw-eng" x-text="fwV.year"></p></template>
+          <template x-for="e in fwV.fees" :key="e.key">{{ due_row() }}</template>
+          <template x-for="i in fwV.taxes" :key="i.key">{{ tax_row() }}</template>
+          <template x-for="g in fwV.feeGroups" :key="g.key">
+            {{ paid_group() }}
+          </template>
+          <p class="fw-none" x-show="fwV.taxNone">Nothing to hold</p>
+        </div>
+
+        {{ mouth('spent', 'Spent', 2) }}
+        <div class="fw-panel fw-c-spent" id="fw-spent" :class="{ on: fwSel === 'spent' }">
           <template x-if="fwV.dueCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
           <template x-for="e in fwV.dueCarried" :key="e.key">{{ due_row() }}</template>
           <template x-if="fwV.dueCarried.length && (fwV.due.length || fwV.spentGroups.length)"><p class="fw-eng" x-text="fwV.year"></p></template>
           <template x-for="e in fwV.due" :key="e.key">{{ due_row() }}</template>
           <template x-for="g in fwV.spentGroups" :key="g.key">
-            <div class="fw-item" :data-fw="'spent:' + g.key">
-              <button type="button" class="fw-row fw-gh" :class="{ 'is-just': fwIsJust('spent:' + g.key) }" :aria-expanded="fwOpen['spent:' + g.key] ? 'true' : 'false'" @click="fwToggle('spent:' + g.key)">
-                {{ medal('g.key') }}<span class="fw-t" x-text="fwCatLabel(g.key)"></span><span class="fw-chev">{{ icon('chevron') }}</span><b class="metric" x-text="fmtMoney(g.total)"></b>
-              </button>
-              <div class="fw-fold" :class="{ open: fwOpen['spent:' + g.key] }" :inert="!fwOpen['spent:' + g.key]"><div class="fw-fold-in"><div class="fw-sub">
-                <template x-for="e in g.items" :key="e.key">
-                  <div>
-                    <button type="button" class="fw-line" :class="{ 'is-just': fwIsJust(e.key) }" :data-fw="e.key" :aria-expanded="fwF.key === e.key ? 'true' : 'false'" @click="fwEdit(e)">
-                      <span x-text="e.what"></span><small x-text="fwDay(e.paid_on)"></small><span class="metric" x-text="fmtMoney(e.amount)"></span>
-                    </button>
-                    <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
-                  </div>
-                </template>
-              </div></div></div>
-            </div>
+            {{ paid_group() }}
           </template>
           <template x-if="fwF.key === 'exp:new'"><div>{{ expense_form() }}</div></template>
           <button type="button" class="fw-add" x-show="fwF.key !== 'exp:new'" @click="fwAdd()">+ Add expense</button>

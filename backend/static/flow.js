@@ -82,17 +82,29 @@ function kronosFlow() {
       v.weeks = this._fwWeeks(f.weeks);
       v.taxCarried = f.tax.carried.map(i => this._fwTax(i));
       v.taxes = f.tax.items.map(i => this._fwTax(i));
+      v.feesCarried = f.tax.fees_carried.map(e => this._fwExpense(e));
+      ({ due: v.fees, groups: v.feeGroups } = this._fwCosts(f.tax.fees));
       v.dueCarried = f.spent.carried.map(e => this._fwExpense(e));
-      const items = f.spent.items.map(e => this._fwExpense(e)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-      v.due = items.filter(e => !e.paid_on).reverse();  // the first to pay, first
-      v.spentGroups = FW_CATS.map(c => ({ key: c, items: items.filter(e => e.paid_on && e.category === c) }))
-        .filter(g => g.items.length)
-        .map(g => ({ ...g, total: this._r2(g.items.reduce((a, e) => a + e.amount, 0)) }))
-        .sort((a, b) => b.total - a.total);
+      ({ due: v.due, groups: v.spentGroups } = this._fwCosts(f.spent.items));
       v.askStart = this.isSpain() && !s.tax_inputs.start_date && f.in_eur > 0;
+      v.taxNone = !(v.askStart || v.taxes.length || v.taxCarried.length || v.fees.length || v.feesCarried.length || v.feeGroups.length);
       v.coins = this._fwCoins(f.left_eur);
       return v;
     },
+    // expenses as a list draws them: those to pay, the first one first, and the paid ones by category
+    _fwCosts(list) {
+      const items = list.map(e => this._fwExpense(e)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      return {
+        due: items.filter(e => !e.paid_on).reverse(),
+        groups: FW_CATS.map(c => ({ key: c, id: this.fwGroup(c), items: items.filter(e => e.paid_on && e.category === c) }))
+          .filter(g => g.items.length)
+          .map(g => ({ ...g, total: this._r2(g.items.reduce((a, e) => a + e.amount, 0)) }))
+          .sort((a, b) => b.total - a.total),
+      };
+    },
+    // the RETA goes to the state: its list is Tax, and any other expense is in Spent
+    fwListOf(category) { return category === 'reta' ? 'tax' : 'spent'; },
+    fwGroup(category) { return `${this.fwListOf(category)}:${category}`; },
     _fwTax(i) {
       const ret = i.period === 'year', es = this.isSpain();
       return { ...i, key: `tax:${i.year}-${i.period}`, icon: ret ? 'renta' : 'tax',
@@ -225,10 +237,11 @@ function kronosFlow() {
       const year = Number(f.date.slice(0, 4));
       const go = () => (f.id === null ? this.api('POST', '/api/freelance/expenses', body) : this.api('PUT', `/api/freelance/expenses/${f.id}`, body));
       return this._fwWrite(f.key, f, go, f.id === null ? 'Expense added' : 'Expense saved', out => {
-        if (out.paid_on) this.fwOpen = { ...this.fwOpen, [`spent:${out.category}`]: true };
-        if (out.paid_on && f.id === null) this._fwMark(`exp:${out.id}`, `spent:${out.category}`);
-        if (year !== this.flYear) this.flYear = year;  // follow it to its year
-      });
+        if (out.paid_on) this.fwOpen = { ...this.fwOpen, [this.fwGroup(out.category)]: true };
+        if (out.paid_on && f.id === null) this._fwMark(`exp:${out.id}`, this.fwGroup(out.category));
+        this.fwSel = this.fwListOf(out.category);  // on a phone, follow it to its list
+        if (year !== this.flYear) this.flYear = year;  // and to its year
+      }, out => (this.fwListOf(out.category) === 'spent' ? '.fw-add' : out.paid_on ? `[data-fw="${this.fwGroup(out.category)}"] .fw-gh` : `[data-fw="exp:${out.id}"] .fw-t`));
     },
     async fwDelete() {
       const f = this.fwF;
@@ -253,7 +266,7 @@ function kronosFlow() {
         // a cuota is charged on its day, which may be behind us; anything else is paid as it is marked
         paid_on: e.expected && e.date < today ? e.date : today };
       await this._fwWrite(e.key, null, () => (e.id === null ? this.api('POST', '/api/freelance/expenses', body) : this.api('PUT', `/api/freelance/expenses/${e.id}`, body)),
-        `${this.fwExpenseName(e)} paid`, out => this._fwMark(`exp:${out.id}`, `spent:${out.category}`), out => `[data-fw="spent:${out.category}"] .fw-gh`);
+        `${this.fwExpenseName(e)} paid`, out => this._fwMark(`exp:${out.id}`, this.fwGroup(out.category)), out => `[data-fw="${this.fwGroup(out.category)}"] .fw-gh`);
     },
     async fwPayTax(i, ev) {
       if (this._fwTwice(ev)) return;

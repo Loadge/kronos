@@ -293,7 +293,7 @@ class TestFreelanceTab:
         running = (TODAY.month - 1) // 3 + 1
         names = page.locator("#fw-tax .fw-t > span").all_inner_texts()
         assert names == [f"Q{running} · form 130", f"Renta {YEAR}"]
-        assert page.locator("#fw-tax .fw-pay").count() == 0
+        assert page.locator("#fw-tax [data-fw] .fw-pay").count() == 0
 
         # the calculator: the side-job anchor — $100/h, 2 h a day, 220 days, 55,000 salary,
         # 600 gestoría at 1.1172 -> 19,938.23 net (tests/unit/test_tax.py, by hand). The calculator

@@ -115,6 +115,7 @@ The Freelance tab (`_tab_freelance.html`, `flow.js`, `.fw-*`) answers four quest
 
 - "In" is the one big figure. It opens the weeks behind it, and from 7 weeks on they are grouped by month.
 - Below it the money splits in three: Tax, Spent and Yours. Each one is a "mouth" (medallion, name and figure) over its list. From 1280px the three lists are open (a narrower column has no room for a name beside its amount), and below that one list shows at a time, and its mouth is the button that opens it.
+- Tax is everything that goes to the state: the 130s, the return and the RETA (Social Security abroad). The RETA goes on top of the share that is held, its rows come before the quarters, and its icon is red also in the expense form. An expense that becomes RETA moves to Tax, and on a phone the page follows it there.
 - The state is drawn, not written (`DESIGN.md`, "The enamel"). The only words about it are a date ("paid Oct 12", "by Feb 1") and, under a total that is paid in part, what is left ("€300.00 to pay").
 - "Mark paid" is there only when the payment can be made. A quarter that is still running shows its deadline instead, because its figure can still move. Every write has an Undo in the toast. A second press on the same spot within half a second is the same press: the next row has come up there, and it must not be paid by a double tap.
 - A figure that is not paid yet is Kronos's estimate, and once it is paid it is what was really paid. The page says "estimate" once, at the foot.
@@ -169,6 +170,7 @@ The Tasks tab (`_tab_tape.html`, `tape.js`, `.tp-*`; `#tasks`, key T, after Year
 - 2026-12-08: the list of a task is a ledger (a heading per day, a plate with a spine per block, the hours in brass) and its head is one line; `DESIGN.md` has the style for the other lists.
 - 2026-12-08: on Tasks every line of the list shows its fields on a wide screen, the tape can be thrown, and an end of a block has a wider grip with its own cursor.
 - 2026-12-07: Tasks is a tape written by hand, with no live clock anywhere; motion on that page is only a merge, a submit and a deleted task.
+- 2026-12-26: the RETA goes from Spent to Tax on Freelance, because it is paid to the state (Miguel).
 - 2026-12-25: Freelance is written again around four figures (in, tax, spent, yours), with an icon and a colour for each and the state drawn in the medallion. The strip "The year to Dec 31", the chart of the months, the source chips, the 130 cards and Settings > Projection are gone. Miguel chose it ("Caudal") from a mockup of three.
 - 2026-12-14: on Freelance the Calculator shows three results and folds its assumptions and its breakdown into two openers, and "check with an adviser" is said once, at the foot.
 - 2026-12-05: the Employee/Freelance pill is one choice for Weeks and Year, kept in the browser; a task can be deleted from its card with the time on it, and a span can be cut in two.

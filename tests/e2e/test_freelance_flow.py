@@ -276,7 +276,7 @@ def add_form(page, *, amount: str, what: str = "", category: str | None = None, 
 
 
 def open_group(page, category: str) -> None:
-    head = row(page, f"spent:{category}").locator(".fw-gh")
+    head = row(page, f"{'tax' if category == 'reta' else 'spent'}:{category}").locator(".fw-gh")
     if head.get_attribute("aria-expanded") != "true":
         head.click()
     expect(head).to_have_attribute("aria-expanded", "true")
@@ -300,8 +300,10 @@ class TestPaying:
         tax_year(url, start_date="2026-07-01", tarifa_plana=True)
         page = make_page(url)
         # four cuotas of the tarifa plana, July to October, 88.56 each
-        expect(total(page, "spent")).to_have_text("€354.24")
-        rows = page.locator(".fw-c-spent .fw-row.is-due .fw-t > span")
+        # on top of the 400 that are held of 1,000: the RETA is tax, not spending
+        expect(total(page, "tax")).to_have_text("€754.24")
+        expect(total(page, "spent")).to_have_text("€0.00")
+        rows = page.locator("#fw-tax [data-fw^='exp:reta'] .fw-t > span")
         expect(rows).to_have_text(
             ["RETA, July", "RETA, August", "RETA, September", "RETA, October"]
         )
@@ -313,9 +315,10 @@ class TestPaying:
         said(page, "RETA, July paid")
         expect(row(page, "exp:reta-2026-07-31")).to_have_count(0)
         expect(rows).to_have_count(3)
-        expect(row(page, "spent:reta").locator(".metric").first).to_have_text("€88.56")
-        assert fill_of(row(page, "spent:reta").locator(".medal").first) == 1
-        expect(total(page, "spent")).to_have_text("€354.24")
+        expect(row(page, "tax:reta").locator(".metric").first).to_have_text("€88.56")
+        assert fill_of(row(page, "tax:reta").locator(".medal").first) == 1
+        expect(total(page, "tax")).to_have_text("€754.24")
+        expect(total(page, "yours")).to_have_text("€245.76")
         (saved,) = expenses(url)
         # it was charged on its own day, which is behind us
         assert (saved["category"], saved["date"], saved["paid_on"], saved["amount"]) == (
@@ -324,8 +327,8 @@ class TestPaying:
             "2026-07-31",
             88.56,
         )
-        got = flow(url)["spent"]
-        assert (got["total"], got["paid"]) == (354.24, 88.56)
+        got = flow(url)["tax"]
+        assert (got["total"], got["paid"]) == (754.24, 88.56)
 
     def test_a_cuota_of_this_month_is_paid_today_not_on_the_day_that_has_not_come(
         self, url, make_page
@@ -344,10 +347,10 @@ class TestPaying:
         page = make_page(url)
         for n, day in enumerate(("2026-10-31", "2026-08-31", "2026-07-31", "2026-09-30"), 1):
             pay(page, f"exp:reta-{day}")
-            expect(page.locator(".fw-c-spent .fw-pay")).to_have_count(4 - n)
+            expect(page.locator("#fw-tax [data-fw^='exp:reta'] .fw-pay")).to_have_count(4 - n)
             pace(page, 600)  # the next one may be on the same spot: sooner, it is a double tap
-        expect(total(page, "spent")).to_have_text("€354.24")
-        assert fill_of(page.locator("[data-testid=fw-spent] .medal")) == 1
+        expect(row(page, "tax:reta").locator(".metric").first).to_have_text("€354.24")
+        expect(page.locator("[data-testid=fw-tax] .fw-left")).to_have_text("€400.00 to pay")
         assert [e["date"][5:7] for e in expenses(url)] == ["07", "08", "09", "10"]
 
     def test_a_saved_unpaid_expense_is_paid_the_day_it_is_marked(self, url, make_page):
@@ -574,7 +577,7 @@ class TestUndoFromTheToast:
         undo(page)
         expect(row(page, "exp:reta-2026-08-31").locator(".fw-pay")).to_have_count(1)
         assert expenses(url) == []
-        expect(total(page, "spent")).to_have_text("€354.24")
+        expect(total(page, "tax")).to_have_text("€754.24")
 
     def test_a_paid_tax(self, url, make_page):
         earn(url, "2026-08-04")
@@ -670,8 +673,6 @@ class TestTwoQuickClicks:
         page = make_page(
             url, size, touch=size == PHONE
         )  # a finger on the phone, a mouse at the desk
-        if size == PHONE:
-            page.get_by_test_id("fw-spent").tap()
         settled(page)
         button = row(page, "exp:reta-2026-07-31").locator(".fw-pay")
         button.scroll_into_view_if_needed()
@@ -702,7 +703,7 @@ class TestTwoQuickClicks:
         button.click(force=True)
         # and past the disabled button, straight at its handler
         page.evaluate(
-            "() => { const d = Alpine.$data(document.querySelector('main')); return d.fwPay(d.fwV.due.find(e => e.date === '2026-09-30')); }"
+            "() => { const d = Alpine.$data(document.querySelector('main')); return d.fwPay(d.fwV.fees.find(e => e.date === '2026-09-30')); }"
         )
         stays(page, 200, "a second write is not sent")
         assert len(held) == 1
@@ -1074,7 +1075,7 @@ class TestEditingAnExpense:
         field(page, "paid").check()
         field(page, "paid_on").fill("2026-10-02")
         save(page)
-        expect(page.locator(".fw-c-spent .fw-pay[aria-label*=Lamp]")).to_have_count(0)
+        expect(page.locator("#fw-spent .fw-pay[aria-label*=Lamp]")).to_have_count(0)
         assert expenses(url)[0]["paid_on"] == "2026-10-02"
 
     def test_an_expected_cuota_changed_before_it_is_saved(self, url, make_page):
@@ -1090,7 +1091,7 @@ class TestEditingAnExpense:
         (saved,) = expenses(url)
         assert (saved["amount"], saved["date"], saved["paid_on"]) == (91.2, "2026-09-30", None)
         expect(row(page, f"exp:{saved['id']}").locator(".fw-pay")).to_have_count(1)
-        expect(total(page, "spent")).to_have_text("€179.76")  # 91.20 and October's 88.56
+        expect(total(page, "tax")).to_have_text("€579.76")  # 400, 91.20 and October's 88.56
 
     def test_the_write_off_switch_of_saved_equipment(self, url, make_page):
         earn(url, "2026-08-04")
@@ -1583,7 +1584,7 @@ class TestTheStartDate:
         page.locator("#tax-plana").check()
         page.locator("a.tab-freelance").click()
         # by days: 16 thirtieths of July go with August's (88.56 * 46 / 30 = 135.79... with 17 days, 138.74)
-        expect(page.locator(".fw-c-spent .fw-row.is-due .fw-t > span")).to_have_text(
+        expect(page.locator("#fw-tax [data-fw^='exp:reta'] .fw-t > span")).to_have_text(
             ["RETA, August", "RETA, September", "RETA, October"]
         )
         expect(row(page, "exp:reta-2026-08-31").locator(".metric").first).to_have_text("€138.74")
@@ -1595,13 +1596,13 @@ class TestTheStartDate:
         earn(url, "2026-08-04")
         tax_year(url, start_date="2026-07-01", tarifa_plana=True)
         page = make_page(url)
-        expect(page.locator(".fw-c-spent .fw-pay")).to_have_count(4)
+        expect(page.locator("#fw-tax [data-fw^='exp:reta'] .fw-pay")).to_have_count(4)
         page.get_by_role("button", name="Freelance options").click()
         expect(page.locator("#tax-start")).to_have_value("2026-07-01")
         page.locator("#tax-start").fill("")
         page.locator("a.tab-freelance").click()
-        expect(page.get_by_test_id("fw-ask-start")).to_have_count(1)
-        expect(total(page, "spent")).to_have_text("€0.00")
+        expect(page.locator("#fw-tax").get_by_test_id("fw-ask-start")).to_have_count(1)
+        expect(total(page, "tax")).to_have_text("€400.00")
         assert api(url, "GET", "/api/freelance/tax-years/2026")["start_date"] is None
 
     def test_the_yearly_costs_of_settings_are_the_calculators_only(self, url, make_page):
@@ -1627,7 +1628,7 @@ class TestTheStartDate:
         page.locator("a.tab-freelance").click()
         page.get_by_test_id("fw").wait_for()
         go_to_year(page, 2025)
-        expect(page.locator(".fw-c-spent .fw-row.is-due .fw-t > span")).to_have_text(
+        expect(page.locator("#fw-tax [data-fw^='exp:reta'] .fw-t > span")).to_have_text(
             ["RETA, November", "RETA, December"]
         )
 
@@ -1675,7 +1676,7 @@ class TestAnotherCountry:
         save(page)
         said(page, "Expense added")
         expect(page.locator(".fw-line")).to_be_visible()
-        text = page.locator("#fw-spent").inner_text()
+        text = page.locator(".fw-cols").inner_text()
         assert "Gestoría" not in text and "RETA" not in text, text
 
     def test_equipment_edits_without_the_deductible_fields(self, url, make_page):
@@ -1785,7 +1786,7 @@ class TestMotion:
         expect(page.locator(".fw-stream > path")).to_have_count(3)
         settled(page)
         page.evaluate(WATCH)
-        page.locator(".fw-c-spent .fw-pay[aria-label*=Monitor]").click()
+        page.locator("#fw-spent .fw-pay[aria-label*=Monitor]").click()
         said(page, "Equipment, Monitor paid")
         open_group(page, "equipment")
         page.get_by_test_id("fw-in").click()
@@ -1845,11 +1846,11 @@ class TestTheKeyboard:
             "Previous year",
             "Next year",
             "In €2,000.00",
+            "Set start date",
             "tax:2026-Q1 > Mark as not paid: Q1 · form 130",
             "tax:2026-Q1 > Q1 · form 130paid Apr 10",
             "tax:2026-Q3 > Q3 · form 130by Oct 20",
             "tax:2026-Q3 > Mark paid: Q3 · form 130",
-            "Set start date",
             f"exp:{ids['due']} > Gestoría, SeptemberSep 20",
             f"exp:{ids['due']} > Mark paid: Gestoría, September",
             "spent:software > Software€19.00",
@@ -2115,6 +2116,26 @@ class TestAtEveryWidth:
 
 
 class TestOnAPhone:
+    def test_an_expense_that_becomes_reta_takes_the_page_to_tax_and_back(self, url, make_page):
+        """One list at a time: the page follows the row to the list it went to."""
+        earn(url, "2026-08-04")
+        page = make_page(url, PHONE)
+        page.get_by_test_id("fw-spent").click()
+        add_form(page, category="RETA", what="September", amount="88.56")
+        save(page)
+        said(page, "Expense added")
+        expect(page.locator("#fw-tax")).to_be_visible()
+        expect(page.locator("#fw-spent")).to_be_hidden()
+        expect(row(page, "tax:reta").locator(".fw-gh")).to_be_focused()
+        expect(total(page, "tax")).to_have_text("€488.56")
+        page.locator("#fw-tax .fw-line", has_text="September").click()
+        page.locator(".fw-cats").get_by_role("radio", name="Software").click()
+        save(page)
+        said(page, "Expense saved")
+        expect(page.locator("#fw-spent .fw-line", has_text="September")).to_be_visible()
+        expect(total(page, "spent")).to_have_text("€88.56")
+        expect(total(page, "tax")).to_have_text("€400.00")
+
     @pytest.mark.parametrize("width", [320, 375, 1279])
     def test_one_list_at_a_time_and_tax_first(self, url, make_page, width):
         earn(url, "2026-08-04")
@@ -2213,7 +2234,7 @@ class TestInJanuary:
         expect(row(page, "tax:2026-year")).to_contain_text("by Jun 30")
         expect(row(page, "exp:reta-2026-12-31")).to_contain_text("Dec 31, 2026")
         # the figures are this year's alone: nothing in, and January's cuota
-        for mouth, text in (("in", "€0.00"), ("tax", "€0.00"), ("spent", "€88.56"), ("yours", "-€88.56")):  # fmt: skip
+        for mouth, text in (("in", "€0.00"), ("tax", "€88.56"), ("spent", "€0.00"), ("yours", "-€88.56")):  # fmt: skip
             expect(total(page, mouth)).to_have_text(text)
         # neither is late: their days have not passed
         assert page.locator(".fw .is-late").count() == 0
@@ -2226,7 +2247,7 @@ class TestInJanuary:
         expect(row(page, "tax:2026-Q4")).to_have_count(0)
         go_to_year(page, 2026)
         expect(row(page, "tax:2026-Q4")).to_contain_text("paid Jan 5, 2027")
-        expect(row(page, "spent:reta").locator(".metric").first).to_have_text("€88.56")
+        expect(row(page, "tax:reta").locator(".metric").first).to_have_text("€88.56")
 
     def test_an_expense_of_december_added_in_january_takes_the_page_back(self, jan, make_page):
         earn(jan, "2026-11-03")

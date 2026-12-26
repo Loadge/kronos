@@ -78,10 +78,10 @@ Social Security and income tax, quarter by quarter, and what would a rate have t
   **in** pours down and splits in three: what to hold for **tax**, what the work **spent** and
   what is **yours**. A filled medallion is paid and a hollow one is still to pay, and "Mark paid"
   turns one into the other. Tax lists every **modelo 130** (20 % of the net yield since 1
-  January, less what earlier quarters paid, with its deadline) and the return. Spent lists the
-  expenses you write down (Social Security, equipment, software, accountant, internet), and from
-  the start date of the activity Kronos expects the monthly fee by itself. Equipment over €300
-  is written off a part a year. Income opens week by week.
+  January, less what earlier quarters paid, with its deadline), the return and the monthly fee
+  of Social Security, which Kronos expects by itself from the start date of the activity. Spent
+  lists the expenses you write down (equipment, software, accountant, internet). Equipment over
+  €300 is written off a part a year. Income opens week by week.
   Behind a button, a **rate calculator**: hourly ⇄ daily ⇄ net yearly, three
   linked fields (with a shortcut to the freelance options and back: change an input, see what it
   does), in euros or dollars at the ECB's rate or one you type, every assumption on view
