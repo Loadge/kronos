@@ -1332,6 +1332,54 @@ The two rules carry the date they start on, like the daily target. When the clie
 
 **Commits.** `7121a36`. A fault the first test run found on `master` went in before it, on its own: `e6ab956` (a section picked from the Settings index keeps the mark).
 
+## Phase 75 — Freelance, from what came in to what is yours
+
+**Why.** The Freelance page mixed what had happened with a forecast. It took 12 months of the "RETA" fee (Social Security for the self-employed) off a year in which the activity had started late, it had a typed figure for the expenses, and nothing on it said what was already paid.
+
+**What.** Four figures: what came in, what to hold for tax, what was spent and what is left. The page is drawn as a stream that splits in three, picked by Miguel from a mockup of three. The look is in `DESIGN.md` ("The enamel") and the rules of the page are in `UI_GUIDE.md` ("Freelance").
+
+**Decisions.**
+- Expenses are real and written one by one, with their day, their category and whether they are paid. The typed yearly figures (gestoría and other) stay in Settings, and only the Calculator uses them.
+- The start date of the activity lives in Settings > Taxes. From that month on, Kronos expects one fee a month (days in proportion for the first one) until it is written down as an expense.
+- The share held for tax stays as it was (40% by default). It covers the four 130s, and the rest goes to the return.
+- The RETA is tax and not spending (Miguel, 2026-12-26, after seeing it on INT): it is paid to the state. It goes on top of the share that is held, so what is yours did not move. It still lowers the yield of the 130, as any deductible expense does.
+- The 130 is worked out from the real expenses, and a quarter that was paid counts with the amount really paid. It can be marked as paid only once it is over.
+- Equipment over €300 is written off a part a year instead of at once, and a switch on the expense changes it.
+- What is yours is drawn as solid only as far as the income has reached the account, so a year billed and not yet collected does not look like money in hand.
+- What was not paid by 31 December shows in the next year under its own heading, and does not count twice.
+- The projection to 31 December left the page and Settings. The API keeps it, since the CLI's check reads it.
+
+**Known limits.**
+- Not covered: invoices with VAT (the page counts what was charged), a second registration after a pause, two devices writing at once, and any browser that is not Chromium.
+- The figures are an estimate until each payment is marked. The page says so once, at the foot.
+- Expenses are typed by hand. Loading them from Actual Budget each time a bank statement is processed is a separate change, outside this repo.
+
+**Commits.** `9376bf4`, and before it `0b34876` (a press at the foot of the phone was lost under the tab bar). The RETA moved to Tax in its own `bugfix:` of 2026-12-26.
+
+## Phase 76 — One icon and one colour per idea, on every page
+
+**Why.** Miguel asked to take the look of Freelance to the rest of Kronos if it worked there. The other pages had three ways of saying the same thing: emojis for the two sides, coloured labels for the kinds of day and a "paid out" badge.
+
+**What.** The icons and the medallions of Phase 75 on Dashboard, Plan, Days, Weeks, Year, Settings and the year dial. The rules are in `DESIGN.md` ("The enamel") and `UI_GUIDE.md` ("The marks and the kinds of day").
+
+**Decisions.**
+- A kind of day has one icon and one colour. Its medallion is filled when it is logged and hollow when it is a draft, so the word "draft" left the table of Plan (a screen reader still hears it).
+- The kind of day is picked with five icons in Days, in Plan and in the form for many days. Days had a drop-down list, and Plan had buttons that looked like badges.
+- The Freelance card of the Dashboard shows one figure per period instead of "Estimated" and "Paid out". It is the figure that Freelance shows, and the medallion is filled up to the paid share. The difference against the estimate stays, in small.
+- The "paid out" badge of Weeks is that same medallion.
+- Emojis left the app, because each system draws them in its own way and their colours are not ours.
+- PDF in Weeks and Export in Year are icons with a name and a tooltip, as they already were on Freelance.
+- Tasks keeps its look, since its colours already mean something else (one per task).
+
+**Lessons.**
+- The figures of the sample are short, and real ones are not. The Dashboard broke between 641 and 1100px with long figures, and it only showed when another test left a vacation on a Sunday. The geometry audit now writes long figures in.
+- The e2e job ran out of memory because Playwright's driver keeps about 4 MB per traced test. The suite now runs in two halves (`tests/shares.py`).
+- Alpine 3.14.1 kept in memory every page that was left. The workaround (`e39a330`) can go with an upgrade of Alpine.
+
+**Known limits.** Real phones and any browser that is not Chromium were not tried.
+
+**Commits.** `38543b2`. Faults that were already on master went in on their own: `8823404` (header between 641 and 1279px), `e39a330` (memory), `06eeb99` (a flex day shrank the week strip), `33571a5` (the line of the active tab) and `35c0412` (the Dashboard with long figures).
+
 ## Archiving a phase
 When Miguel confirms a phase is live: replace its block in `BUILD_PHASES.md` with one row in the
 "Done" table there, and add a summary here in the same docs commit (what was decided, what shipped,

@@ -59,83 +59,18 @@ it for the history of a decision, not by default). This file keeps only open and
 | 72 | Tasks by hand: no live clocks; the Tasks page is a tape of time with one lane per task, and under it the picked task's blocks as a ledger | `c3ec855`, `c447a2e`, `df6b63e`, `0a2dfbe`, `990279e` |
 | 73 | Less is more: 32 changes that remove, merge or hide something on every page except Tasks; a payout row is shut until "Pay out", Year has one "Export" menu, a hint is a "?" | `7121a36` |
 | 74 | The ledger: the look of the Tasks list on Weeks and on the freelance blocks of Days; the style is in `DESIGN.md` | `5eade17` |
+| 75 | Freelance written again: what came in splits into tax, spent and yours, with real expenses and what is already paid | `9376bf4` |
+| 76 | One icon and one colour per idea on every page: the medallions of Freelance everywhere, and no emoji | `38543b2` |
 
 ---
 
 ## Open phases
 
 Suggested order (2026-12-14): 32, 37 to 59, 63 and 65 to 74 are archived (57 superseded by 58, the
-live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn). 60 is on INT waiting for
-confirmation, and so are 75 (Freelance written again) and 76 (its look on every page); 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn), and since 2026-12-26 so are 75 and 76. 60 is on INT
+waiting for confirmation; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
-
-### Phase 75 — Freelance, from what came in to what is yours
-
-**Status (2026-12-25).** On INT, waiting for confirmation.
-
-**Why.** The Freelance page mixed what had happened with a forecast. It took 12 months of the "RETA" fee (Social
-Security for the self-employed) off a year in which the activity had started late, it had a typed figure for the
-expenses, and nothing on it said what was already paid.
-
-**What.** Four figures: what came in, what to hold for tax, what was spent and what is left. The page is drawn as a
-stream that splits in three, picked by Miguel from a mockup of three. The look is in `DESIGN.md` ("The enamel") and
-the rules of the page are in `UI_GUIDE.md` ("Freelance").
-
-**Decisions:**
-- Expenses are real and written one by one, with their day, their category and whether they are paid. The typed yearly
-  figures (gestoría and other) stay in Settings, and only the Calculator uses them
-- The start date of the activity lives in Settings > Taxes. From that month on, Kronos expects one fee a month (days in
-  proportion for the first one) until it is written down as an expense
-- The share held for tax stays as it was (40% by default). It covers the four 130s, and the rest goes to the return
-- The 130 is worked out from the real expenses, and a quarter that was paid counts with the amount really paid
-- Equipment over €300 is written off a part a year instead of at once, and a switch on the expense changes it
-- A quarter can be marked as paid only once it is over
-- What is yours is drawn as solid only as far as the income has reached the account, so a year billed and not yet
-  collected does not look like money in hand
-- What was not paid by 31 December shows in the next year under its own heading, and does not count twice
-- The projection to 31 December leaves the page and Settings. The API keeps it, since the CLI's check reads it
-
-**Variations covered by tests:** no income, no expenses, no start date, more spent than earned, one and many weeks, two
-sources, a loss in the exchange, late and carried quarters, a paid amount that differs from the estimate, a return that
-gives money back, the same expense twice, a double tap, two rows pressed one after the other, a day that has not come,
-the edges of a year, another country, undo of every write, a server that fails, every width from 320px, backups of
-version 12 and older, and the migration up and down over real data (a local copy).
-
-**Not covered:** invoices with VAT (the page counts what was charged), a second registration after a pause, two devices
-writing at once, and any browser that is not Chromium.
-
-**After PROD:** the start date and the "tarifa plana" are to be set in Settings, and the expenses of 2026 are to be
-entered. Loading them from Actual Budget each time a bank statement is processed is a separate change, outside this repo.
-
-### Phase 76 — One icon and one colour per idea, on every page
-
-**Status (2026-12-25).** On INT, waiting for confirmation.
-
-**Why.** Miguel asked to take the look of Freelance to the rest of Kronos if it worked there. The other pages had three
-ways of saying the same thing: emojis for the two sides, coloured labels for the kinds of day and a "paid out" badge.
-
-**What.** The icons and the medallions of Phase 75 on Dashboard, Plan, Days, Weeks, Year, Settings and the year dial.
-The rules are in `DESIGN.md` ("The enamel") and `UI_GUIDE.md` ("The marks and the kinds of day").
-
-**Decisions:**
-- A kind of day has one icon and one colour. Its medallion is filled when it is logged and hollow when it is a draft,
-  so the word "draft" leaves the table of Plan (a screen reader still hears it)
-- The kind of day is picked with five icons in Days, in Plan and in the form for many days. Days had a drop-down
-  list, Plan had buttons that looked like badges
-- The Freelance card of the Dashboard shows one figure per period instead of "Estimated" and "Paid out". It is the
-  figure that Freelance shows (what was paid where there is a payout, the estimate where there is not), and the medallion
-  is filled up to the paid share. The difference against the estimate stays, in small
-- The "paid out" badge of Weeks is that same medallion
-- Emojis leave the app, because each system draws them in its own way and their colours are not ours
-- PDF in Weeks and Export in Year are icons with a name and a tooltip, as they already were on Freelance
-- Tasks keeps its look, since its colours already mean something else (one per task)
-
-**Variations covered by tests:** the five kinds of day, a leave of some hours, a draft, a choice with the mouse and with
-the arrow keys, nothing paid, part paid and all paid, a payout of another week and of another month, no income source,
-both sides of the pill, and every page at 1280 and 375px.
-
-**Not covered:** real phones and any browser that is not Chromium.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 
