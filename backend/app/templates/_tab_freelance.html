@@ -37,11 +37,16 @@
 </form>
 {% endmacro %}
 
+{# the eye of a row: whether it counts. Pressing it changes the figures on the page and writes nothing. #}
+{% macro eye(state, name, press) -%}
+<button type="button" class="fw-eye" :aria-pressed="{{ state }}" :aria-label="'Count ' + {{ name }}" :title="{{ state }} === 'true' ? 'Leave out' : 'Count again'" @click="{{ press }}">{{ icon('eye') }}</button>
+{%- endmacro %}
+
 {# a 130 or the return: `i` in scope #}
 {% macro tax_row() %}
 <div class="fw-item" :data-fw="i.key">
-  <div class="fw-row" :class="{ 'is-due': !i.paid_on, 'is-late': i.status === 'late', 'is-just': fwIsJust(i.key), 'is-busy': fwBusy === i.key }">
-    <button type="button" class="medal-btn" :disabled="!i.paid_on && !i.payable" :aria-hidden="i.paid_on ? null : 'true'" :tabindex="i.paid_on ? null : -1"
+  <div class="fw-row" :class="{ 'is-due': !i.paid_on, 'is-late': i.status === 'late', 'is-just': fwIsJust(i.key), 'is-busy': fwBusy === i.key, 'is-off': fwOff[i.key] }">
+    <button type="button" class="medal-btn" :disabled="!!fwOff[i.key] || (!i.paid_on && !i.payable)" :aria-hidden="i.paid_on ? null : 'true'" :tabindex="i.paid_on ? null : -1"
             :aria-label="'Mark as not paid: ' + i.name" :title="i.paid_on ? 'Mark as not paid' : null" @click="fwPayTax(i, $event)">{{ medal('i.icon', 'i.paid_on ? 1 : 0') }}</button>
     <template x-if="i.paid_on || i.payable">
       <button type="button" class="fw-t" @click="fwEditTax(i)" :aria-expanded="fwF.key === i.key ? 'true' : 'false'"><span x-text="i.name"></span><small x-text="fwTaxSub(i)"></small></button>
@@ -50,7 +55,8 @@
       <span class="fw-t"><span x-text="i.name"></span><small x-text="fwTaxSub(i)"></small></span>
     </template>
     <span class="fw-r"><b class="metric" x-text="fmtMoney(i.amount)"></b>
-      <template x-if="i.payable"><button type="button" class="fw-pay" :disabled="fwBusy === i.key" :aria-label="'Mark paid: ' + i.name" @click="fwPayTax(i, $event)">Mark paid</button></template></span>
+      <template x-if="i.payable"><button type="button" class="fw-pay" :disabled="fwBusy === i.key || !!fwOff[i.key]" :aria-label="'Mark paid: ' + i.name" @click="fwPayTax(i, $event)">Mark paid</button></template></span>
+    <template x-if="!i.carried">{{ eye("fwCounts(i)", "i.name", "fwLeaveOut([i])") }}</template>
   </div>
   <template x-if="fwF.key === i.key">
     <form class="fw-form" @submit.prevent="fwSave()" @keydown.escape.stop="fwCloseForm()" :aria-label="fwF.name" data-testid="fw-tax-form" novalidate>
@@ -71,11 +77,12 @@
 {# an expense not paid yet: `e` in scope #}
 {% macro due_row() %}
 <div class="fw-item" :data-fw="e.key">
-  <div class="fw-row is-due" :class="{ 'is-busy': fwBusy === e.key }">
-    <button type="button" class="medal-btn" aria-hidden="true" tabindex="-1" @click="fwPay(e, $event)">{{ medal('e.category', '0') }}</button>
+  <div class="fw-row is-due" :class="{ 'is-busy': fwBusy === e.key, 'is-off': fwOff[e.key] }">
+    <button type="button" class="medal-btn" aria-hidden="true" tabindex="-1" :disabled="!!fwOff[e.key]" @click="fwPay(e, $event)">{{ medal('e.category', '0') }}</button>
     <button type="button" class="fw-t" @click="fwEdit(e)" :aria-expanded="fwF.key === e.key ? 'true' : 'false'"><span x-text="fwExpenseName(e)"></span><small x-text="fwDueSub(e)"></small></button>
     <span class="fw-r"><b class="metric" x-text="fmtMoney(e.amount)"></b>
-      <button type="button" class="fw-pay" :disabled="fwBusy === e.key" :aria-label="'Mark paid: ' + fwExpenseName(e)" @click="fwPay(e, $event)">Mark paid</button></span>
+      <button type="button" class="fw-pay" :disabled="fwBusy === e.key || !!fwOff[e.key]" :aria-label="'Mark paid: ' + fwExpenseName(e)" @click="fwPay(e, $event)">Mark paid</button></span>
+    <template x-if="!e.carried">{{ eye("fwCounts(e)", "fwExpenseName(e) + ', ' + fwDay(e.date)", "fwLeaveOut([e])") }}</template>
   </div>
   <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
 </div>
@@ -84,15 +91,19 @@
 {# what is paid of a category, folded: `g` in scope #}
 {% macro paid_group() %}
 <div class="fw-item" :data-fw="g.id">
-  <button type="button" class="fw-row fw-gh" :class="{ 'is-just': fwIsJust(g.id) }" :aria-expanded="fwOpen[g.id] ? 'true' : 'false'" @click="fwToggle(g.id)">
+  <div class="fw-line-box">
+  <button type="button" class="fw-row fw-gh" :class="{ 'is-just': fwIsJust(g.id), 'is-off': fwCounts(...g.items) === 'false' }" :aria-expanded="fwOpen[g.id] ? 'true' : 'false'" @click="fwToggle(g.id)">
     {{ medal('g.key') }}<span class="fw-t" x-text="fwCatLabel(g.key)"></span><span class="fw-chev">{{ icon('chevron') }}</span><b class="metric" x-text="fmtMoney(g.total)"></b>
-  </button>
+  </button>{{ eye("fwCounts(...g.items)", "fwCatLabel(g.key)", "fwLeaveOut(g.items)") }}
+  </div>
   <div class="fw-fold" :class="{ open: fwOpen[g.id] }" :inert="!fwOpen[g.id]"><div class="fw-fold-in"><div class="fw-sub">
     <template x-for="e in g.items" :key="e.key">
       <div>
-        <button type="button" class="fw-line" :class="{ 'is-just': fwIsJust(e.key) }" :data-fw="e.key" :aria-expanded="fwF.key === e.key ? 'true' : 'false'" @click="fwEdit(e)">
-          <span x-text="e.what"></span><small x-text="fwDay(e.paid_on)"></small><span class="metric" x-text="fmtMoney(e.amount)"></span>
-        </button>
+        <div class="fw-line-box">
+        <button type="button" class="fw-line" :class="{ 'is-just': fwIsJust(e.key), 'is-off': fwOff[e.key] }" :data-fw="e.key" :aria-expanded="fwF.key === e.key ? 'true' : 'false'" @click="fwEdit(e)">
+          <span><span x-text="e.what"></span> <small x-text="fwDay(e.paid_on)"></small></span><span class="metric" x-text="fmtMoney(e.amount)"></span>
+        </button>{{ eye("fwCounts(e)", "fwExpenseName(e) + ', ' + fwDay(e.date)", "fwLeaveOut([e])") }}
+        </div>
         <template x-if="fwF.key === e.key"><div>{{ expense_form() }}</div></template>
       </div>
     </template>
@@ -117,7 +128,8 @@
     {{ medal("'" ~ key ~ "'", 'fwV.' ~ key ~ '.fill') }}
     <span class="fw-name">{{ label }}</span>
     <span class="fw-sum metric"><span class="odo" x-effect="odoSet($el, fmtMoney(fwV.{{ key }}.total))"></span></span>
-    {% if key != 'yours' %}<small class="fw-left" x-show="fwLeft(fwV.{{ key }})" x-text="fwLeft(fwV.{{ key }})"></small>{% endif %}
+    {% if key != 'yours' %}<small class="fw-left" x-show="fwLeft(fwV.{{ key }})" x-text="fwLeft(fwV.{{ key }})"></small>
+    {% else %}<small class="fw-left fw-gain" x-text="fwGain()" data-testid="fw-gain"></small>{% endif %}
   </button>
 </h3>
 {% endmacro %}
@@ -246,6 +258,7 @@
 
       <!-- ── Calculator: behind its button ── -->
       <div class="fw-foot">
+        <button type="button" class="head-btn fw-calc-btn" x-show="fwV.gain !== null" @click="fwCountAll()" data-testid="fw-all">{{ icon('eye') }} Count all</button>
         <button type="button" class="head-btn fw-calc-btn" :aria-expanded="fwCalc ? 'true' : 'false'" aria-controls="fl-calc-box" @click="fwOpenCalc()" data-testid="fw-calc-btn">{{ icon('calc') }} Calculator <span class="fw-chev">{{ icon('chevron') }}</span></button>
       </div>
       <div id="fl-calc-box">

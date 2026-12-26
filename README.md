@@ -20,7 +20,7 @@ and every day since you started. If you also freelance, it tells you what those 
 - **Time off, planned**: pencil in vacation and flex days, see the balance they leave, commit them when they happen.
 - **A freelance side, kept apart**: its own rate and currency, never touching your employee balance.
 - **What is really yours**: Freelance splits what came in into tax, expenses and the rest. Each quarter, each monthly
-  "autónomo" fee (Spain) and each expense has its date, and one click marks it as paid.
+  "autónomo" fee (Spain) and each expense has its date, and one click marks it as paid. Leave any of them out to see what you would keep without it.
 - **Made for agents**: a CLI that talks to the API, with `--json`, `--dry-run` and a backup before every write to PROD.
 - **Undo for everything**: each change is recorded row by row and can be undone, from the toast or from the terminal.
 - **Printable timesheets**: a month, a year or any range as a clean A4 page.

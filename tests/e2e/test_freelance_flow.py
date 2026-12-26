@@ -910,7 +910,7 @@ class TestAddingAnExpense:
         save(page)
         said(page, "Expense added")
         assert [e["what"] for e in expenses(url)] == [name]
-        expect(page.locator(".fw-line > span").first).to_have_text(name)
+        expect(page.locator(".fw-line > span > span").first).to_have_text(name)
         # not paid, it is said once: "Internet", not "Internet, Internet"
         page.locator(".fw-line").click()
         field(page, "paid").uncheck()
@@ -1849,11 +1849,16 @@ class TestTheKeyboard:
             "Set start date",
             "tax:2026-Q1 > Mark as not paid: Q1 · form 130",
             "tax:2026-Q1 > Q1 · form 130paid Apr 10",
+            "tax:2026-Q1 > Count Q1 · form 130",
             "tax:2026-Q3 > Q3 · form 130by Oct 20",
             "tax:2026-Q3 > Mark paid: Q3 · form 130",
+            "tax:2026-Q3 > Count Q3 · form 130",
+            "tax:2026-year > Count Renta 2026",
             f"exp:{ids['due']} > Gestoría, SeptemberSep 20",
             f"exp:{ids['due']} > Mark paid: Gestoría, September",
+            f"exp:{ids['due']} > Count Gestoría, September, Sep 20",
             "spent:software > Software€19.00",
+            "spent:software > Count Software",
             "+ Add expense",
             "Calculator",
         ]
@@ -1872,7 +1877,8 @@ class TestTheKeyboard:
         assert more == [
             f"in:2026-08-03-{ids['src']} > Pay out: Week 32",
             f"in:2026-02-09-{ids['src']} > Pay out: Week 7",
-            f"exp:{ids['paid']} > EditorSep 2€19.00",
+            f"exp:{ids['paid']} > Editor Sep 2€19.00",
+            "spent:software > Count Software, Editor, Sep 2",
         ], more
 
     @pytest.mark.parametrize("key", ["Enter", "Space"])
@@ -1895,6 +1901,7 @@ class TestTheKeyboard:
         expect(page.get_by_test_id("fw-tax-form")).to_be_visible()
         press(page.locator(".fw-form").get_by_role("button", name="Cancel"))
         expect(form(page)).to_have_count(0)
+        expect(row(page, "tax:2026-Q3").locator(".fw-t")).to_be_focused()  # it comes back to its row
         press(row(page, f"exp:{ids['due']}").locator(".fw-pay"))
         # what was paid went to its group: the focus goes there, not to the top of the page
         expect(row(page, "spent:gestoria").locator(".fw-gh")).to_be_focused()
@@ -1929,10 +1936,7 @@ class TestTheHead:
         expect(menu).to_be_hidden()
         button.click()
         items = menu.get_by_role("menuitem")
-        assert [" ".join(t.split()) for t in items.all_inner_texts()] == [
-            "Freelance CSV",
-            "Payouts CSV",
-        ]
+        expect(items).to_have_text(["Freelance CSV", "Payouts CSV"])  # it is drawn a moment after
         with page.expect_download() as dl:
             items.first.click()
         assert dl.value.suggested_filename == "kronos_freelance.csv"

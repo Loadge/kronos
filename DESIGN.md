@@ -105,6 +105,8 @@ coaster of the logo is a joke, not a mark).
   a day drafted in Plan, and a leave of some hours is filled up to its share of the day.
 - **The money of a period too.** This week and this month on the Dashboard, and a week in Weeks, are one figure
   with the "In" medallion, filled as far as they are paid out.
+- **Grey is left out.** A row that does not count (the eye of Freelance) loses its colour and its amount is
+  struck through. Its fill stays, because it is still paid or still to pay.
 - **A choice is not a state.** Where a category or a kind of day is picked (the expense form, Days, Plan) the ring is
   thin and solid, and the picked one has a thick ring of its colour. A medallion is never filled to say "selected".
 - Icons of tools (options, export, calculator) are plain, with no medallion.

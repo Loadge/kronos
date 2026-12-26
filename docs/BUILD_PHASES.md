@@ -68,9 +68,24 @@ it for the history of a decision, not by default). This file keeps only open and
 
 Suggested order (2026-12-14): 32, 37 to 59, 63 and 65 to 74 are archived (57 superseded by 58, the
 live clocks of 65 to 71 by 72, and 59, the sign-in, withdrawn), and since 2026-12-26 so are 75 and 76. 60 is on INT
-waiting for confirmation; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
+waiting for confirmation, and so is 77; 61 and 62 are ideas behind it; 28 any time (Anselmo logs through the CLI of Phase 32); 29 any time,
 and before next October; 36 (the tactile pass) in slices, each one a weekend; 30 only if logging from the
 phone outside the LAN turns out to be common, and through WireGuard, since Kronos has no sign-in.
+
+### Phase 77 — What if it did not count
+
+**Why.** Miguel asked for it on 2026-12-26: turn a row of Tax or Spent grey and see live how much more would be his.
+
+**What it does.** Every row of Tax and Spent, every group and every line inside a group has an eye at its end. Pressing it leaves the row out: it goes grey, its amount is struck through, and its money goes from its list to Yours, with the figures, the stream and the coins. "+€250.00" under Yours says how much the rows left out add, and "Count all", next to the Calculator, brings everything back.
+
+Decisions:
+- **It is a question, not a change.** It lives in the browser (`fwOff` in `flow.js`), nothing is written or asked to the server, and another year, another page or a reload count everything again. A simulation that stays on would end up being read as the real figure.
+- **Only the amount of the row moves.** The share held for tax is a percentage of what came in, so an expense that is left out does not change it. The 130 and the return do not change in the lists either, although an expense that never happened would move some euros from one to the other. There are two cases where the real answer would be a bit different: a year whose 130s add up to more than the share held, and a RETA outside the tarifa plana, whose tramo depends on the expenses.
+- **A row that is out cannot be paid.** "Mark paid" hides and keeps its room, so no row moves under the finger. It can still be edited or deleted.
+- **What last year left has no eye**, because it does not count in the figures of this year.
+- An eye at the end of the row and not a switch, since there is one per row: a list of ten switches would weigh more than the amounts.
+
+Variations tested (`tests/e2e/test_freelance_what_if.py`): one row, several in both lists, all of them, a group whole and in part, paid and to pay, a 130 paid, a return that gave money back, a RETA cuota that gets saved while it is out, a row edited, deleted and undone while it is out, another row paid meanwhile, from less than nothing to something, without income, another country, cents, keyboard, touch, reduced motion, and six widths with long names and big amounts.
 
 ### Phase 60 — History and undo (idea, 2026-11-11)
 

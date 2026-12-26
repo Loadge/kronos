@@ -107,7 +107,7 @@ The tie marks the employee side, the bolt the freelance side and the nut the Gen
 - Every icon is a symbol of `_icons.html` and is drawn with a macro of `_medal.html`: `mark()` for a mark beside a name, `icon()` for a tool, `medal()` for an idea with a state. An emoji changes its look with each system, so none is used.
 - A kind of day is written with `day_pill()`: its medallion and its name. On a phone the row of a work day in Weeks shows the medallion alone, and the name stays for a screen reader.
 - A kind of day is picked with `day_picks()`: five radios with their icon, in Days, in Plan and in the form for many days. The arrow keys move the choice.
-- An icon is never the only label of a button, with these exceptions, which carry an accessible name and a tooltip: the search and the PDF of Weeks, the export of Year, the options and the export of Freelance, and the shortcuts and the settings of the header.
+- An icon is never the only label of a button, with these exceptions, which carry an accessible name and a tooltip: the search and the PDF of Weeks, the export of Year, the options, the export and the eye of a row of Freelance, and the shortcuts and the settings of the header.
 
 # Freelance
 
@@ -121,6 +121,7 @@ The Freelance tab (`_tab_freelance.html`, `flow.js`, `.fw-*`) answers four quest
 - A figure that is not paid yet is Kronos's estimate, and once it is paid it is what was really paid. The page says "estimate" once, at the foot.
 - What is still to pay goes first, the oldest day on top, and what is paid is grouped by category under it. The amounts of a list end on one right edge, so the arrow of a group goes after its name.
 - An expense is written in the list, in the form that "+ Add expense" opens. Its name, its day and whether it is paid are in view, and the deductible share is behind "+ Deductible".
+- Every row of Tax and Spent, every group and every line of a group ends in an eye. It leaves the row out: grey, its amount struck through, and its money in Yours, with "+€20.00" under it. It is a question and not a change: nothing is written, and another year, another page or a reload count everything again. A row that is out cannot be paid, and its "Mark paid" keeps its room, so no row moves under the finger. The eye of a group in part is dashed and brings all of it back. "Count all", at the foot, is there only while something is out.
 - What was left to pay from the year before sits under its own small heading, "From 2025", and does not count in this year's figures.
 - The Calculator is behind its button, at the foot of the page.
 - With a country other than Spain there are no quarters, no "alta" and no deductible share: Tax is one line for the year.
@@ -170,6 +171,7 @@ The Tasks tab (`_tab_tape.html`, `tape.js`, `.tp-*`; `#tasks`, key T, after Year
 - 2026-12-08: the list of a task is a ledger (a heading per day, a plate with a spine per block, the hours in brass) and its head is one line; `DESIGN.md` has the style for the other lists.
 - 2026-12-08: on Tasks every line of the list shows its fields on a wide screen, the tape can be thrown, and an end of a block has a wider grip with its own cursor.
 - 2026-12-07: Tasks is a tape written by hand, with no live clock anywhere; motion on that page is only a merge, a submit and a deleted task.
+- 2026-12-26: on Freelance every row of Tax and Spent has an eye that leaves it out, to see what would be yours without it (Miguel).
 - 2026-12-26: the RETA goes from Spent to Tax on Freelance, because it is paid to the state (Miguel).
 - 2026-12-26: a `var(--name)` with no fallback must name something that exists (`test_ui_rules.py`): the toast had asked for a colour that was not there, so the page was read through it.
 - 2026-12-25: Freelance is written again around four figures (in, tax, spent, yours), with an icon and a colour for each and the state drawn in the medallion. The strip "The year to Dec 31", the chart of the months, the source chips, the 130 cards and Settings > Projection are gone. Miguel chose it ("Caudal") from a mockup of three.

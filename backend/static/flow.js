@@ -4,7 +4,8 @@
  * `kronosFlow()` returns state and methods that the main component (app.js) spreads into itself; every
  * name starts with `fw`. The figures are the server's (`flow` in GET /api/freelance/summary): this file
  * only names them, puts them in order and draws the stream. `fwV` is what the page shows, built once per
- * answer by `_fwBuild`. Its writes are the expenses and the tax payments; the page reads the summary again
+ * answer by `_fwBuild`, and again when a row is left out (`fwOff`): its amount goes from its list to what is
+ * yours and nothing else moves, since the share held for tax does not depend on the expenses. Its writes are the expenses and the tax payments; the page reads the summary again
  * after each one.
  */
 
@@ -36,6 +37,7 @@ function kronosFlow() {
     fwF: { key: null },
     fwBusy: null,         // the key of the row being written
     fwJust: null,         // the key of the row that was just paid
+    fwOff: {},            // key -> true: the rows left out, to see what would be yours without them. Never saved
     fwCalc: false,        // the calculator is on the page
     fwWide: window.matchMedia(FW_WIDE).matches,
     _fwCur: null,         // the stream as drawn, for the next pour
@@ -67,39 +69,58 @@ function kronosFlow() {
     _fwBuild() {
       const s = this.flSummary, f = s?.flow;
       if (!f) return null;
+      const taxes = f.tax.items.map(i => this._fwTax(i));
+      const fees = f.tax.fees.map(e => this._fwExpense(e)), costs = f.spent.items.map(e => this._fwExpense(e));
+      // a row that is gone (deleted, or of another year) is not left out any more
+      const out = [...taxes, ...fees, ...costs].filter(r => this.fwOff[r.key]);
+      this.fwOff = Object.fromEntries(out.map(r => [r.key, true]));
+      const cents = x => this._r2(x) || 0;   // never a -0, which is written "-€0.00"
+      const less = (total, rows) => cents(rows.reduce((a, r) => (this.fwOff[r.key] ? a - r.amount : a), total));
+      const mouth = (b, rows) => {
+        const total = less(b.total, rows), paid = less(b.paid, rows.filter(r => r.paid_on));
+        return { total, paid, fill: fwFill(paid, total) };
+      };
+      const gain = out.length ? this._r2(out.reduce((a, r) => a + r.amount, 0)) : null;
+      const left = gain === null ? f.left_eur : cents(f.left_eur + gain);
       const v = {
         year: s.year,
+        gain,   // what the rows left out add to what is yours; null: they all count
         in: { total: f.in_eur, fill: fwFill(f.landed_eur, f.in_eur) },
-        tax: { total: f.tax.total, paid: f.tax.paid, fill: fwFill(f.tax.paid, f.tax.total) },
-        spent: { total: f.spent.total, paid: f.spent.paid, fill: fwFill(f.spent.paid, f.spent.total) },
+        tax: mouth(f.tax, [...taxes, ...fees]),
+        spent: mouth(f.spent, costs),
         // yours is in hand as far as the money has landed
-        yours: { total: f.left_eur, paid: f.in_eur > 0 ? Math.max(0, f.left_eur) * Math.min(1, f.landed_eur / f.in_eur) : 0,
-          fill: f.left_eur > 0 ? fwFill(f.landed_eur, f.in_eur) : 0 },
-        perHour: f.left_per_hour,
+        yours: { total: left, paid: f.in_eur > 0 ? Math.max(0, left) * Math.min(1, f.landed_eur / f.in_eur) : 0,
+          fill: left > 0 ? fwFill(f.landed_eur, f.in_eur) : 0 },
+        perHour: gain === null ? f.left_per_hour : s.total.hours > 0 ? this._r2(left / s.total.hours) : 0,
         lost: s.fx_cost_eur > 0 ? s.fx_cost_eur : 0,
       };
       v.empty = !(f.in_eur || f.tax.total || f.spent.total);
       v.weeks = this._fwWeeks(f.weeks);
-      v.taxCarried = f.tax.carried.map(i => this._fwTax(i));
-      v.taxes = f.tax.items.map(i => this._fwTax(i));
-      v.feesCarried = f.tax.fees_carried.map(e => this._fwExpense(e));
-      ({ due: v.fees, groups: v.feeGroups } = this._fwCosts(f.tax.fees));
-      v.dueCarried = f.spent.carried.map(e => this._fwExpense(e));
-      ({ due: v.due, groups: v.spentGroups } = this._fwCosts(f.spent.items));
+      // what last year left counts in none of these figures, so there is nothing to leave out
+      v.taxCarried = f.tax.carried.map(i => ({ ...this._fwTax(i), carried: true }));
+      v.taxes = taxes;
+      v.feesCarried = f.tax.fees_carried.map(e => ({ ...this._fwExpense(e), carried: true }));
+      ({ due: v.fees, groups: v.feeGroups } = this._fwCosts(fees));
+      v.dueCarried = f.spent.carried.map(e => ({ ...this._fwExpense(e), carried: true }));
+      ({ due: v.due, groups: v.spentGroups } = this._fwCosts(costs));
       v.askStart = this.isSpain() && !s.tax_inputs.start_date && f.in_eur > 0;
       v.taxNone = !(v.askStart || v.taxes.length || v.taxCarried.length || v.fees.length || v.feesCarried.length || v.feeGroups.length);
-      v.coins = this._fwCoins(f.left_eur);
+      v.coins = this._fwCoins(left, s.year);
       return v;
     },
     // expenses as a list draws them: those to pay, the first one first, and the paid ones by category
     _fwCosts(list) {
-      const items = list.map(e => this._fwExpense(e)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      const items = [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
       return {
         due: items.filter(e => !e.paid_on).reverse(),
         groups: FW_CATS.map(c => ({ key: c, id: this.fwGroup(c), items: items.filter(e => e.paid_on && e.category === c) }))
           .filter(g => g.items.length)
-          .map(g => ({ ...g, total: this._r2(g.items.reduce((a, e) => a + e.amount, 0)) }))
-          .sort((a, b) => b.total - a.total),
+          .map(g => {
+            const sum = rows => this._r2(rows.reduce((a, e) => a + e.amount, 0)), all = sum(g.items);
+            // what of it counts; when nothing does, what was left out (struck through)
+            return { ...g, all, total: sum(g.items.filter(e => !this.fwOff[e.key])) || all };
+          })
+          .sort((a, b) => b.all - a.all),   // by all of it: a group stays where it is under the finger
       };
     },
     // the RETA goes to the state: its list is Tax, and any other expense is in Spent
@@ -143,24 +164,53 @@ function kronosFlow() {
           name: new Date(g.key + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long' }) };
       }) };
     },
-    _fwCoins(left) {
+    _fwCoins(left, year) {
       const each = FW_COINS.find(c => left / c <= FW_MAX_COINS) || FW_COINS[FW_COINS.length - 1];
       const n = left > 0 ? Math.min(FW_MAX_COINS, Math.floor(left / each)) : 0;
       const piles = [];
       for (let i = 0; i < n; i += FW_PILE) piles.push(Array.from({ length: Math.min(FW_PILE, n - i) }, (_, k) => i + k));
-      return { each, n, piles, key: `${left}` };
+      return { each, n, piles, key: `${year}:${each}` };   // with the same key only the coins that are new drop
     },
+
+    // ---------- what if it did not count ------------------------------------------------
+    // 'true', 'false' or 'mixed', as aria-pressed says it
+    fwCounts(...rows) {
+      const n = rows.filter(r => !this.fwOff[r.key]).length;
+      return n === rows.length ? 'true' : n ? 'mixed' : 'false';
+    },
+    // a row or a whole group: out if all of it counts, back if any of it is out
+    fwLeaveOut(rows) {
+      const off = this.fwCounts(...rows) === 'true';
+      this.fwOff = { ...this.fwOff, ...Object.fromEntries(rows.map(r => [r.key, off])) };
+      this.fwV = this._fwBuild();
+    },
+    _fwAllCount() {
+      if (this.fwV?.gain == null) return;
+      this.fwOff = {};
+      this.fwV = this._fwBuild();
+    },
+    fwCountAll() {
+      this._fwAllCount();
+      this.$nextTick(() => document.querySelector('[data-testid=fw-calc-btn]')?.focus({ preventScroll: true }));
+    },
+    fwGain() {
+      const g = this.fwV.gain;
+      return g ? `${g > 0 ? '+' : '−'}${this.fmtMoney(Math.abs(g))}` : '';
+    },
+    // a cuota gets another key when it is saved: left out before, left out after
+    _fwKeepOff(key, out) { if (this.fwOff[key] && out?.id) this.fwOff = { ...this.fwOff, [`exp:${out.id}`]: true }; },
 
     // ---------- opening things ------------------------------------------------------
     fwToggle(key) { this.fwOpen = { ...this.fwOpen, [key]: !this.fwOpen[key] }; },
     // the page comes up on its own year with nothing half-typed from the last visit
-    fwInit() {   // the page can be put up again: one listener for all of them
+    fwInit() {   // the page can be put up again: one listener for all of them, and every row counts
+      this._fwAllCount();
       if (this._fwMQ) return;
       this._fwMQ = window.matchMedia(FW_WIDE);
       this.fwWide = this._fwMQ.matches;
       this._fwMQ.addEventListener('change', e => { this.fwWide = e.matches; });
     },
-    fwSetYear(y) { this.fwF.key = null; this.setFlYear(y); },
+    fwSetYear(y) { this.fwF.key = null; this._fwAllCount(); this.setFlYear(y); },
     fwOpenCalc(open = !this.fwCalc) {
       this.fwCalc = open;
       if (!open) return;
@@ -235,8 +285,10 @@ function kronosFlow() {
         // a new one, or one that has just become equipment, takes the server's rule
         spread: f.category !== 'equipment' ? false : f.was === 'equipment' ? f.spread : null };
       const year = Number(f.date.slice(0, 4));
+      const was = f.key;   // the form has none by the time it is written
       const go = () => (f.id === null ? this.api('POST', '/api/freelance/expenses', body) : this.api('PUT', `/api/freelance/expenses/${f.id}`, body));
       return this._fwWrite(f.key, f, go, f.id === null ? 'Expense added' : 'Expense saved', out => {
+        this._fwKeepOff(was, out);
         if (out.paid_on) this.fwOpen = { ...this.fwOpen, [this.fwGroup(out.category)]: true };
         if (out.paid_on && f.id === null) this._fwMark(`exp:${out.id}`, this.fwGroup(out.category));
         this.fwSel = this.fwListOf(out.category);  // on a phone, follow it to its list
