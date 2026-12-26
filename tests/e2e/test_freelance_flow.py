@@ -2242,6 +2242,7 @@ class TestInJanuary:
         said(page, "RETA, December paid")
         (saved,) = expenses(jan)
         assert (saved["date"], saved["paid_on"]) == ("2026-12-31", "2026-12-31")
+        pace(page, 600)  # it comes up to where the RETA was: sooner, it is a double tap
         pay(page, "tax:2026-Q4")
         said(page, "Q4 · form 130 paid")
         expect(row(page, "tax:2026-Q4")).to_have_count(0)
