@@ -201,6 +201,31 @@ class TestParser:
         assert parser.parse_args(["task"]).func is k.cmd_task_list
         assert parser.parse_args(["project"]).func is k.cmd_project_list
 
+    @pytest.mark.parametrize(
+        ("argv", "want"),
+        [
+            ("adopt b1 --off NAME", {"id": "b1", "name": "NAME", "off": True}),
+            ("adopt b1 NAME --off", {"id": "b1", "name": "NAME", "off": True}),
+            ("adopt --also b1 NAME", {"id": "b1", "name": "NAME", "also": True}),
+            ("adopt b1 --project P NAME", {"id": "b1", "name": "NAME", "project": "P"}),
+            ("adopt b1 --project P", {"id": "b1", "name": None, "project": "P"}),
+            ("adopt b1 --off", {"id": "b1", "name": None, "off": True}),
+            ("span kind b12 --task T machine", {"ref": "b12", "becomes": "machine", "task": "T"}),
+            ("day --json 2026-12-02", {"date": "2026-12-02", "json": True}),
+            ("day --json", {"date": None, "json": True}),
+        ],
+    )
+    def test_a_word_that_may_be_missing_is_read_on_either_side_of_a_flag(self, argv, want):
+        """Python 3.12.3 (Ubuntu 24.04) refused it after the flag; the e2e image runs that one."""
+        args = k.build_parser().parse_args(["task", *argv.split()])
+        assert {name: getattr(args, name) for name in want} == want
+
+    @pytest.mark.parametrize("argv", ["adopt b1 --off NAME TWO", "adopt --off", "day A --json B"])
+    def test_a_word_too_many_or_too_few_is_still_refused(self, argv, capsys):
+        with pytest.raises(SystemExit) as exc:
+            k.build_parser().parse_args(["task", *argv.split()])
+        assert exc.value.code == 2
+
     @pytest.mark.parametrize("name", ["here", "leave", "machine"])
     def test_the_live_commands_stay_as_names_that_answer_with_what_to_use(self, name):
         args, extra = k.build_parser().parse_known_args(

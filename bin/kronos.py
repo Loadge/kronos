@@ -2320,8 +2320,23 @@ def _common(parser: argparse.ArgumentParser, *, write: bool, top: bool = False) 
         )
 
 
+class _Parser(argparse.ArgumentParser):
+    """An optional positional may come after a flag: ``task adopt b1 --off NAME``.
+
+    Early Python 3.12 releases give NAME its empty default as soon as ID is read, and then refuse
+    the word that comes after the flag. Leaving it unread while words remain is what later ones do.
+    """
+
+    def _match_arguments_partial(self, actions, arg_strings_pattern):
+        counts = super()._match_arguments_partial(actions, arg_strings_pattern)
+        if "A" in arg_strings_pattern[sum(counts) :]:
+            while counts and counts[-1] == 0:
+                counts.pop()
+        return counts
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="kronos",
         description="Read and log days in a running Kronos through its HTTP API.",
         epilog=(
