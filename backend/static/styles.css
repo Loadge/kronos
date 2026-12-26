@@ -2898,11 +2898,16 @@ tbody.today-row > tr:first-child > td:first-child {
 .wk-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto 64px auto;  /* shared by the seven days, so their bars stand on one floor */
   gap: 0.5rem;
 }
 .wd {
   display: grid;
-  grid-template-rows: auto 64px auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  overflow: hidden;
   gap: 0.3rem;
   margin: 0;
   padding: 0.5rem 0.6rem 0.45rem;
@@ -2998,12 +3003,9 @@ tbody.today-row > tr:first-child > td:first-child {
 }
 @media (max-width: 640px) {
   .chips { grid-template-columns: 1fr; }
-  .wk-grid { gap: 0.25rem; }
-  .wd { padding: 0.35rem 0.3rem; grid-template-rows: auto 48px auto; }
-  .wd-top { flex-direction: column; align-items: flex-start; }
-  .wd-nums { flex-direction: column; gap: 0; }
-  .wd-foot { font-size: 0.68rem; }
-  .wd .day-pill-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .wk-grid { gap: 0.25rem; grid-template-rows: auto 48px auto; }
+  .wd { padding: 0.35rem 0.3rem; }
+  .wd-foot { font-size: 0.62rem; }
   .vac-notches i { width: 9px; height: 14px; }
 }
 
@@ -3977,11 +3979,18 @@ tr.wk-row.open .wk-head .chev { transform: rotate(90deg); }
 .fl-spark i.now { background: var(--k-coin); }
 .wd-fl { font-size: 0.62rem; color: var(--k-coin); margin-left: auto; margin-right: 0.3rem; }
 .days-fl { font-size: 0.66rem; color: var(--k-coin); margin-left: 0.4rem; white-space: nowrap; }
-@media (max-width: 760px) {
-  .fl-dash { grid-template-columns: 1fr 1fr; }
-  
+/* three figures of any length and their medallions need the row to themselves */
+@media (max-width: 1023px) {
+  .fl-dash { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .fl-dash-label { grid-column: 1 / -1; }
   .fl-spark { grid-column: 1 / -1; max-width: none; justify-self: stretch; height: 20px; }
+}
+/* seven narrow days: what was side by side goes in a column, and a day off is its medallion alone */
+@media (max-width: 1100px) {
+  .wd-top { flex-direction: column; align-items: flex-start; }
+  .wd-nums { flex-direction: column; gap: 0; }
+  .wd-fl { margin: 0; white-space: nowrap; }
+  .wd .day-pill-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 }
 
 /* ── Settings: two levels ──────────────────────────────────────── */
@@ -5424,8 +5433,7 @@ html.yd-lock, html.yd-lock body { overflow: hidden; }
   .fl-dash-cell { gap: 0.5rem; }
   .fl-dash .medal { --s: 1.9rem; }
   .wk-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .wd { min-width: 0; overflow: hidden; }
-  .wd-fl { margin: 0; font-size: 0.58rem; white-space: nowrap; }
+  .wd-fl { margin: 0; font-size: 0.58rem; white-space: normal; }  /* 12.75h goes under its bolt */
 
   /* Log: twelve letters in one row instead of twelve mini months */
   .plan-strip.log-strip {
@@ -6469,3 +6477,9 @@ body.dragging-acct .slot.over {
 .hist-conflicts { margin: 0.4rem 0 0; padding-left: 1.1rem; }
 .hist-conflicts li { margin-bottom: 0.3rem; }
 .hist-conflicts button { margin: 0.2rem 0.3rem 0 0; }
+
+/* the narrowest phones: a figure of the Dashboard's Freelance card and its medallion fill the line */
+@media (max-width: 359px) {
+  .fl-dash { grid-template-columns: minmax(0, 1fr); }
+  .wd { padding-left: 0.1rem; padding-right: 0.1rem; }
+}

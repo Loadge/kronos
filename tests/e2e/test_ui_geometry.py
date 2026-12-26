@@ -1721,3 +1721,78 @@ def test_the_audit_of_the_freelance_page_can_fail(make_page, flow_full, css, kin
     assert not _flow_problems(page)
     page.add_style_tag(content=css)
     assert kind in {b[0] for b in page.evaluate(FLOW_MEASURE)["bad"]}
+
+
+# ── Dashboard with long figures: the Freelance card and the week strip ────────────────────────
+# The sample's figures are short. With real ones the card's three figures ran into each other between 768 and
+# 1023px, and "Vacation" was wider than its day between 641 and 1023px: on a Sunday, the page scrolled sideways.
+
+LONG_FIGURES = """() => {
+  const put = (sel, text) => document.querySelectorAll(sel).forEach(e => { e.textContent = text; });
+  put('.fl-dash-num', '€12,345.67');
+  put('.fl-dash-cell.is-in .fl-dash-sub', '123.75h · +€1,234.56 vs est.');
+  put('.wd-net', '12.75h');
+  put('.wd-delta', '+4.75');
+  document.querySelectorAll('.wd-top').forEach(e => {
+    const fl = e.querySelector('.wd-fl');
+    if (fl) fl.querySelector('span').textContent = '12.75h';
+  });
+}"""
+CUT_AUDIT = """() => {
+  const bad = [];
+  for (const el of document.querySelectorAll('.fl-dash, .fl-dash-cell, .wd, .wd-foot'))
+    if (el.scrollWidth > el.clientWidth + 1) bad.push(['cut', el.className, el.scrollWidth - el.clientWidth, el.innerText.replace(/\s+/g, ' ')]);
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth) bad.push(['the page scrolls sideways', page.scrollWidth - page.clientWidth]);
+  const floors = new Set([...document.querySelectorAll('.wd-chart')].map(e => Math.round(e.getBoundingClientRect().bottom)));
+  if (floors.size !== 1) bad.push(['the bars stand on different floors', ...floors]);
+  return bad;
+}"""
+
+
+@pytest.mark.parametrize("width", [320, 375, 640, 641, 767, 768, 900, 901, 1023, 1024, 1280])
+def test_long_figures_fit_on_the_dashboard(page, base_url, full_week, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(f"{base_url}/#dashboard")
+    page.locator(".fl-dash").wait_for(timeout=5000)
+    page.locator(".wd-fl").first.wait_for(timeout=5000)
+    settled(page)
+    page.evaluate(LONG_FIGURES)
+    assert not (bad := page.evaluate(CUT_AUDIT)), "\n".join(map(str, bad))
+
+
+@pytest.fixture
+def full_week(base_url):
+    """This week with a day of work and a freelance block on Monday, and vacation on Sunday, at the edge."""
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    days = [
+        {
+            "date": monday.isoformat(),
+            "day_type": "work",
+            "start_time": "08:00",
+            "end_time": "17:00",
+        },
+        {"date": (monday + timedelta(days=6)).isoformat(), "day_type": "vacation"},
+    ]
+    with httpx.Client(base_url=base_url) as c:
+        # what the worker's server already has on those days stays
+        made = [
+            f"/api/entries/{d['date']}"
+            for d in days
+            if c.get(f"/api/entries/{d['date']}").status_code == 404
+            and c.post("/api/entries", json=d).status_code == 201
+        ]
+        s = c.post("/api/freelance/sources", json={"name": "Long figures", "hourly_rate": 60})
+        assert s.status_code == 201, s.text
+        block = {"source_id": s.json()["id"], "date": monday.isoformat(), "hours": 2}
+        b = c.post("/api/freelance/blocks", json=block)
+        assert b.status_code == 201, b.text
+        yield
+        for path in [
+            f"/api/freelance/blocks/{b.json()['id']}",
+            f"/api/freelance/sources/{s.json()['id']}",
+            *made,
+        ]:
+            assert c.delete(path).status_code in (200, 204), path
