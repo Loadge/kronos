@@ -1395,7 +1395,7 @@ The two rules carry the date they start on, like the daily target. When the clie
 
 **Known limits.**
 - The tax is not worked out again. The answer would be a bit different in a year whose 130s add up to more than the share held, and with a RETA outside the "tarifa plana", whose bracket depends on the expenses.
-- The light theme, real phones and any browser that is not Chromium were not looked at.
+- Real phones and any browser that is not Chromium were not tried.
 
 **Commits.** `7f69603` and `97f4a1f` (format of a test). The review found that a quick step to another year and back kept the rows out, and it was fixed before landing.
 
