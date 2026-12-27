@@ -496,7 +496,11 @@ class TestAHalfEditedBlockStaysOnItsDay:
         page.locator(".fl-editor input[aria-label='Block note']").fill("half typed")
 
     def _save_block(self, page):
-        with page.expect_response(lambda r: "/api/freelance/blocks" in r.url and r.ok):
+        with page.expect_response(
+            lambda r: (
+                "/api/freelance/blocks" in r.url and r.ok and r.request.method in ("POST", "PUT")
+            )
+        ):
             page.locator(".fl-submit").click()
 
     def test_after_saving_the_day(self, page, base_url):
