@@ -27,6 +27,14 @@ VIEWPORTS = [(1280, 900), (375, 800)]
 BLOCKING = {"serious", "critical"}
 KNOWN_FILE = Path(__file__).with_name("a11y_known.json")
 UPDATE = os.environ.get("KRONOS_A11Y_UPDATE") == "1"
+# What a page shows only once its data is in. On a busy runner the request may leave after the
+# network has already been idle, and a scan of half a page finds less than there is.
+DRAWN = {
+    "dashboard": ".wd--today",
+    "plan": ".plan-stats .subdial-label",
+    "days": ".days-table tr.week-sep",
+    "freelance": "[data-testid=fw]",
+}
 # Attribute values are copy or amounts ([title="..."], [aria-label="..."]): they must not churn.
 ATTR_VALUE = re.compile(r'\[[\w@:.\\-]+="[^"]*"\]')
 
@@ -73,6 +81,8 @@ def _blocking(violations: list[dict]) -> list[str]:
 def _open(page, demo_url, tab):
     page.goto(f"{demo_url}/#{HASH_OF.get(tab, tab)}", wait_until="networkidle")
     page.wait_for_selector("main .page-head", timeout=5000)
+    if tab in DRAWN:
+        page.wait_for_selector(DRAWN[tab], state="attached", timeout=15000)
     settled(page)  # the entry animations are over before contrast is measured
 
 
