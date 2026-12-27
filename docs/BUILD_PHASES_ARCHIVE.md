@@ -1380,6 +1380,25 @@ The two rules carry the date they start on, like the daily target. When the clie
 
 **Commits.** `38543b2`. Faults that were already on master went in on their own: `8823404` (header between 641 and 1279px), `e39a330` (memory), `06eeb99` (a flex day shrank the week strip), `33571a5` (the line of the active tab) and `35c0412` (the Dashboard with long figures).
 
+## Phase 77 — What if it did not count
+
+**Why.** Miguel asked for a button on each row of Tax and Spent, to turn it grey and see live how much more would be his without it.
+
+**What.** An eye at the end of every row, of every group and of every line inside a group. The row that is left out goes grey and its money goes to Yours, in the figures, in the stream and in the coins. "+€250.00" under Yours says how much the rows left out add, and "Count all" brings everything back. The rules are in `UI_GUIDE.md` ("Freelance") and `DESIGN.md` ("Grey is left out").
+
+**Decisions.**
+- It is a question and not a change. It lives in the browser, nothing is written, and another year, another page or a reload count everything again, because a simulation that stays on ends up being read as the real figure.
+- Only the amount of the row moves. The share held for tax is a percentage of what came in, so leaving an expense out does not change it.
+- A row that is out cannot be marked as paid. The button hides and keeps its room, so no row moves under the finger.
+- What last year left has no eye, since it does not count in the figures of this year.
+- An eye and not a switch: with one per row, a list of switches would weigh more than the amounts.
+
+**Known limits.**
+- The tax is not worked out again. The answer would be a bit different in a year whose 130s add up to more than the share held, and with a RETA outside the "tarifa plana", whose bracket depends on the expenses.
+- The light theme, real phones and any browser that is not Chromium were not looked at.
+
+**Commits.** `7f69603` and `97f4a1f` (format of a test). The review found that a quick step to another year and back kept the rows out, and it was fixed before landing.
+
 ## Archiving a phase
 When Miguel confirms a phase is live: replace its block in `BUILD_PHASES.md` with one row in the
 "Done" table there, and add a summary here in the same docs commit (what was decided, what shipped,
