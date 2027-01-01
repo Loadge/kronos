@@ -11,14 +11,13 @@ date it asserts on, and the "newer build" is a routed ``/api/version`` answer.
 
 from __future__ import annotations
 
-import datetime
 import json
 import time
 
 import httpx
 import pytest
 
-from .conftest import HASH_OF, pick_day_type, stays
+from .conftest import HASH_OF, pick_day_type, stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -38,7 +37,7 @@ def _clean(base_url):
 
 
 def _day(day: int) -> str:
-    return datetime.date.today().replace(day=day).isoformat()
+    return suite_today().replace(day=day).isoformat()
 
 
 def _open(page, base_url: str, tab: str = "log") -> None:

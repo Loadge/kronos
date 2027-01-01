@@ -15,7 +15,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import HASH_OF, pace
+from .conftest import HASH_OF, pace, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -67,7 +67,7 @@ def _open_log_day(page, base_url: str, iso: str) -> None:
     page.wait_for_selector(f".log-cal-day[aria-label='{iso}'][aria-pressed='true']", timeout=5000)
 
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 YEAR = TODAY.year
 MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 

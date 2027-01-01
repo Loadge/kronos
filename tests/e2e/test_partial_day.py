@@ -14,7 +14,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type, settled
+from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type, settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -37,7 +37,7 @@ def _clean(base_url):
 
 def _workday_from(day: int) -> str:
     """The first Monday to Friday of this month from `day` on: a weekend has no target to share."""
-    d = datetime.date.today().replace(day=day)
+    d = suite_today().replace(day=day)
     while d.weekday() > 4:
         d += datetime.timedelta(days=1)
     return d.isoformat()
@@ -50,7 +50,7 @@ def _open_log_tab(page, base_url):
 
 
 def _day_in_current_month(day: int) -> str:
-    return datetime.date.today().replace(day=day).isoformat()
+    return suite_today().replace(day=day).isoformat()
 
 
 def _set_slider(page, hours: float) -> None:
@@ -106,7 +106,7 @@ class TestSaveAndDisplay:
         self, page, base_url, kind, hours
     ):
         """A flex day drew its target at 16h, and the whole strip shrank to make room for it."""
-        today = datetime.date.today()
+        today = suite_today()
         monday = (today - datetime.timedelta(days=today.weekday())).isoformat()
         body = {"date": monday, "day_type": kind}
         if hours:
@@ -253,7 +253,7 @@ class TestSaveAndDisplay:
         # The dashboard's week strip shows only the current week: check it through a
         # second partial day on this week's Monday (a future Monday is fine, the
         # strip shows the whole week).
-        monday = datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday())
+        monday = suite_today() - datetime.timedelta(days=suite_today().weekday())
         with httpx.Client(base_url=base_url) as c:
             c.delete(f"/api/entries/{monday.isoformat()}")
             c.post(
@@ -278,7 +278,7 @@ class TestSaveAndDisplay:
 
     def test_dashboard_counts_are_fractional(self, page, base_url):
         # vacation_days_used only counts days up to today, so stay on or before it.
-        date_str = _day_in_current_month(min(23, datetime.date.today().day))
+        date_str = _day_in_current_month(min(23, suite_today().day))
         with httpx.Client(base_url=base_url) as c:
             c.put("/api/config", json={"vacation_budget_days": 22.5})
             c.post("/api/entries", json={"date": date_str, "day_type": "vacation", "fraction": 0.5})

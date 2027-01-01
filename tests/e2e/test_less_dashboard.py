@@ -15,7 +15,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import settled, stays
+from .conftest import settled, stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -151,7 +151,7 @@ def test_a_last_year_that_nets_to_zero_reads_plus_minus_zero(page, base_url):
 
 
 def test_the_total_has_no_hours_a_day(page, base_url):
-    _post_entries(base_url, [_work(datetime.date.today().isoformat())])
+    _post_entries(base_url, [_work(suite_today().isoformat())])
     _open_dashboard(page, base_url)
     cap = page.locator(".hero-cap").inner_text()
     assert "a day" not in cap and "worked /" in cap and "target" in cap
@@ -179,7 +179,7 @@ def test_the_head_reads_the_day_of_the_year_and_the_days_left(page, base_url, no
 
 
 def test_the_head_has_nothing_else_and_k_still_opens_the_dial(page, base_url):
-    _post_entries(base_url, [_work(datetime.date.today().isoformat())])
+    _post_entries(base_url, [_work(suite_today().isoformat())])
     _open_dashboard(page, base_url, fixed="2026-12-07T10:00:00")
     page.get_by_test_id("dial-tile").wait_for(timeout=5000)
     controls = page.locator("main .page-head .page-head-controls")
@@ -300,7 +300,7 @@ def test_without_an_income_source_there_is_no_band(page, base_url):
 
 
 def test_no_streak_line_and_no_milestone_toast_while_other_toasts_still_show(page, base_url):
-    today = datetime.date.today()
+    today = suite_today()
     days = [(today - datetime.timedelta(days=n)).isoformat() for n in range(1, 41)]
     _post_entries(base_url, [_work(d) for d in days])  # 40 logged days: past the 30 milestone
     with httpx.Client(base_url=base_url) as c:

@@ -16,7 +16,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import day_type, stays
+from .conftest import day_type, stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -37,7 +37,7 @@ def _clean(base_url):
 def _next_week_days(today: datetime.date | None = None) -> list[str]:
     """Monday–Wednesday of next week, or of the week after when next week's three days straddle
     two months: the planner shows one month at a time, so a drag needs all three on one grid."""
-    today = today or datetime.date.today()
+    today = today or suite_today()
     monday = today + datetime.timedelta(days=7 - today.weekday())
     if (monday + datetime.timedelta(days=2)).month != monday.month:
         monday += datetime.timedelta(days=7)
@@ -69,7 +69,7 @@ def _open_plan(page, base_url, target_iso: str):
     # Make the target's month the working month (it is this month or the next).
     target = datetime.date.fromisoformat(target_iso)
     page.locator(".plan-mini").nth(target.month - 1).click()
-    if target.year != datetime.date.today().year:
+    if target.year != suite_today().year:
         # the year's own projection has arrived and the strip shows that year
         with page.expect_response(f"**/api/plans/projection?year={target.year}"):
             page.locator("button[aria-label='Next year']").click()
@@ -85,7 +85,7 @@ def _open_log_month(page, base_url, target_iso: str):
     page.goto(f"{base_url}/#days")
     page.wait_for_selector("form", timeout=5000)
     target = datetime.date.fromisoformat(target_iso)
-    if target.year != datetime.date.today().year:
+    if target.year != suite_today().year:
         page.locator("nav[aria-label='Days year'] button[aria-label='Next year']").click()
         expect(page.locator("nav[aria-label='Days year'] .year-step-v")).to_have_text(
             str(target.year)
@@ -234,7 +234,7 @@ class TestLedger:
 
 class TestOpenInLog:
     def test_past_day_opens_the_log_tab_with_that_day(self, page, base_url):
-        past = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        past = (suite_today() - datetime.timedelta(days=1)).isoformat()
         _open_plan(page, base_url, past)
         page.locator(f"button.log-cal-day[aria-label='{past}']").click()
         page.wait_for_url("**/#days", timeout=5000)

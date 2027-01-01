@@ -28,7 +28,7 @@ import httpx
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from .conftest import HASH_OF, pace, settled, stays, wait_until
+from .conftest import HASH_OF, pace, settled, stays, suite_today, wait_until
 from .conftest import hold as hold_still  # `_drag` has a `hold` of its own
 
 pytestmark = pytest.mark.e2e
@@ -907,7 +907,7 @@ def test_sound_is_off_by_default_makes_a_context_only_when_on_and_is_remembered(
 
 def test_with_reduced_motion_it_opens_on_today_at_once_and_a_release_does_not_coast(page, base_url):
     _seed(base_url)
-    today = datetime.date.today().isoformat()
+    today = suite_today().isoformat()
     _open_app(page, base_url, fixed=False)  # reduced motion, the real clock
     page.locator(".brand-btn").click()
     page.wait_for_function("document.querySelector('[data-yd=stage]')?.dataset.day")
@@ -932,7 +932,7 @@ def test_with_motion_the_ring_winds_to_today_the_index_jiggles_and_the_second_ha
     page, base_url
 ):
     _seed(base_url)
-    today = datetime.date.today().isoformat()
+    today = suite_today().isoformat()
     _open_app(page, base_url, calm=False, fixed=False)
     page.locator(".brand-btn").click()
     page.wait_for_function("document.querySelector('[data-yd=stage]')?.dataset.day")

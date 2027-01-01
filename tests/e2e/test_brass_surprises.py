@@ -18,11 +18,11 @@ import json
 import httpx
 import pytest
 
-from .conftest import day_opened, stays
+from .conftest import day_opened, stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 LAST_MONDAY = MONDAY - datetime.timedelta(days=7)
 OLD_MONDAY = MONDAY - datetime.timedelta(days=21)

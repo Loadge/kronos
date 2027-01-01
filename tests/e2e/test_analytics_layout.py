@@ -15,7 +15,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import settled
+from .conftest import settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -55,7 +55,7 @@ class TestAnalyticsLayout:
             base_url,
             [
                 {
-                    "date": datetime.date.today().isoformat(),
+                    "date": suite_today().isoformat(),
                     "day_type": "work",
                     "start_time": "09:00",
                     "end_time": "17:00",
@@ -68,7 +68,7 @@ class TestAnalyticsLayout:
             base_url,
             [
                 {
-                    "date": f"{datetime.date.today().year - 1}-06-01",
+                    "date": f"{suite_today().year - 1}-06-01",
                     "day_type": "work",
                     "start_time": "09:00",
                     "end_time": "17:00",
@@ -91,7 +91,7 @@ class TestAnalyticsLayout:
             base_url,
             [
                 {
-                    "date": datetime.date.today().isoformat(),
+                    "date": suite_today().isoformat(),
                     "day_type": "work",
                     "start_time": "09:00",
                     "end_time": "17:00",
@@ -116,7 +116,7 @@ def _wipe_all(base_url: str) -> None:
 
 def _seed_year(base_url: str, *, freelance: bool) -> None:
     """A dozen work days, and (optionally) a freelance source with blocks in the same range."""
-    today = datetime.date.today()
+    today = suite_today()
     with httpx.Client(base_url=base_url) as c:
         day, n = today, 0
         while n < 12:

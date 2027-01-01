@@ -15,15 +15,15 @@ What each class proves (UI_GUIDE.md, "Page anatomy" and rule 4):
 
 from __future__ import annotations
 
-import datetime
-
 import httpx
 import pytest
 from playwright.sync_api import expect
 
+from tests.e2e.conftest import suite_today
+
 pytestmark = pytest.mark.e2e
 
-THIS_YEAR = datetime.date.today().year
+THIS_YEAR = suite_today().year
 LAST = THIS_YEAR - 1
 BEFORE = THIS_YEAR - 2
 
@@ -176,7 +176,7 @@ class TestPanel:
     def test_more_stays_open_while_the_range_changes(self, page, base_url):
         _two_years(base_url)
         # a day today, so that "This month" and "This year" hold a figure too
-        _post(base_url, "/api/entries", [_work(datetime.date.today().isoformat(), "19:00")])
+        _post(base_url, "/api/entries", [_work(suite_today().isoformat(), "19:00")])
         _open(page, base_url)
         _more(page).click()
         for preset in ("This month", "3 months", "This year", "12 months", "All"):

@@ -13,17 +13,16 @@ under the simple share set aside of 30 %.
 
 from __future__ import annotations
 
-import datetime
 import re
 
 import httpx
 import pytest
 
-from .conftest import settled
+from .conftest import settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 YEAR = TODAY.year
 PAST = 2024  # a year with no clock in it: every quarter is closed, whatever day the suite runs on
 

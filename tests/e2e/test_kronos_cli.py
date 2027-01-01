@@ -43,6 +43,12 @@ D4 = "2024-03-07"  # Thu
 D5 = "2024-03-08"  # Fri
 
 
+@pytest.fixture(scope="session")
+def base_url(real_clock_server):
+    """The command line says "today" by its own machine's clock."""
+    return real_clock_server
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

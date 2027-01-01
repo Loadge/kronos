@@ -21,6 +21,8 @@ import datetime
 import httpx
 import pytest
 
+from tests.e2e.conftest import suite_today
+
 pytestmark = pytest.mark.e2e
 
 GATED_CARDS = ["Worst year", "Most deficit month"]
@@ -28,7 +30,7 @@ GATED_CARDS = ["Worst year", "Most deficit month"]
 
 def _last_weekday(weekday: int) -> datetime.date:
     """Most recent past date (today excluded) falling on `weekday` (Mon=0)."""
-    d = datetime.date.today() - datetime.timedelta(days=1)
+    d = suite_today() - datetime.timedelta(days=1)
     while d.weekday() != weekday:
         d -= datetime.timedelta(days=1)
     return d

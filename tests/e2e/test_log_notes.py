@@ -17,11 +17,11 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import day_opened, settled, stays, wait_until
+from .conftest import day_opened, settled, stays, suite_today, wait_until
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 YESTERDAY = TODAY - datetime.timedelta(days=1)
 
 

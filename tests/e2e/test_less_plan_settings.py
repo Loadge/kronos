@@ -16,7 +16,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import settled
+from .conftest import settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -28,7 +28,7 @@ PHONE = {"width": 375, "height": 800}
 
 def _next_days() -> list[str]:
     """Monday to Thursday of next week."""
-    today = datetime.date.today()
+    today = suite_today()
     monday = today + datetime.timedelta(days=7 - today.weekday())
     return [(monday + datetime.timedelta(days=i)).isoformat() for i in range(4)]
 
@@ -56,7 +56,7 @@ def _open_plan(page, base_url: str, *, wait_pips: bool = False):
     page.goto(f"{base_url}/#plan")
     page.wait_for_selector(".plan-stats .plan-stat", timeout=5000)
     year = int(_next_days()[0][:4])
-    if year != datetime.date.today().year:
+    if year != suite_today().year:
         with page.expect_response(f"**/api/plans/projection?year={year}"):
             page.locator("button[aria-label='Next year']").click()
         expect(page.locator("nav[aria-label='Plan year'] .year-step-v")).to_have_text(str(year))

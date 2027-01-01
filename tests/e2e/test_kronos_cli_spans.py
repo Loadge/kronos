@@ -30,6 +30,12 @@ MON, TUE, WED, THU, FRI, SAT, SUN = (f"2026-11-{d}" for d in range(23, 30))
 YESTERDAY = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
 
 
+@pytest.fixture(scope="session")
+def base_url(real_clock_server):
+    """The command line says "today" by its own machine's clock."""
+    return real_clock_server
+
+
 def _wipe(base_url: str) -> None:
     """Tasks, spans and blocks go with the data; the projects and sources are settings, so they
     are deleted by name to leave the shared server as it was found."""

@@ -13,7 +13,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import settled
+from .conftest import settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -56,7 +56,7 @@ def _open(page, base_url: str) -> None:
     settled(page)
 
 
-YEAR = datetime.date.today().year
+YEAR = suite_today().year
 
 
 class TestZoom:
@@ -112,7 +112,7 @@ class TestZoom:
 
 class TestRangeDrivesThePage:
     def test_presets_and_ledger(self, page, base_url):
-        today = datetime.date.today()
+        today = suite_today()
         this_month = today.replace(day=1)
         # A +1h day this month and a −1h day earlier in the year (another month).
         earlier = (this_month - datetime.timedelta(days=40)).replace(day=3)

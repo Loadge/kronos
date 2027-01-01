@@ -18,6 +18,7 @@ from .conftest import (
     HASH_OF,  # noqa: F401  (the address of each tab id)
     settled,
     stays,
+    suite_today,
 )
 
 # The FX chip tests need a server with its own ECB: those fixtures belong to the money module.
@@ -35,7 +36,7 @@ from .test_money_accounts import (  # noqa: F401
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 LAST_MONDAY = MONDAY - datetime.timedelta(days=7)
 

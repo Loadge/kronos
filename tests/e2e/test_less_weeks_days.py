@@ -18,11 +18,11 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import stays
+from .conftest import stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 LAST_MONDAY = MONDAY - datetime.timedelta(days=7)
 TWO_AGO = MONDAY - datetime.timedelta(days=14)

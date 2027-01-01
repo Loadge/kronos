@@ -6,16 +6,16 @@ midnight installs a clock of its own.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import settled
+from tests.e2e.conftest import settled, suite_today
 
 DATA = "Alpine.$data(document.querySelector('main'))"
-TODAY = date.today()
+TODAY = suite_today()
 # another day of the month on screen, whatever day of the month today is
 OTHER = TODAY - timedelta(days=1) if TODAY.day > 1 else TODAY + timedelta(days=1)
 

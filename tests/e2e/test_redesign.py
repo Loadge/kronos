@@ -13,7 +13,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import stays
+from .conftest import stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -117,7 +117,7 @@ class TestDashboard:
             "() => getComputedStyle(document.querySelector('.quick-log')).display === 'none'",
             timeout=5000,
         )
-        today = datetime.date.today().isoformat()
+        today = suite_today().isoformat()
         cell = page.locator(f".wd[aria-label*='{today}']")
         assert "SICK" in cell.inner_text().upper()
 
@@ -146,7 +146,7 @@ class TestDashboard:
         )
 
     def test_vacation_notches(self, page, base_url):
-        today = datetime.date.today()
+        today = suite_today()
         _post(base_url, {"date": today.isoformat(), "day_type": "vacation"})
         page.goto(f"{base_url}/#dashboard")
         page.wait_for_selector(".vac-notches i", timeout=5000)
@@ -289,7 +289,7 @@ class TestSettingsSections:
 
 class TestDaysTable:
     def test_month_separators_rows_and_notes(self, page, base_url):
-        year = datetime.date.today().year
+        year = suite_today().year
         _post(
             base_url,
             _work(f"{year}-03-02", "09:00", "19:00", notes="Release day"),  # +1
@@ -334,7 +334,7 @@ class TestDaysTable:
         )
 
     def test_search_keeps_notes_visible_and_highlights(self, page, base_url):
-        year = datetime.date.today().year
+        year = suite_today().year
         _post(
             base_url,
             _work(f"{year}-04-06", notes="Sprint planning in Madrid"),

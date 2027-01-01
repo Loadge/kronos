@@ -11,9 +11,9 @@ isn't the behavior under test goes through httpx directly against the API;
 the actual journey under test (submitting the Log form, clicking
 Edit/Delete, switching tabs) always goes through the real browser.
 
-Dates are anchored to the *real* current month (`datetime.date.today()`)
+Dates are anchored to the month of the suite's day (`suite_today()`)
 because the Log tab's calendar (`app.js` calYear/calMonth, see
-_tab_log.html) always opens on the real current month, and calendar days
+_tab_log.html) always opens on the current month, and calendar days
 are clickable regardless of past/future — see calSelectDay()/calDays() in
 app.js. Anchoring to "now" lets every test click a day without first
 navigating the calendar with calNext()/calPrev().
@@ -26,11 +26,11 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import OPEN_ALL_WEEKS, pick_day_type
+from .conftest import OPEN_ALL_WEEKS, pick_day_type, suite_today
 
 pytestmark = pytest.mark.e2e
 
-_TODAY = datetime.date.today()
+_TODAY = suite_today()
 
 
 def _iso(day: int) -> str:
@@ -81,8 +81,6 @@ def _clean(base_url):
 
 
 def _weekday(iso: str) -> str:
-    import datetime
-
     return datetime.date.fromisoformat(iso).strftime("%a").lower()
 
 

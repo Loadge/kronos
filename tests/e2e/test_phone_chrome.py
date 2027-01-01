@@ -19,7 +19,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import HASH_OF, settled, stays
+from .conftest import HASH_OF, settled, stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -756,7 +756,7 @@ def test_the_palettes_brass_tick_slides_from_row_to_row(phone, base_url):
 def test_the_dashboard_fits_with_real_freelance_figures(phone, base_url, width):
     """A paid-out card and hours on the week strip: the seed has neither, so the Dashboard looked
     fine in every test while a real one scrolled sideways on a phone."""
-    today = datetime.date.today()
+    today = suite_today()
     monday = today - datetime.timedelta(days=today.weekday())
     with httpx.Client(base_url=base_url) as c:
         c.delete("/api/data")

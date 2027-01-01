@@ -12,13 +12,11 @@ order.
 
 from __future__ import annotations
 
-import datetime
-
 import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type
+from .conftest import OPEN_ALL_WEEKS, day_type, pick_day_type, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -48,7 +46,7 @@ def _day_in_current_month(day: int) -> str:
     from `new Date()`, so a date within the currently-running month/year is
     visible without clicking the `.log-cal-nav` prev/next buttons.
     """
-    return datetime.date.today().replace(day=day).isoformat()
+    return suite_today().replace(day=day).isoformat()
 
 
 def _select_calendar_date(page, date_str: str) -> None:

@@ -28,6 +28,12 @@ MON = "2026-11-23"
 TUE = "2026-11-24"
 
 
+@pytest.fixture(scope="session")
+def base_url(real_clock_server):
+    """The command line says "today" by its own machine's clock."""
+    return real_clock_server
+
+
 def _wipe(base_url: str) -> None:
     with httpx.Client(base_url=base_url) as c:
         c.delete("/api/data")

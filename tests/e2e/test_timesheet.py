@@ -8,7 +8,7 @@ import time
 import httpx
 import pytest
 
-from .conftest import stays
+from .conftest import stays, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -56,7 +56,7 @@ class TestPicker:
             page.locator("button", has_text="Open timesheet").click()
         sheet = popup.value
         sheet.wait_for_load_state()
-        today = datetime.date.today()
+        today = suite_today()
         last = today.replace(day=1) - datetime.timedelta(days=1)
         assert f"from={last.replace(day=1).isoformat()}" in sheet.url
         assert f"to={last.isoformat()}" in sheet.url
@@ -73,7 +73,7 @@ class TestPicker:
             page.locator("button", has_text="Open timesheet").click()
         sheet = popup.value
         sheet.wait_for_load_state()
-        today = datetime.date.today().isoformat()
+        today = suite_today().isoformat()
         assert f"to={today}" in sheet.url
         rows = sheet.locator("table.sheet tbody tr[data-date]")
         assert rows.last.get_attribute("data-date") == today

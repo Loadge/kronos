@@ -29,7 +29,7 @@ import datetime
 import httpx
 import pytest
 
-from .conftest import HASH_OF, settled
+from .conftest import HASH_OF, settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -74,7 +74,7 @@ def _current_week_workdays() -> list[str]:
     actual current week/year for the Week tab and the Analytics heatmap
     (default year) to show it.
     """
-    today = datetime.date.today()
+    today = suite_today()
     monday = today - datetime.timedelta(days=today.weekday())
     return [monday.isoformat(), (monday + datetime.timedelta(days=1)).isoformat()]
 

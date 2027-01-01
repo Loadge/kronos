@@ -16,12 +16,12 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import settled
+from .conftest import settled, suite_today
 from .test_payout_chain_cell import OPEN_PAY_ROWS
 
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 MONDAY = TODAY - datetime.timedelta(days=TODAY.weekday())
 LAST_MONDAY = MONDAY - datetime.timedelta(days=7)
 LAST_WEDNESDAY = LAST_MONDAY + datetime.timedelta(days=2)

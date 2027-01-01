@@ -7,15 +7,16 @@ the tie the way the Freelance strip is marked with the bolt.
 
 from __future__ import annotations
 
-import datetime
 import re
 
 import httpx
 import pytest
 
+from tests.e2e.conftest import suite_today
+
 pytestmark = pytest.mark.e2e
 
-TODAY = datetime.date.today()
+TODAY = suite_today()
 
 
 @pytest.fixture(autouse=True)

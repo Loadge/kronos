@@ -8,13 +8,13 @@ Rows are seeded here, because an empty table never shows a row that is too wide.
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 
 import httpx
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import OPEN_ALL_WEEKS, settled
+from .conftest import OPEN_ALL_WEEKS, settled, suite_today
 
 pytestmark = pytest.mark.e2e
 
@@ -25,10 +25,10 @@ NOTE = "Dentist at eleven, then the long review with the whole team"
 
 def _past_weekdays(n: int) -> list[str]:
     """The last `n` weekdays of this year, oldest first."""
-    found, day = [], date.today()
+    found, day = [], suite_today()
     while len(found) < n:
         day -= timedelta(days=1)
-        if day.weekday() < 5 and day.year == date.today().year:
+        if day.weekday() < 5 and day.year == suite_today().year:
             found.append(day.isoformat())
     return found[::-1]
 

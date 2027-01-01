@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import httpx
 import pytest
 
-from .conftest import HASH_OF, settled, steady
+from .conftest import HASH_OF, settled, steady, suite_today
 from .test_freelance_flow import (  # noqa: F401  (a server in October: a 130 is late, one due, one running)
     earn,
     flow_full,
@@ -132,10 +132,10 @@ def _seed_days(c: httpx.Client) -> None:
     assert r.status_code == 201, r.text
     overseas = r.json()["id"]
     note = {"notes": "Evening call, then the invoice"}
-    day, made = date.today(), 0
+    day, made = suite_today(), 0
     while made < 6:
         day -= timedelta(days=1)
-        if day.weekday() >= 5 or day.year != date.today().year:
+        if day.weekday() >= 5 or day.year != suite_today().year:
             continue
         body = {"date": day.isoformat(), "day_type": "work"}
         if made == 3:
@@ -169,7 +169,7 @@ def _freelance_source(base_url):
         assert r.status_code == 201, r.text
         # a row in the Plan ledger: its table once pushed the whole page past the edge of a phone,
         # which an empty ledger never shows
-        soon = [(date.today() + timedelta(days=n)).isoformat() for n in (7, 8, 9)]
+        soon = [(suite_today() + timedelta(days=n)).isoformat() for n in (7, 8, 9)]
         body = {"dates": soon, "day_type": "vacation", "notes": "long weekend"}
         r = c.post("/api/plans", json=body)
         assert r.status_code == 200, r.text
@@ -296,7 +296,7 @@ def test_the_waiting_chip_the_help_and_the_shut_rows_fit(page, base_url, width, 
     behind their "Pay out": one line of text each, centred, nothing clipped, nothing past the edge."""
     with httpx.Client(base_url=base_url) as c:
         src = c.get("/api/freelance/sources").json()[0]["id"]
-        monday = date.today() - timedelta(days=date.today().weekday() + 14)
+        monday = suite_today() - timedelta(days=suite_today().weekday() + 14)
         for i in range(8):  # eight weeks waiting
             day = monday - timedelta(days=7 * i)
             r = c.post(
@@ -1765,7 +1765,7 @@ def test_long_figures_fit_on_the_dashboard(page, base_url, full_week, width):
 @pytest.fixture
 def full_week(base_url):
     """This week with a day of work and a freelance block on Monday, and vacation on Sunday, at the edge."""
-    today = date.today()
+    today = suite_today()
     monday = today - timedelta(days=today.weekday())
     days = [
         {

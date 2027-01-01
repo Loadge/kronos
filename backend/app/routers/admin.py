@@ -6,8 +6,6 @@ accidentally included by a partial router include.
 
 from __future__ import annotations
 
-from datetime import date
-
 from fastapi import APIRouter, Depends
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
@@ -28,6 +26,7 @@ from app.models import (
     Plan,
     WorkEntry,
 )
+from app.services.clock import local_today
 
 router = APIRouter(tags=["admin"])
 
@@ -93,7 +92,7 @@ def seed_data(session: Session = Depends(get_session)) -> dict[str, int]:
     session.execute(delete(FreelanceTask))
     session.flush()
 
-    today = date.today()
+    today = local_today()
     entries = build_entries(today=today)
     plans = build_plans(today=today)
     session.add_all(entries)

@@ -20,6 +20,7 @@ Prerequisites
 from __future__ import annotations
 
 import contextlib
+import datetime
 import os
 import shutil
 import socket
@@ -190,6 +191,28 @@ def stays(page, ms: float, why: str) -> None:
 
 BACKEND_DIR = Path(__file__).parent.parent.parent / "backend"
 DEMO_NOW = "2026-11-04T10:12:00+01:00"  # the day docs/demo/seed_demo.py was made for
+# The day of the shared server, of every browser and of the tests that talk about "today": a
+# Wednesday of December, so there are past days of the year to seed and room for plans after it.
+# With the real clock a hundred tests went red every January, when the year has no past yet
+# (pipeline 926, 2027-01-01). tests/unit/test_suite_clock.py keeps `date.today()` out of the suite.
+SUITE_NOW = "2026-12-16T10:12:00+01:00"
+
+
+def suite_today() -> datetime.date:
+    """Today, for a test of this suite."""
+    return datetime.datetime.fromisoformat(SUITE_NOW).date()
+
+
+# It ticks, unlike the server's: a page that never saw time pass would not end its own waits. A test
+# that needs another day sets it with `page.clock`, which is put in later and wins.
+BROWSER_CLOCK = """(() => {
+  const Real = Date, off = Real.parse('NOW') - Real.now();
+  window.Date = class extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(Real.now() + off); }
+    static now() { return Real.now() + off; }
+  };
+})()""".replace("NOW", SUITE_NOW)
+
 # A mid-year Wednesday: drafts a week or two ahead still fall in this year.
 PLAN_NOW = "2026-06-10T10:00:00+02:00"
 
@@ -304,6 +327,7 @@ def _dial_hint_seen():
     def with_the_key(self, *args, **kwargs):
         context = new_context(self, *args, **kwargs)
         context.add_init_script(DIAL_HINT_SEEN)
+        context.add_init_script(BROWSER_CLOCK)
         return context
 
     Browser.new_context = with_the_key
@@ -318,6 +342,21 @@ def _dial_hint_seen():
 
 @pytest.fixture(scope="session")
 def live_server():
+    """The server of the suite, on the suite's day."""
+    with _session_server({"KRONOS_NOW": SUITE_NOW}) as url:
+        yield url
+
+
+@pytest.fixture(scope="session")
+def real_clock_server():
+    """One on the real day, for the tests of the command line: `bin/kronos.py` asks its own machine
+    what day it is. A module takes it by naming it `base_url`."""
+    with _session_server({}) as url:
+        yield url
+
+
+@contextlib.contextmanager
+def _session_server(extra: dict):
     """Start a real uvicorn process for the full E2E session.
 
     Yields the base URL (e.g. ``http://127.0.0.1:54321``).
@@ -337,6 +376,7 @@ def live_server():
         "PYTHONPATH": str(BACKEND_DIR),
         # never the ECB from a test: GET /api/fx answers "unavailable"
         "KRONOS_FX_URL": "",
+        **extra,
     }
 
     # Run alembic migrations against the temp DB before starting the server
