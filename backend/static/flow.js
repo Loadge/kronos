@@ -98,13 +98,15 @@ function kronosFlow() {
       v.weeks = this._fwWeeks(f.weeks);
       // what last year left counts in none of these figures, so there is nothing to leave out
       v.taxCarried = f.tax.carried.map(i => ({ ...this._fwTax(i), carried: true }));
-      v.taxes = taxes;
+      // Tax has two parts, to pay and paid: a payment that is made goes down to the second one
+      v.taxesDue = taxes.filter(i => !i.paid_on);
+      v.taxesPaid = taxes.filter(i => i.paid_on);
       v.feesCarried = f.tax.fees_carried.map(e => ({ ...this._fwExpense(e), carried: true }));
       ({ due: v.fees, groups: v.feeGroups } = this._fwCosts(fees));
       v.dueCarried = f.spent.carried.map(e => ({ ...this._fwExpense(e), carried: true }));
       ({ due: v.due, groups: v.spentGroups } = this._fwCosts(costs));
       v.askStart = this.isSpain() && !s.tax_inputs.start_date && f.in_eur > 0;
-      v.taxNone = !(v.askStart || v.taxes.length || v.taxCarried.length || v.fees.length || v.feesCarried.length || v.feeGroups.length);
+      v.taxNone = !(v.askStart || taxes.length || v.taxCarried.length || v.fees.length || v.feesCarried.length || v.feeGroups.length);
       v.coins = this._fwCoins(left, s.year);
       return v;
     },
@@ -253,9 +255,10 @@ function kronosFlow() {
       });
     },
     fwCloseForm() {
-      const from = this._fwFrom;
+      const from = this._fwFrom, key = this.fwF.key;
       this.fwF.key = null;
-      this.$nextTick(() => (from?.isConnected ? from : document.querySelector('.fw-add'))?.focus({ preventScroll: true }));
+      // a row that was paid with its form open is in the other part by now: the focus goes to its name there
+      this.$nextTick(() => (from?.isConnected ? from : document.querySelector(`[data-fw="${key}"] .fw-t`) || document.querySelector('.fw-add'))?.focus({ preventScroll: true }));
     },
     // The day it was paid follows its date until it is changed by hand, and never goes past today: a new expense
     // of a day to come is not paid yet.

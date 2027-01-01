@@ -399,6 +399,90 @@ class TestPaying:
             "the medallion of Tax is not filled to 190 of 800",
         )
 
+    @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["1280", "375"])
+    def test_tax_is_in_two_parts_to_pay_and_paid(self, url, make_page, size):
+        """Miguel, 2027-01-01: one RETA at the top and another at the foot, and nothing said why."""
+        earn(url, "2026-02-10", "2026-08-04")
+        tax_year(url, start_date="2026-08-01", tarifa_plana=True)
+        page = make_page(url, size)
+
+        def parts():
+            return page.locator("#fw-tax").evaluate(
+                "e => [...e.children].filter(c => c.matches('.fw-eng, [data-fw]'))"
+                ".map(c => c.dataset.fw || c.textContent)"
+            )
+
+        def shows(*want):
+            wait_until(page, lambda: parts() == list(want), f"Tax is {parts()}, not {want}")
+
+        aug, sep = "exp:reta-2026-08-31", "exp:reta-2026-09-30"
+        oct_, q1, q3, year = "exp:reta-2026-10-31", "tax:2026-Q1", "tax:2026-Q3", "tax:2026-year"
+        rest = [k for k in parts() if k.startswith("tax:") and k not in (q1, q3, year)]
+        shows("To pay", aug, sep, oct_, q1, q3, *rest, year)  # nothing paid: no second heading
+        pay(page, aug)
+        said(page, "RETA, August paid")
+        shows("To pay", sep, oct_, q1, q3, *rest, year, "Paid", "tax:reta")
+        pace(page, 600)  # sooner, it is a double tap
+        pay(page, q1)
+        said(page, "Q1 · form 130 paid")
+        shows("To pay", sep, oct_, q3, *rest, year, "Paid", q1, "tax:reta")
+        expect(row(page, q1).locator(".medal-btn")).to_be_focused()  # it went down, and so did it
+        # taken back, it goes up again
+        row(page, q1).locator(".medal-btn").click()
+        said(page, "Q1 · form 130 not paid")
+        shows("To pay", sep, oct_, q1, q3, *rest, year, "Paid", "tax:reta")
+        expect(row(page, q1).locator(".fw-pay")).to_be_focused()
+        # left out is not paid: it stays in its part
+        row(page, q1).locator(".fw-eye").click()
+        shows("To pay", sep, oct_, q1, q3, *rest, year, "Paid", "tax:reta")
+
+    @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["1280", "375"])
+    def test_a_form_closed_after_its_row_changed_parts_gives_the_focus_to_the_row(
+        self, url, make_page, size
+    ):
+        earn(url, "2026-02-10", "2026-08-04")
+        pay_tax(url, "Q1", 190, "2026-04-10")
+        page = make_page(url, size)
+        q1 = row(page, "tax:2026-Q1")
+        q1.locator("button.fw-t").click()
+        expect(form(page)).to_be_visible()
+        q1.locator(".medal-btn").first.click()
+        said(page, "Q1 · form 130 not paid")
+        form(page).get_by_role("button", name="Cancel").click()
+        expect(form(page)).to_have_count(0)
+        expect(q1.locator("button.fw-t")).to_be_focused()
+
+    def test_the_reta_without_a_start_date_is_to_pay(self, url, make_page):
+        earn(url, "2026-08-04")
+        pay_tax(url, "Q3", 190, "2026-10-05")
+        page = make_page(url)
+        ask = page.get_by_test_id("fw-ask-start")
+        expect(ask).to_be_visible()
+        assert (
+            ask.evaluate(
+                "e => { let p = e; while ((p = p.previousElementSibling))"
+                " if (p.matches('.fw-eng')) return p.textContent; return null; }"
+            )
+            == "To pay"
+        )
+
+    def test_the_parts_of_a_year_that_has_something_carried(self, url, make_page):
+        earn(url, "2025-11-04", "2026-02-10", "2026-08-04")
+        pay_tax(url, "Q1", 190, "2026-04-10")
+        page = make_page(url)
+        expect(page.locator("#fw-tax .fw-eng")).to_have_text(["From 2025", "2026", "Paid"])
+
+    def test_a_year_that_is_all_paid_has_only_the_second_part(self, url, make_page):
+        earn(url, "2025-11-04")
+        pay_tax(url, "Q4", 190, "2026-01-20", year=2025)
+        pay_tax(url, "year", 210, "2026-06-20", year=2025)
+        # with no start date the RETA would ask for it, under "To pay"
+        tax_year(url, year=2025, start_date="2026-08-01")
+        page = make_page(url)
+        go_to_year(page, 2025)
+        expect(row(page, "tax:2025-Q4")).to_contain_text("paid Jan 20, 2026")
+        expect(page.locator("#fw-tax .fw-eng")).to_have_text(["Paid"])
+
     def test_a_130_of_last_year_is_carried_and_counts_in_no_total_of_this_one(self, url, make_page):
         earn(url, "2025-11-04", "2026-08-04")
         page = make_page(url)
@@ -417,7 +501,7 @@ class TestPaying:
         pace(page, 600)  # it is where the first one was: sooner, it is a double tap
         pay(page, "tax:2025-year")
         said(page, "Renta 2025 paid")
-        expect(tax.locator(".fw-eng")).to_have_count(0)
+        expect(tax.locator(".fw-eng")).to_have_text(["To pay"])
         assert [(p["year"], p["period"], p["amount"]) for p in payments(url)] == [
             (2025, "Q4", 190.0),
             (2025, "year", 210.0),
@@ -1847,13 +1931,13 @@ class TestTheKeyboard:
             "Next year",
             "In €2,000.00",
             "Set start date",
-            "tax:2026-Q1 > Mark as not paid: Q1 · form 130",
-            "tax:2026-Q1 > Q1 · form 130paid Apr 10",
-            "tax:2026-Q1 > Count Q1 · form 130",
             "tax:2026-Q3 > Q3 · form 130by Oct 20",
             "tax:2026-Q3 > Mark paid: Q3 · form 130",
             "tax:2026-Q3 > Count Q3 · form 130",
             "tax:2026-year > Count Renta 2026",
+            "tax:2026-Q1 > Mark as not paid: Q1 · form 130",
+            "tax:2026-Q1 > Q1 · form 130paid Apr 10",
+            "tax:2026-Q1 > Count Q1 · form 130",
             f"exp:{ids['due']} > Gestoría, SeptemberSep 20",
             f"exp:{ids['due']} > Mark paid: Gestoría, September",
             f"exp:{ids['due']} > Count Gestoría, September, Sep 20",
@@ -2252,6 +2336,11 @@ class TestInJanuary:
         pay(page, "tax:2026-Q4")
         said(page, "Q4 · form 130 paid")
         expect(row(page, "tax:2026-Q4")).to_have_count(0)
+        # with nothing carried any more, the year needs no name
+        pace(page, 600)
+        pay(page, "tax:2026-year")
+        said(page, "Renta 2026 paid")
+        expect(page.locator("#fw-tax .fw-eng")).to_have_text(["To pay"])
         go_to_year(page, 2026)
         expect(row(page, "tax:2026-Q4")).to_contain_text("paid Jan 5, 2027")
         expect(row(page, "tax:reta").locator(".metric").first).to_have_text("€88.56")

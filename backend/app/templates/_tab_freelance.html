@@ -209,6 +209,10 @@
       <div class="fw-cols">
         {{ mouth('tax', 'Tax', 1) }}
         <div class="fw-panel fw-c-tax" id="fw-tax" :class="{ on: fwSel === 'tax' }">
+          <template x-if="fwV.taxCarried.length || fwV.feesCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
+          <template x-for="e in fwV.feesCarried" :key="e.key">{{ due_row() }}</template>
+          <template x-for="i in fwV.taxCarried" :key="i.key">{{ tax_row() }}</template>
+          <template x-if="fwV.askStart || fwV.fees.length || fwV.taxesDue.length"><p class="fw-eng" x-text="fwV.taxCarried.length || fwV.feesCarried.length ? fwV.year : 'To pay'"></p></template>
           <template x-if="fwV.askStart">
             <div class="fw-row is-due" data-testid="fw-ask-start">
               {{ medal("'reta'", '0') }}
@@ -216,12 +220,10 @@
               <button type="button" class="fw-pay" @click="fwAskStart()">Set start date</button>
             </div>
           </template>
-          <template x-if="fwV.taxCarried.length || fwV.feesCarried.length"><p class="fw-eng" x-text="'From ' + (fwV.year - 1)"></p></template>
-          <template x-for="e in fwV.feesCarried" :key="e.key">{{ due_row() }}</template>
-          <template x-for="i in fwV.taxCarried" :key="i.key">{{ tax_row() }}</template>
-          <template x-if="(fwV.taxCarried.length || fwV.feesCarried.length) && (fwV.taxes.length || fwV.fees.length || fwV.feeGroups.length)"><p class="fw-eng" x-text="fwV.year"></p></template>
           <template x-for="e in fwV.fees" :key="e.key">{{ due_row() }}</template>
-          <template x-for="i in fwV.taxes" :key="i.key">{{ tax_row() }}</template>
+          <template x-for="i in fwV.taxesDue" :key="i.key">{{ tax_row() }}</template>
+          <template x-if="fwV.taxesPaid.length || fwV.feeGroups.length"><p class="fw-eng">Paid</p></template>
+          <template x-for="i in fwV.taxesPaid" :key="i.key">{{ tax_row() }}</template>
           <template x-for="g in fwV.feeGroups" :key="g.key">
             {{ paid_group() }}
           </template>
